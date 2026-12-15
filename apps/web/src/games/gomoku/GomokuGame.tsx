@@ -7,12 +7,43 @@ import {
   type GomokuMatchDto,
 } from '@budget/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Bot, Check, Flag, Grid3x3, RotateCcw, Trophy, Users } from 'lucide-react';
+import {
+  Bot,
+  Check,
+  Flag,
+  Grid3x3,
+  Loader2,
+  RefreshCw,
+  RotateCcw,
+  Trophy,
+  Users,
+} from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { apiFetch } from '../../lib/api';
 import { triggerHaptic } from '../../lib/haptics';
+import { useRealtimeStore } from '../../store/realtime';
 
 const GOMOKU_LIST_KEY = ['games', 'gomoku', 'matches'] as const;
+
+function applyGomokuMatchToCache(
+  prev: GomokuListResponse | undefined,
+  match: GomokuMatchDto,
+): GomokuListResponse | undefined {
+  if (!prev) return prev;
+  const activeMatches = prev.activeMatches.filter((m) => m.id !== match.id);
+  const recentMatches = prev.recentMatches.filter((m) => m.id !== match.id);
+  if (match.status === 'playing') {
+    activeMatches.unshift(match);
+  } else {
+    recentMatches.unshift(match);
+  }
+  return {
+    ...prev,
+    activeMatches,
+    recentMatches: recentMatches.slice(0, 15),
+    pendingCount: activeMatches.filter((m) => m.isMyTurn).length,
+  };
+}
 
 const DIFFICULTY_LABELS: Record<GomokuDifficulty, string> = {
   easy: 'Лёгкий',
@@ -22,6 +53,7 @@ const DIFFICULTY_LABELS: Record<GomokuDifficulty, string> = {
 
 export default function GomokuGame() {
   const qc = useQueryClient();
+  const wsStatus = useRealtimeStore((s) => s.status);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [botDifficulty, setBotDifficulty] = useState<GomokuDifficulty>('medium');
   const [confirmMode, setConfirmMode] = useState<boolean>(() =>
@@ -34,6 +66,16 @@ export default function GomokuGame() {
     queryKey: GOMOKU_LIST_KEY,
     queryFn: () => apiFetch<GomokuListResponse>('/api/games/gomoku/matches'),
     staleTime: 10_000,
+    refetchInterval: (query) => {
+      const data = query.state.data;
+      if (!data) return false;
+      const hasWaitingPvp = data.activeMatches.some((m) => m.mode === 'pvp' && !m.isMyTurn);
+      if (hasWaitingPvp || (data.activeMatches.length > 0 && wsStatus !== 'connected')) {
+        return 4_000;
+      }
+      return false;
+    },
+    refetchIntervalInBackground: false,
   });
 
   const activeMatches = useMemo(
@@ -61,7 +103,11 @@ export default function GomokuGame() {
         body: JSON.stringify(input),
       }),
     onSuccess: (res) => {
-      void qc.invalidateQueries({ queryKey: ['games'] });
+      qc.setQueryData<GomokuListResponse>(GOMOKU_LIST_KEY, (prev) =>
+        applyGomokuMatchToCache(prev, res.match),
+      );
+      void qc.invalidateQueries({ queryKey: ['games', 'attention'] });
+      void qc.invalidateQueries({ queryKey: GOMOKU_LIST_KEY });
       setSelectedId(res.match.id);
       setPendingCell(null);
       setErrorText(null);
@@ -80,7 +126,13 @@ export default function GomokuGame() {
         body: JSON.stringify({ x, y }),
       }),
     onSuccess: (res) => {
-      void qc.invalidateQueries({ queryKey: ['games'] });
+      qc.setQueryData<GomokuListResponse>(GOMOKU_LIST_KEY, (prev) =>
+        applyGomokuMatchToCache(prev, res.match),
+      );
+      void qc.invalidateQueries({ queryKey: ['games', 'attention'] });
+      if (res.match.status === 'finished') {
+        void qc.invalidateQueries({ queryKey: GOMOKU_LIST_KEY });
+      }
       setPendingCell(null);
       setErrorText(null);
       if (res.match.status === 'finished') {
@@ -91,6 +143,8 @@ export default function GomokuGame() {
     },
     onError: (err) => {
       setErrorText(err instanceof Error ? err.message : 'Не удалось сделать ход');
+      setPendingCell(null);
+      void qc.invalidateQueries({ queryKey: GOMOKU_LIST_KEY });
       triggerHaptic(30);
     },
   });
@@ -100,7 +154,10 @@ export default function GomokuGame() {
       apiFetch<{ match: GomokuMatchDto }>(`/api/games/gomoku/matches/${id}/abandon`, {
         method: 'POST',
       }),
-    onSuccess: () => {
+    onSuccess: (res) => {
+      qc.setQueryData<GomokuListResponse>(GOMOKU_LIST_KEY, (prev) =>
+        applyGomokuMatchToCache(prev, res.match),
+      );
       void qc.invalidateQueries({ queryKey: ['games'] });
       setPendingCell(null);
       triggerHaptic(10);
@@ -243,18 +300,29 @@ export default function GomokuGame() {
                 {activeMatch.mySymbol === 1 ? 'X' : 'O'}
               </span>
               <div>
-                <div className="font-semibold text-text">
-                  {activeMatch.status === 'playing'
-                    ? activeMatch.isMyTurn
-                      ? 'Ваш ход'
-                      : `Ход соперника (${activeMatch.opponentName ?? 'Бот'})`
-                    : activeMatch.status === 'finished'
-                      ? activeMatch.isDraw
-                        ? 'Ничья!'
-                        : activeMatch.winnerSymbol === activeMatch.mySymbol
-                          ? 'Вы победили!'
-                          : `Победил(а) ${activeMatch.opponentName ?? 'Бот'}`
-                      : 'Партия завершена'}
+                <div className="flex items-center gap-1.5 font-semibold text-text">
+                  {moveMut.isPending ? (
+                    <>
+                      <Loader2 className="h-3.5 w-3.5 animate-spin text-accent" />
+                      <span>Отправляем ход...</span>
+                    </>
+                  ) : activeMatch.status === 'playing' ? (
+                    activeMatch.isMyTurn ? (
+                      'Ваш ход'
+                    ) : (
+                      `Ход соперника (${activeMatch.opponentName ?? 'Бот'})`
+                    )
+                  ) : activeMatch.status === 'finished' ? (
+                    activeMatch.isDraw ? (
+                      'Ничья!'
+                    ) : activeMatch.winnerSymbol === activeMatch.mySymbol ? (
+                      'Вы победили!'
+                    ) : (
+                      `Победил(а) ${activeMatch.opponentName ?? 'Бот'}`
+                    )
+                  ) : (
+                    'Партия завершена'
+                  )}
                 </div>
                 <div className="text-[11px] text-text-muted">
                   Вы играете за {activeMatch.mySymbol === 1 ? 'крестики (X)' : 'нолики (O)'} ·
@@ -266,6 +334,21 @@ export default function GomokuGame() {
             <div className="flex items-center gap-1.5">
               {activeMatch.status === 'playing' ? (
                 <>
+                  <button
+                    type="button"
+                    disabled={listQuery.isFetching}
+                    onClick={() => {
+                      triggerHaptic(6);
+                      void listQuery.refetch();
+                    }}
+                    aria-label="Обновить партию"
+                    title="Обновить партию"
+                    className="no-select inline-flex h-7 w-7 items-center justify-center rounded-lg border border-border text-text-muted hover:bg-surface-subtle hover:text-text disabled:opacity-50"
+                  >
+                    <RefreshCw
+                      className={`h-3.5 w-3.5 ${listQuery.isFetching ? 'animate-spin' : ''}`}
+                    />
+                  </button>
                   <button
                     type="button"
                     onClick={() => {

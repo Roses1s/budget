@@ -16,6 +16,8 @@ import {
   CornerDownLeft,
   Delete,
   Flag,
+  Loader2,
+  RefreshCw,
   Shuffle,
   Sparkles,
   Trophy,
@@ -25,8 +27,29 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { AdaptiveOverlay } from '../../components/AdaptiveOverlay';
 import { apiFetch } from '../../lib/api';
 import { triggerHaptic } from '../../lib/haptics';
+import { useRealtimeStore } from '../../store/realtime';
 
 const WORDLE_LIST_KEY = ['games', 'wordle', 'matches'] as const;
+
+function applyWordleMatchToCache(
+  prev: WordleListResponse | undefined,
+  match: WordleMatchDto,
+): WordleListResponse | undefined {
+  if (!prev) return prev;
+  const activeMatches = prev.activeMatches.filter((m) => m.id !== match.id);
+  const recentMatches = prev.recentMatches.filter((m) => m.id !== match.id);
+  if (match.status === 'playing') {
+    activeMatches.unshift(match);
+  } else {
+    recentMatches.unshift(match);
+  }
+  return {
+    ...prev,
+    activeMatches,
+    recentMatches: recentMatches.slice(0, 15),
+    pendingCount: activeMatches.filter((m) => m.canGuess && m.mode === 'pvp').length,
+  };
+}
 
 const RU_KEYBOARD_ROWS: readonly (readonly string[])[] = [
   ['Й', 'Ц', 'У', 'К', 'Е', 'Н', 'Г', 'Ш', 'Щ', 'З', 'Х', 'Ъ'],
@@ -70,6 +93,7 @@ function keyClass(state: WordleLetterState | undefined): string {
 
 export default function WordleGame() {
   const qc = useQueryClient();
+  const wsStatus = useRealtimeStore((s) => s.status);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [draft, setDraft] = useState('');
   const [errorText, setErrorText] = useState<string | null>(null);
@@ -84,6 +108,16 @@ export default function WordleGame() {
     queryKey: WORDLE_LIST_KEY,
     queryFn: () => apiFetch<WordleListResponse>('/api/games/wordle/matches'),
     staleTime: 10_000,
+    refetchInterval: (query) => {
+      const data = query.state.data;
+      if (!data) return false;
+      const hasWaitingPvp = data.activeMatches.some((m) => m.mode === 'pvp' && !m.canGuess);
+      if (hasWaitingPvp || (data.activeMatches.length > 0 && wsStatus !== 'connected')) {
+        return 4_000;
+      }
+      return false;
+    },
+    refetchIntervalInBackground: false,
   });
 
   const activeMatches = useMemo(
@@ -111,7 +145,11 @@ export default function WordleGame() {
         body: JSON.stringify(input),
       }),
     onSuccess: (res) => {
-      void qc.invalidateQueries({ queryKey: ['games'] });
+      qc.setQueryData<WordleListResponse>(WORDLE_LIST_KEY, (prev) =>
+        applyWordleMatchToCache(prev, res.match),
+      );
+      void qc.invalidateQueries({ queryKey: ['games', 'attention'] });
+      void qc.invalidateQueries({ queryKey: WORDLE_LIST_KEY });
       setSelectedId(res.match.id);
       setDraft('');
       setErrorText(null);
@@ -136,7 +174,13 @@ export default function WordleGame() {
         body: JSON.stringify({ word }),
       }),
     onSuccess: (res) => {
-      void qc.invalidateQueries({ queryKey: ['games'] });
+      qc.setQueryData<WordleListResponse>(WORDLE_LIST_KEY, (prev) =>
+        applyWordleMatchToCache(prev, res.match),
+      );
+      void qc.invalidateQueries({ queryKey: ['games', 'attention'] });
+      if (res.match.status === 'finished') {
+        void qc.invalidateQueries({ queryKey: WORDLE_LIST_KEY });
+      }
       setDraft('');
       setErrorText(null);
       if (res.match.wonByGuesser === true) {
@@ -149,6 +193,7 @@ export default function WordleGame() {
     },
     onError: (err) => {
       setErrorText(err instanceof Error ? err.message : 'Не удалось отправить слово');
+      void qc.invalidateQueries({ queryKey: WORDLE_LIST_KEY });
       triggerHaptic(30);
     },
   });
@@ -158,7 +203,10 @@ export default function WordleGame() {
       apiFetch<{ match: WordleMatchDto }>(`/api/games/wordle/matches/${id}/abandon`, {
         method: 'POST',
       }),
-    onSuccess: () => {
+    onSuccess: (res) => {
+      qc.setQueryData<WordleListResponse>(WORDLE_LIST_KEY, (prev) =>
+        applyWordleMatchToCache(prev, res.match),
+      );
       void qc.invalidateQueries({ queryKey: ['games'] });
       setDraft('');
       triggerHaptic(10);
@@ -370,15 +418,38 @@ export default function WordleGame() {
             </div>
 
             {activeMatch.status === 'playing' ? (
-              <button
-                type="button"
-                disabled={abandonMut.isPending}
-                onClick={() => abandonMut.mutate(activeMatch.id)}
-                className="no-select inline-flex items-center gap-1 rounded-lg border border-border px-2.5 py-1 text-[11px] font-medium text-text-muted hover:bg-surface-subtle hover:text-text"
-              >
-                <Flag className="h-3 w-3" />
-                <span>Завершить</span>
-              </button>
+              <div className="flex items-center gap-1.5">
+                {guessMut.isPending ? (
+                  <span className="inline-flex items-center gap-1 text-xs font-medium text-accent">
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    <span>Проверка...</span>
+                  </span>
+                ) : null}
+                <button
+                  type="button"
+                  disabled={listQuery.isFetching}
+                  onClick={() => {
+                    triggerHaptic(6);
+                    void listQuery.refetch();
+                  }}
+                  aria-label="Обновить партию"
+                  title="Обновить партию"
+                  className="no-select inline-flex h-7 w-7 items-center justify-center rounded-lg border border-border text-text-muted hover:bg-surface-subtle hover:text-text disabled:opacity-50"
+                >
+                  <RefreshCw
+                    className={`h-3.5 w-3.5 ${listQuery.isFetching ? 'animate-spin' : ''}`}
+                  />
+                </button>
+                <button
+                  type="button"
+                  disabled={abandonMut.isPending}
+                  onClick={() => abandonMut.mutate(activeMatch.id)}
+                  className="no-select inline-flex items-center gap-1 rounded-lg border border-border px-2.5 py-1 text-[11px] font-medium text-text-muted hover:bg-surface-subtle hover:text-text"
+                >
+                  <Flag className="h-3 w-3" />
+                  <span>Завершить</span>
+                </button>
+              </div>
             ) : null}
           </div>
 

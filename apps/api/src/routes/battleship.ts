@@ -685,6 +685,10 @@ export function registerBattleshipRoutes(
 
                 while (botKeepsTurn && nextStatus === 'playing' && guard < 100) {
                   guard++;
+                  if (countUnshotCells(state.p1.shotsReceived) === 0) {
+                    botKeepsTurn = false;
+                    break;
+                  }
                   const remainingLengths = getRemainingShipLengths(
                     state.p1.ships,
                     state.p1.shotsReceived,
@@ -723,6 +727,12 @@ export function registerBattleshipRoutes(
                     state.shotsLeftInTurn = 1;
                     botKeepsTurn = false;
                   }
+                }
+
+                // Safety invariant: never leave turn stuck on bot if game is still playing
+                if (nextStatus === 'playing') {
+                  nextTurn = 'p1';
+                  state.shotsLeftInTurn = 1;
                 }
               }
             }

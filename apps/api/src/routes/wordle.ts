@@ -242,64 +242,79 @@ export function registerWordleRoutes(
       const { id } = idParamSchema.parse(request.params);
       const input = submitWordleGuessSchema.parse(request.body);
       const userId = request.currentUser.id;
-      const row = getParticipantMatch(db, id, userId);
-
-      if (row.status !== 'playing') {
-        throw new HttpError(400, 'Партия уже завершена');
-      }
-
-      const state = parseState(row.stateJson);
-      const isPvp = state.variant === 'pvp';
-      const guesserId = isPvp ? row.player2Id : row.player1Id;
-      if (guesserId !== userId) {
-        throw new HttpError(403, 'Это слово отгадывает ваш партнёр');
-      }
-
-      if (state.attempts.length >= WORDLE_MAX_ATTEMPTS) {
-        throw new HttpError(400, 'Попытки закончились');
-      }
-
-      const word = normalizeRuWord(input.word);
-      const states = evaluateWordleGuess(state.secretWord, word);
-      state.attempts.push({ word, states });
-
-      const isExact = word === state.secretWord;
-      const outOfAttempts = state.attempts.length >= WORDLE_MAX_ATTEMPTS;
       const ts = now();
 
-      let nextStatus: WordleStatus = 'playing';
-      let winnerRole: 'p1' | 'p2' | null = null;
-      let finishedAt: number | null = null;
+      const { updated, nextStatus } = db.transaction((tx) => {
+        const row = tx
+          .select()
+          .from(gameMatches)
+          .where(and(eq(gameMatches.id, id), eq(gameMatches.gameId, GAME_ID)))
+          .get();
+        if (!row) {
+          throw new HttpError(404, 'Партия не найдена');
+        }
+        if (row.player1Id !== userId && row.player2Id !== userId) {
+          throw new HttpError(403, 'Нет доступа к этой партии');
+        }
+        if (row.status !== 'playing') {
+          throw new HttpError(409, 'Партия уже завершена');
+        }
 
-      if (isExact) {
-        nextStatus = 'finished';
-        state.wonByGuesser = true;
-        winnerRole = isPvp ? 'p2' : 'p1';
-        finishedAt = ts;
-      } else if (outOfAttempts) {
-        nextStatus = 'finished';
-        state.wonByGuesser = false;
-        winnerRole = isPvp ? 'p1' : 'p2'; // in bot mode, p2 is bot
-        finishedAt = ts;
-      }
+        const state = parseState(row.stateJson);
+        const isPvp = state.variant === 'pvp';
+        const guesserId = isPvp ? row.player2Id : row.player1Id;
+        if (guesserId !== userId) {
+          throw new HttpError(403, 'Это слово отгадывает ваш партнёр');
+        }
 
-      db.update(gameMatches)
-        .set({
-          status: nextStatus,
-          winnerRole,
-          stateJson: JSON.stringify(state),
-          updatedAt: ts,
-          finishedAt,
-        })
-        .where(eq(gameMatches.id, id))
-        .run();
+        if (state.attempts.length >= WORDLE_MAX_ATTEMPTS) {
+          throw new HttpError(400, 'Попытки закончились');
+        }
+
+        const word = normalizeRuWord(input.word);
+        const states = evaluateWordleGuess(state.secretWord, word);
+        state.attempts.push({ word, states });
+
+        const isExact = word === state.secretWord;
+        const outOfAttempts = state.attempts.length >= WORDLE_MAX_ATTEMPTS;
+
+        let status: WordleStatus = 'playing';
+        let winnerRole: 'p1' | 'p2' | null = null;
+        let finishedAt: number | null = null;
+
+        if (isExact) {
+          status = 'finished';
+          state.wonByGuesser = true;
+          winnerRole = isPvp ? 'p2' : 'p1';
+          finishedAt = ts;
+        } else if (outOfAttempts) {
+          status = 'finished';
+          state.wonByGuesser = false;
+          winnerRole = isPvp ? 'p1' : 'p2'; // in bot mode, p2 is bot
+          finishedAt = ts;
+        }
+
+        tx.update(gameMatches)
+          .set({
+            status,
+            winnerRole,
+            stateJson: JSON.stringify(state),
+            updatedAt: ts,
+            finishedAt,
+          })
+          .where(eq(gameMatches.id, id))
+          .run();
+
+        const nextRow = tx.select().from(gameMatches).where(eq(gameMatches.id, id)).get();
+        if (!nextRow) throw new HttpError(500, 'Не удалось сохранить ход');
+        return { updated: nextRow, nextStatus: status };
+      });
 
       hub?.broadcastSync({
         entities: nextStatus === 'finished' ? ['games', 'analytics'] : ['games'],
         actorId: userId,
       });
 
-      const updated = db.select().from(gameMatches).where(eq(gameMatches.id, id)).get()!;
       const usersMap = loadUsersMap(db);
       return { match: toWordleDto(updated, userId, usersMap) };
     },

@@ -220,51 +220,66 @@ export function registerQuizRoutes(
     const { id } = idParamSchema.parse(request.params);
     const input = submitQuizAnswersSchema.parse(request.body);
     const userId = request.currentUser.id;
-    const row = getParticipantMatch(db, id, userId);
-
-    if (row.status !== 'playing') {
-      throw new HttpError(400, 'Эта викторина уже завершена');
-    }
-    if (row.player2Id !== userId) {
-      throw new HttpError(403, 'Эту викторину проходит ваш партнёр');
-    }
-
-    const state = parseState(row.stateJson);
-    if (input.answers.length !== state.questions.length) {
-      throw new HttpError(400, 'Ответьте на все вопросы викторины');
-    }
-    for (let i = 0; i < state.questions.length; i += 1) {
-      const ans = input.answers[i]!;
-      if (ans < 0 || ans >= state.questions[i]!.options.length) {
-        throw new HttpError(400, 'Некорректный вариант ответа');
-      }
-    }
-
-    const scored = scoreQuizAttempt(
-      state.questions.map((q) => q.correctIndex),
-      input.answers,
-    );
-    state.answers = input.answers;
-    state.correctCount = scored.correctCount;
-    state.percent = scored.percent;
-
     const ts = now();
-    const winnerRole: 'p1' | 'p2' = scored.guesserWon ? 'p2' : 'p1';
 
-    db.update(gameMatches)
-      .set({
-        status: 'finished',
-        winnerRole,
-        stateJson: JSON.stringify(state),
-        updatedAt: ts,
-        finishedAt: ts,
-      })
-      .where(eq(gameMatches.id, id))
-      .run();
+    const updated = db.transaction((tx) => {
+      const row = tx
+        .select()
+        .from(gameMatches)
+        .where(and(eq(gameMatches.id, id), eq(gameMatches.gameId, GAME_ID)))
+        .get();
+      if (!row) {
+        throw new HttpError(404, 'Раунд викторины не найден');
+      }
+      if (row.player1Id !== userId && row.player2Id !== userId) {
+        throw new HttpError(403, 'Нет доступа к этой викторине');
+      }
+      if (row.status !== 'playing') {
+        throw new HttpError(409, 'Эта викторина уже завершена');
+      }
+      if (row.player2Id !== userId) {
+        throw new HttpError(403, 'Эту викторину проходит ваш партнёр');
+      }
+
+      const state = parseState(row.stateJson);
+      if (input.answers.length !== state.questions.length) {
+        throw new HttpError(400, 'Ответьте на все вопросы викторины');
+      }
+      for (let i = 0; i < state.questions.length; i += 1) {
+        const ans = input.answers[i]!;
+        if (ans < 0 || ans >= state.questions[i]!.options.length) {
+          throw new HttpError(400, 'Некорректный вариант ответа');
+        }
+      }
+
+      const scored = scoreQuizAttempt(
+        state.questions.map((q) => q.correctIndex),
+        input.answers,
+      );
+      state.answers = input.answers;
+      state.correctCount = scored.correctCount;
+      state.percent = scored.percent;
+
+      const winnerRole: 'p1' | 'p2' = scored.guesserWon ? 'p2' : 'p1';
+
+      tx.update(gameMatches)
+        .set({
+          status: 'finished',
+          winnerRole,
+          stateJson: JSON.stringify(state),
+          updatedAt: ts,
+          finishedAt: ts,
+        })
+        .where(eq(gameMatches.id, id))
+        .run();
+
+      const nextRow = tx.select().from(gameMatches).where(eq(gameMatches.id, id)).get();
+      if (!nextRow) throw new HttpError(500, 'Не удалось сохранить ответы');
+      return nextRow;
+    });
 
     hub?.broadcastSync({ entities: ['games', 'analytics'], actorId: userId });
 
-    const updated = db.select().from(gameMatches).where(eq(gameMatches.id, id)).get()!;
     const usersMap = loadUsersMap(db);
     return { match: toQuizDto(updated, userId, usersMap) };
   });

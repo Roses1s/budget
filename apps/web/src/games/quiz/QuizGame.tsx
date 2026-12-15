@@ -24,8 +24,29 @@ import { useMemo, useState } from 'react';
 import { AdaptiveOverlay } from '../../components/AdaptiveOverlay';
 import { apiFetch } from '../../lib/api';
 import { triggerHaptic } from '../../lib/haptics';
+import { useRealtimeStore } from '../../store/realtime';
 
 const QUIZ_LIST_KEY = ['games', 'quiz', 'matches'] as const;
+
+function applyQuizMatchToCache(
+  prev: QuizListResponse | undefined,
+  match: QuizMatchDto,
+): QuizListResponse | undefined {
+  if (!prev) return prev;
+  const activeMatches = prev.activeMatches.filter((m) => m.id !== match.id);
+  const recentMatches = prev.recentMatches.filter((m) => m.id !== match.id);
+  if (match.status === 'playing') {
+    activeMatches.unshift(match);
+  } else {
+    recentMatches.unshift(match);
+  }
+  return {
+    ...prev,
+    activeMatches,
+    recentMatches: recentMatches.slice(0, 15),
+    pendingCount: activeMatches.filter((m) => m.canSubmit).length,
+  };
+}
 
 interface DraftQuestion {
   key: string;
@@ -50,6 +71,7 @@ function pickRandomDraftQuestions(count = 5): DraftQuestion[] {
 
 export default function QuizGame() {
   const qc = useQueryClient();
+  const wsStatus = useRealtimeStore((s) => s.status);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [answersMap, setAnswersMap] = useState<Record<string, (number | null)[]>>({});
   const [errorText, setErrorText] = useState<string | null>(null);
@@ -66,6 +88,16 @@ export default function QuizGame() {
     queryKey: QUIZ_LIST_KEY,
     queryFn: () => apiFetch<QuizListResponse>('/api/games/quiz/matches'),
     staleTime: 10_000,
+    refetchInterval: (query) => {
+      const data = query.state.data;
+      if (!data) return false;
+      const hasWaitingPvp = data.activeMatches.some((m) => !m.canSubmit);
+      if (hasWaitingPvp || (data.activeMatches.length > 0 && wsStatus !== 'connected')) {
+        return 4_000;
+      }
+      return false;
+    },
+    refetchIntervalInBackground: false,
   });
 
   const activeMatches = useMemo(
@@ -93,7 +125,11 @@ export default function QuizGame() {
         body: JSON.stringify(input),
       }),
     onSuccess: (res) => {
-      void qc.invalidateQueries({ queryKey: ['games'] });
+      qc.setQueryData<QuizListResponse>(QUIZ_LIST_KEY, (prev) =>
+        applyQuizMatchToCache(prev, res.match),
+      );
+      void qc.invalidateQueries({ queryKey: ['games', 'attention'] });
+      void qc.invalidateQueries({ queryKey: QUIZ_LIST_KEY });
       setSelectedId(res.match.id);
       setBuilderOpen(false);
       setBuilderError(null);
@@ -113,12 +149,17 @@ export default function QuizGame() {
         body: JSON.stringify({ answers }),
       }),
     onSuccess: (res) => {
-      void qc.invalidateQueries({ queryKey: ['games'] });
+      qc.setQueryData<QuizListResponse>(QUIZ_LIST_KEY, (prev) =>
+        applyQuizMatchToCache(prev, res.match),
+      );
+      void qc.invalidateQueries({ queryKey: ['games', 'attention'] });
+      void qc.invalidateQueries({ queryKey: QUIZ_LIST_KEY });
       setErrorText(null);
       triggerHaptic((res.match.percent ?? 0) >= 60 ? 30 : 12);
     },
     onError: (err) => {
       setErrorText(err instanceof Error ? err.message : 'Не удалось отправить ответы');
+      void qc.invalidateQueries({ queryKey: QUIZ_LIST_KEY });
       triggerHaptic(30);
     },
   });
@@ -128,7 +169,10 @@ export default function QuizGame() {
       apiFetch<{ match: QuizMatchDto }>(`/api/games/quiz/matches/${id}/abandon`, {
         method: 'POST',
       }),
-    onSuccess: () => {
+    onSuccess: (res) => {
+      qc.setQueryData<QuizListResponse>(QUIZ_LIST_KEY, (prev) =>
+        applyQuizMatchToCache(prev, res.match),
+      );
       void qc.invalidateQueries({ queryKey: ['games'] });
       triggerHaptic(10);
     },
@@ -305,15 +349,32 @@ export default function QuizGame() {
               </p>
             </div>
             {activeMatch.status === 'playing' ? (
-              <button
-                type="button"
-                disabled={abandonMut.isPending}
-                onClick={() => abandonMut.mutate(activeMatch.id)}
-                className="no-select inline-flex items-center gap-1 rounded-lg border border-border px-2.5 py-1 text-[11px] font-medium text-text-muted hover:bg-surface-subtle hover:text-text"
-              >
-                <Flag className="h-3 w-3" />
-                <span>Отменить</span>
-              </button>
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  disabled={listQuery.isFetching}
+                  onClick={() => {
+                    triggerHaptic(6);
+                    void listQuery.refetch();
+                  }}
+                  aria-label="Обновить раунд"
+                  title="Обновить раунд"
+                  className="no-select inline-flex h-7 w-7 items-center justify-center rounded-lg border border-border text-text-muted hover:bg-surface-subtle hover:text-text disabled:opacity-50"
+                >
+                  <RefreshCw
+                    className={`h-3.5 w-3.5 ${listQuery.isFetching ? 'animate-spin' : ''}`}
+                  />
+                </button>
+                <button
+                  type="button"
+                  disabled={abandonMut.isPending}
+                  onClick={() => abandonMut.mutate(activeMatch.id)}
+                  className="no-select inline-flex items-center gap-1 rounded-lg border border-border px-2.5 py-1 text-[11px] font-medium text-text-muted hover:bg-surface-subtle hover:text-text"
+                >
+                  <Flag className="h-3 w-3" />
+                  <span>Отменить</span>
+                </button>
+              </div>
             ) : (
               <button
                 type="button"

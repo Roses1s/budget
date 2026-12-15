@@ -18,7 +18,9 @@ import {
   Crosshair,
   Flag,
   Flame,
+  Loader2,
   MessageSquare,
+  RefreshCw,
   RotateCcw,
   Shield,
   Ship,
@@ -183,6 +185,25 @@ export function BattleshipGame() {
     return () => clearReplayTimers();
   }, []);
 
+  // If the user switches apps/locks the phone during bot replay, finish replay cleanly on return
+  // so throttled mobile timers can never leave the board stuck disabled.
+  useEffect(() => {
+    if (!botReplay) return;
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        clearReplayTimers();
+        setBotReplay(null);
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => document.removeEventListener('visibilitychange', onVisibility);
+  }, [botReplay]);
+
+  const skipBotReplay = () => {
+    clearReplayTimers();
+    setBotReplay(null);
+  };
+
   // Load saved marks when switching matches
   useEffect(() => {
     setMarkedKeys(readMarks(matchId));
@@ -274,16 +295,25 @@ export function BattleshipGame() {
   };
 
   const handleFire = async (x: number, y: number) => {
-    if (!matchId || !match || !match.isMyTurn || fireShotMut.isPending || botReplay) return;
+    if (!matchId || !match) return;
 
-    // Pencil/mark mode on opponent board
+    const alreadyShot = match.opponentBoard.myShots.some((s) => s.x === x && s.y === y);
+
+    // Pencil/mark mode works even while waiting for opponent's turn
     if (markMode) {
-      const alreadyShot = match.opponentBoard.myShots.some((s) => s.x === x && s.y === y);
       if (!alreadyShot) {
         handleToggleMark(x, y);
       }
       return;
     }
+
+    // Tapping during bot replay skips the animation instead of feeling stuck
+    if (botReplay) {
+      skipBotReplay();
+      return;
+    }
+
+    if (!match.isMyTurn || fireShotMut.isPending || alreadyShot) return;
 
     setActionError(null);
     const prevIncoming = match.myBoard.incomingShots;
@@ -407,6 +437,22 @@ export function BattleshipGame() {
           </button>
 
           <div className="flex items-center gap-2">
+            {match && (match.status === 'setup' || match.status === 'playing') ? (
+              <button
+                type="button"
+                disabled={matchQuery.isFetching}
+                onClick={() => {
+                  triggerHaptic(6);
+                  void matchQuery.refetch();
+                }}
+                aria-label="Обновить состояние боя"
+                title="Обновить состояние боя"
+                className="no-select inline-flex h-10 w-10 items-center justify-center rounded-xl border border-border bg-surface text-text-secondary transition-colors hover:bg-surface-subtle hover:text-text disabled:opacity-50"
+              >
+                <RefreshCw className={`h-4 w-4 ${matchQuery.isFetching ? 'animate-spin' : ''}`} />
+              </button>
+            ) : null}
+
             <button
               type="button"
               onClick={toggleSound}
@@ -541,24 +587,39 @@ export function BattleshipGame() {
               >
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex items-center gap-2.5">
-                    <Crosshair
-                      className={`h-5 w-5 shrink-0 ${
-                        botReplay
-                          ? 'text-warning'
-                          : match.isMyTurn
-                            ? 'text-accent'
-                            : 'text-text-muted'
-                      }`}
-                    />
+                    {fireShotMut.isPending ? (
+                      <Loader2 className="h-5 w-5 shrink-0 animate-spin text-accent" />
+                    ) : (
+                      <Crosshair
+                        className={`h-5 w-5 shrink-0 ${
+                          botReplay
+                            ? 'text-warning'
+                            : match.isMyTurn
+                              ? 'text-accent'
+                              : 'text-text-muted'
+                        }`}
+                      />
+                    )}
                     <div>
                       <div className="flex flex-wrap items-center gap-2 text-sm font-semibold text-text">
                         <span>
-                          {botReplay
-                            ? `Ответный залп (${match.opponentName})...`
-                            : match.isMyTurn
-                              ? 'Ваш ход — выберите клетку на поле соперника'
-                              : `Ход соперника (${match.opponentName})...`}
+                          {fireShotMut.isPending
+                            ? 'Отправляем выстрел...'
+                            : botReplay
+                              ? `Ответный залп (${match.opponentName})...`
+                              : match.isMyTurn
+                                ? 'Ваш ход — выберите клетку на поле соперника'
+                                : `Ход соперника (${match.opponentName})...`}
                         </span>
+                        {botReplay ? (
+                          <button
+                            type="button"
+                            onClick={skipBotReplay}
+                            className="no-select rounded-md border border-warning/40 bg-surface px-2 py-0.5 text-[11px] font-medium text-warning active:opacity-80"
+                          >
+                            Пропустить
+                          </button>
+                        ) : null}
                         {!botReplay && match.isMyTurn && match.rules === 'salvo' ? (
                           <span className="inline-flex items-center gap-1 rounded-full bg-warning-soft px-2 py-0.5 text-[11px] font-semibold text-warning tabular-nums">
                             <Zap className="h-3 w-3" />
@@ -724,7 +785,7 @@ export function BattleshipGame() {
                   ships={match.opponentBoard.revealedShips}
                   shots={match.opponentBoard.myShots}
                   interactive={match.status === 'playing' && (match.isMyTurn || markMode)}
-                  disabled={fireShotMut.isPending || Boolean(botReplay)}
+                  disabled={fireShotMut.isPending}
                   markedKeys={markedKeys}
                   markMode={markMode}
                   lastShotCoord={

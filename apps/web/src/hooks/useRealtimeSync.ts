@@ -45,6 +45,20 @@ export function useRealtimeSync(enabled: boolean): void {
     let heartbeatTimer: ReturnType<typeof setInterval> | null = null;
     let pongTimeoutTimer: ReturnType<typeof setTimeout> | null = null;
     let retryAttempt = 0;
+    let hasConnectedOnce = false;
+
+    const invalidateAllSyncQueries = () => {
+      void qc.invalidateQueries({ queryKey: ['overview'] });
+      void qc.invalidateQueries({ queryKey: ['accounts'] });
+      void qc.invalidateQueries({ queryKey: ['transactions'] });
+      void qc.invalidateQueries({ queryKey: ['budgets'] });
+      void qc.invalidateQueries({ queryKey: ['goals'] });
+      void qc.invalidateQueries({ queryKey: ['analytics'] });
+      void qc.invalidateQueries({ queryKey: ['games'] });
+      void qc.invalidateQueries({ queryKey: ['together'] });
+      void qc.invalidateQueries({ queryKey: ['challenges'] });
+      void qc.invalidateQueries({ queryKey: ['purchases'] });
+    };
 
     const clearTimers = () => {
       if (reconnectTimer) {
@@ -121,8 +135,15 @@ export function useRealtimeSync(enabled: boolean): void {
 
       socket.onopen = () => {
         if (disposed || ws !== socket) return;
+        const isReconnect = hasConnectedOnce;
+        hasConnectedOnce = true;
         retryAttempt = 0;
         setStatus('connected');
+
+        // Catch up any moves / sync events that happened while socket was disconnected
+        if (isReconnect) {
+          invalidateAllSyncQueries();
+        }
 
         heartbeatTimer = setInterval(() => {
           sendAppPing(5_000);
@@ -195,16 +216,7 @@ export function useRealtimeSync(enabled: boolean): void {
       const now = Date.now();
       if (now - lastWakeInvalidateRef.current > 2_000) {
         lastWakeInvalidateRef.current = now;
-        void qc.invalidateQueries({ queryKey: ['overview'] });
-        void qc.invalidateQueries({ queryKey: ['accounts'] });
-        void qc.invalidateQueries({ queryKey: ['transactions'] });
-        void qc.invalidateQueries({ queryKey: ['budgets'] });
-        void qc.invalidateQueries({ queryKey: ['goals'] });
-        void qc.invalidateQueries({ queryKey: ['analytics'] });
-        void qc.invalidateQueries({ queryKey: ['games'] });
-        void qc.invalidateQueries({ queryKey: ['together'] });
-        void qc.invalidateQueries({ queryKey: ['challenges'] });
-        void qc.invalidateQueries({ queryKey: ['purchases'] });
+        invalidateAllSyncQueries();
       }
     };
 

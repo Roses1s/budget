@@ -222,84 +222,99 @@ export function registerGomokuRoutes(
     const { id } = idParamSchema.parse(request.params);
     const input = gomokuMoveSchema.parse(request.body);
     const userId = request.currentUser.id;
-    const row = getParticipantMatch(db, id, userId);
-
-    if (row.status !== 'playing') {
-      throw new HttpError(400, 'Партия уже завершена');
-    }
-    const myRole: 'p1' | 'p2' = row.player1Id === userId ? 'p1' : 'p2';
-    if (row.turnPlayer !== myRole) {
-      throw new HttpError(400, 'Сейчас ход соперника');
-    }
-
-    const state = parseState(row.stateJson);
-    if (state.board[input.y]?.[input.x] !== 0) {
-      throw new HttpError(400, 'Эта клетка уже занята');
-    }
-
-    const mySymbol: 1 | 2 = myRole === 'p1' ? 1 : 2;
-    state.board[input.y]![input.x] = mySymbol;
-    state.moveCount += 1;
-    state.lastMove = { x: input.x, y: input.y };
-
     const ts = now();
-    let nextStatus: GomokuStatus = 'playing';
-    let winnerRole: 'p1' | 'p2' | null = null;
-    let finishedAt: number | null = null;
-    let nextTurn: 'p1' | 'p2' = myRole === 'p1' ? 'p2' : 'p1';
 
-    const myWin = checkGomokuWin(state.board, input.x, input.y, mySymbol);
-    if (myWin) {
-      nextStatus = 'finished';
-      state.winningLine = myWin;
-      state.winnerSymbol = mySymbol;
-      winnerRole = myRole;
-      finishedAt = ts;
-    } else if (isGomokuBoardFull(state.board)) {
-      nextStatus = 'finished';
-      state.isDraw = true;
-      finishedAt = ts;
-    } else if (row.mode === 'bot') {
-      const diff = state.botDifficulty ?? 'medium';
-      const botCoord = chooseGomokuBotMove(state.board, 2, diff);
-      state.board[botCoord.y]![botCoord.x] = 2;
+    const { updated, nextStatus } = db.transaction((tx) => {
+      const row = tx
+        .select()
+        .from(gameMatches)
+        .where(and(eq(gameMatches.id, id), eq(gameMatches.gameId, GAME_ID)))
+        .get();
+      if (!row) {
+        throw new HttpError(404, 'Партия не найдена');
+      }
+      if (row.player1Id !== userId && row.player2Id !== userId) {
+        throw new HttpError(403, 'Нет доступа к этой партии');
+      }
+      if (row.status !== 'playing') {
+        throw new HttpError(409, 'Партия уже завершена');
+      }
+      const myRole: 'p1' | 'p2' = row.player1Id === userId ? 'p1' : 'p2';
+      if (row.turnPlayer !== myRole) {
+        throw new HttpError(409, 'Сейчас ход соперника');
+      }
+
+      const state = parseState(row.stateJson);
+      if (state.board[input.y]?.[input.x] !== 0) {
+        throw new HttpError(400, 'Эта клетка уже занята');
+      }
+
+      const mySymbol: 1 | 2 = myRole === 'p1' ? 1 : 2;
+      state.board[input.y]![input.x] = mySymbol;
       state.moveCount += 1;
-      state.lastMove = botCoord;
+      state.lastMove = { x: input.x, y: input.y };
 
-      const botWin = checkGomokuWin(state.board, botCoord.x, botCoord.y, 2);
-      if (botWin) {
-        nextStatus = 'finished';
-        state.winningLine = botWin;
-        state.winnerSymbol = 2;
-        winnerRole = 'p2'; // Bot
+      let status: GomokuStatus = 'playing';
+      let winnerRole: 'p1' | 'p2' | null = null;
+      let finishedAt: number | null = null;
+      let nextTurn: 'p1' | 'p2' = myRole === 'p1' ? 'p2' : 'p1';
+
+      const myWin = checkGomokuWin(state.board, input.x, input.y, mySymbol);
+      if (myWin) {
+        status = 'finished';
+        state.winningLine = myWin;
+        state.winnerSymbol = mySymbol;
+        winnerRole = myRole;
         finishedAt = ts;
       } else if (isGomokuBoardFull(state.board)) {
-        nextStatus = 'finished';
+        status = 'finished';
         state.isDraw = true;
         finishedAt = ts;
-      } else {
-        nextTurn = 'p1';
-      }
-    }
+      } else if (row.mode === 'bot') {
+        const diff = state.botDifficulty ?? 'medium';
+        const botCoord = chooseGomokuBotMove(state.board, 2, diff);
+        state.board[botCoord.y]![botCoord.x] = 2;
+        state.moveCount += 1;
+        state.lastMove = botCoord;
 
-    db.update(gameMatches)
-      .set({
-        status: nextStatus,
-        winnerRole,
-        turnPlayer: nextTurn,
-        stateJson: JSON.stringify(state),
-        updatedAt: ts,
-        finishedAt,
-      })
-      .where(eq(gameMatches.id, id))
-      .run();
+        const botWin = checkGomokuWin(state.board, botCoord.x, botCoord.y, 2);
+        if (botWin) {
+          status = 'finished';
+          state.winningLine = botWin;
+          state.winnerSymbol = 2;
+          winnerRole = 'p2'; // Bot
+          finishedAt = ts;
+        } else if (isGomokuBoardFull(state.board)) {
+          status = 'finished';
+          state.isDraw = true;
+          finishedAt = ts;
+        } else {
+          nextTurn = 'p1';
+        }
+      }
+
+      tx.update(gameMatches)
+        .set({
+          status,
+          winnerRole,
+          turnPlayer: nextTurn,
+          stateJson: JSON.stringify(state),
+          updatedAt: ts,
+          finishedAt,
+        })
+        .where(eq(gameMatches.id, id))
+        .run();
+
+      const nextRow = tx.select().from(gameMatches).where(eq(gameMatches.id, id)).get();
+      if (!nextRow) throw new HttpError(500, 'Не удалось сохранить ход');
+      return { updated: nextRow, nextStatus: status };
+    });
 
     hub?.broadcastSync({
       entities: nextStatus === 'finished' ? ['games', 'analytics'] : ['games'],
       actorId: userId,
     });
 
-    const updated = db.select().from(gameMatches).where(eq(gameMatches.id, id)).get()!;
     const usersMap = loadUsersMap(db);
     return { match: toGomokuDto(updated, userId, usersMap) };
   });
