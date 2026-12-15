@@ -1,0 +1,176 @@
+import { expect, test, type Page } from '@playwright/test';
+
+const VANYA = { email: 'vanya@tanyavanya.ru', password: 'Password123!' };
+const TANYA = { email: 'tanya@tanyavanya.ru', password: 'Password456!' };
+
+async function login(page: Page, creds: { email: string; password: string }) {
+  await page.goto('/');
+  await page.getByLabel('Email').fill(creds.email);
+  await page.getByLabel('Пароль').fill(creds.password);
+  await page.getByRole('button', { name: 'Войти' }).click();
+  await expect(page.getByText('Общий баланс')).toBeVisible();
+}
+
+async function assertNoHorizontalOverflow(page: Page) {
+  const { scrollWidth, innerWidth } = await page.evaluate(() => ({
+    scrollWidth: document.documentElement.scrollWidth,
+    innerWidth: window.innerWidth,
+  }));
+  expect(scrollWidth, `Horizontal overflow: ${scrollWidth} > ${innerWidth}`).toBeLessThanOrEqual(
+    innerWidth + 1,
+  );
+}
+
+test.describe('Tanya & Vanya PWA — End-to-End', () => {
+  test('login, responsive layout (incl. 360/390/414px), and AMOLED theme', async ({
+    page,
+    isMobile,
+  }) => {
+    await login(page, VANYA);
+
+    // Check zero horizontal overflow across all key pages
+    for (const route of [
+      '/',
+      '/transactions',
+      '/accounts',
+      '/categories',
+      '/budget',
+      '/goals',
+      '/analytics',
+      '/games',
+      '/more',
+    ]) {
+      await page.goto(route);
+      await page.waitForLoadState('networkidle');
+      await assertNoHorizontalOverflow(page);
+    }
+
+    // On mobile projects, explicitly verify 360px, 390px, and 414px viewports have zero horizontal overflow
+    if (isMobile) {
+      for (const width of [360, 390, 414]) {
+        await page.setViewportSize({ width, height: 844 });
+        await page.goto('/');
+        await page.waitForLoadState('networkidle');
+        await assertNoHorizontalOverflow(page);
+      }
+    }
+
+    // Verify AMOLED theme sets true black background (#000000)
+    await page.goto('/more');
+    await page.getByRole('button', { name: /AMOLED/i }).click();
+    const bgColor = await page.evaluate(() => getComputedStyle(document.body).backgroundColor);
+    expect(bgColor).toBe('rgb(0, 0, 0)');
+
+    // Restore light theme
+    await page.getByRole('button', { name: /Светлая/i }).click();
+  });
+
+  test('accounts, personal privacy between partners, quick-add expense with comma, budgets, goals (2A), analytics, and Battleship', async ({
+    browser,
+    page,
+    isMobile,
+  }, testInfo) => {
+    const suffix = testInfo.project.name;
+    const sharedAccName = `Общая_${suffix}`;
+    const personalAccName = `Личная_${suffix}`;
+    const goalName = `Отпуск_${suffix}`;
+
+    await login(page, VANYA);
+
+    // 1. Create a shared account and a personal account
+    await page.goto('/accounts');
+    await page.getByRole('button', { name: /Новый счёт/i }).click();
+    await page.getByLabel('Название').fill(sharedAccName);
+    await page.getByLabel(/Начальный баланс/i).fill('50000');
+    await page.getByRole('button', { name: 'Создать счёт' }).click();
+    await expect(page.getByText(sharedAccName)).toBeVisible();
+
+    await page.getByRole('button', { name: /Новый счёт/i }).click();
+    await page.getByLabel('Название').fill(personalAccName);
+    await page.getByLabel(/Начальный баланс/i).fill('10000');
+    await page.getByRole('switch', { name: 'Личный счёт' }).click();
+    await page.getByRole('button', { name: 'Создать счёт' }).click();
+    await expect(page.getByText(personalAccName)).toBeVisible();
+
+    // 2. Quick-Add expense with Russian comma (1234,50)
+    if (isMobile) {
+      await page.getByRole('button', { name: 'Добавить операцию' }).click();
+    } else {
+      await page.getByRole('button', { name: /Новая операция/i }).click();
+    }
+
+    const amountInput = page.locator('#tx-amount');
+    await expect(amountInput).toBeVisible();
+
+    // Verify >= 16px font size on mobile inputs to prevent iOS Safari auto-zoom
+    if (isMobile) {
+      const fontSize = await amountInput.evaluate((el) =>
+        parseFloat(getComputedStyle(el).fontSize),
+      );
+      expect(fontSize).toBeGreaterThanOrEqual(16);
+    }
+
+    await amountInput.fill('1234,50');
+    const accountSelect = page.locator('#tx-account');
+    const sharedOptionValue = await accountSelect
+      .locator('option', { hasText: sharedAccName })
+      .getAttribute('value');
+    expect(sharedOptionValue).toBeTruthy();
+    await accountSelect.selectOption(sharedOptionValue!);
+
+    await page.getByRole('button', { name: /Сохранить/i }).click();
+
+    await page.goto('/transactions');
+    await expect(page.getByText('1\u00A0234,50\u00A0₽').first()).toBeVisible();
+
+    // 3. Verify Tanya sees Vanya's shared account, and NEVER sees Vanya's personal account
+    const tanyaContext = await browser.newContext({
+      viewport: page.viewportSize() ?? { width: 414, height: 896 },
+    });
+    const tanyaPage = await tanyaContext.newPage();
+    try {
+      await login(tanyaPage, TANYA);
+      await tanyaPage.goto('/accounts');
+      await expect(tanyaPage.getByText(sharedAccName)).toBeVisible();
+      await expect(tanyaPage.getByText(personalAccName)).toHaveCount(0);
+    } finally {
+      await tanyaContext.close();
+    }
+
+    // 4. Goals (Decision 2A — independent tracker)
+    await page.goto('/goals');
+    await page.getByRole('button', { name: /Новая цель/i }).click();
+    await page.getByLabel('Название цели').fill(goalName);
+    await page.getByLabel(/Целевая сумма/i).fill('100000');
+    await page.getByRole('button', { name: 'Создать цель' }).click();
+    await expect(page.getByText(goalName)).toBeVisible();
+
+    const goalCard = page.locator('article', { hasText: goalName });
+    await goalCard.getByRole('button', { name: 'Пополнить' }).click();
+    await page.getByLabel('Сумма (₽)').fill('15000');
+    await page.getByRole('button', { name: 'Записать пополнение' }).click();
+    await expect(goalCard.getByText('(15%)')).toBeVisible();
+
+    // 5. Lazy Chart.js Analytics renders canvas charts cleanly
+    await page.goto('/analytics');
+    const firstCanvas = page.locator('canvas').first();
+    await expect(firstCanvas).toBeVisible();
+    const box = await firstCanvas.boundingBox();
+    expect(box?.width ?? 0).toBeGreaterThan(100);
+    expect(box?.height ?? 0).toBeGreaterThan(100);
+
+    // 6. Battleship 10x10 vs medium bot — auto-placement, ready, fire shot, zero overflow
+    await page.goto('/games/battleship');
+    await page.getByRole('button', { name: /Бот · средний/i }).click();
+    await expect(page.getByText('Расставьте свой флот')).toBeVisible();
+    await assertNoHorizontalOverflow(page);
+
+    await page.getByRole('button', { name: 'Готов к бою' }).click();
+    await expect(page.getByText(/Ваш ход/i)).toBeVisible();
+    await assertNoHorizontalOverflow(page);
+
+    const opponentGrid = page.getByRole('grid', { name: 'Поле соперника' });
+    await opponentGrid.getByRole('gridcell').first().click();
+    await expect(page.getByText(/Последний выстрел/i)).toBeVisible();
+  });
+});

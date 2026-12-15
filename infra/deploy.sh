@@ -46,7 +46,8 @@ mkdir -p \
   "${STAGE_DIR}/web" \
   "${STAGE_DIR}/workspace/apps/api" \
   "${STAGE_DIR}/workspace/apps/web" \
-  "${STAGE_DIR}/workspace/packages/shared"
+  "${STAGE_DIR}/workspace/packages/shared" \
+  "${STAGE_DIR}/workspace/e2e"
 
 cp -R "${REPO_ROOT}/apps/web/dist/." "${STAGE_DIR}/web/"
 
@@ -54,6 +55,7 @@ cp "${REPO_ROOT}/package.json" "${STAGE_DIR}/workspace/"
 cp "${REPO_ROOT}/pnpm-workspace.yaml" "${STAGE_DIR}/workspace/"
 cp "${REPO_ROOT}/pnpm-lock.yaml" "${STAGE_DIR}/workspace/"
 cp "${REPO_ROOT}/apps/web/package.json" "${STAGE_DIR}/workspace/apps/web/"
+cp "${REPO_ROOT}/e2e/package.json" "${STAGE_DIR}/workspace/e2e/"
 
 cp "${REPO_ROOT}/packages/shared/package.json" "${STAGE_DIR}/workspace/packages/shared/"
 cp -R "${REPO_ROOT}/packages/shared/dist" "${STAGE_DIR}/workspace/packages/shared/dist"

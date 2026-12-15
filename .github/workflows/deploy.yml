@@ -41,6 +41,12 @@ jobs:
           pnpm typecheck
           pnpm test
 
+      - name: Install Playwright browsers (Chromium & WebKit)
+        run: pnpm --filter @budget/e2e exec playwright install --with-deps chromium webkit
+
+      - name: Run Playwright E2E (iPhone 11 WebKit, Android A55 Chromium, Desktop)
+        run: pnpm test:e2e
+
       - name: Deploy to VPS (tanyavanya.ru)
         env:
           VPS_SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
