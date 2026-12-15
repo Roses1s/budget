@@ -5,9 +5,13 @@ import { type AppDb } from './db/index.js';
 import { type AppEnv } from './env.js';
 import { HttpError } from './lib/errors.js';
 import { LoginRateLimiter } from './lib/rate-limit.js';
+import { RealtimeHub } from './realtime/hub.js';
 import { registerAccountRoutes } from './routes/accounts.js';
+import { registerAnalyticsRoutes } from './routes/analytics.js';
 import { registerAuthRoutes } from './routes/auth.js';
+import { registerBudgetRoutes } from './routes/budgets.js';
 import { registerCategoryRoutes } from './routes/categories.js';
+import { registerGoalRoutes } from './routes/goals.js';
 import { registerTransactionRoutes } from './routes/transactions.js';
 
 export interface BuildAppOptions {
@@ -45,19 +49,25 @@ export function buildApp({
       now,
     });
 
+  const hub = new RealtimeHub(db, env, now);
+  hub.attach(app);
+
   app.get('/api/health', async () => {
     return {
       status: 'ok',
-      version: '0.2.0',
-      stage: 'stage-2',
+      version: '0.3.0',
+      stage: 'stage-4',
       time: new Date().toISOString(),
     };
   });
 
-  registerAuthRoutes(app, { db, env, loginRateLimiter: limiter, now });
-  registerAccountRoutes(app, { db, env, now });
-  registerCategoryRoutes(app, { db, env, now });
-  registerTransactionRoutes(app, { db, env, now });
+  registerAuthRoutes(app, { db, env, loginRateLimiter: limiter, hub, now });
+  registerAccountRoutes(app, { db, env, hub, now });
+  registerCategoryRoutes(app, { db, env, hub, now });
+  registerTransactionRoutes(app, { db, env, hub, now });
+  registerBudgetRoutes(app, { db, env, hub, now });
+  registerGoalRoutes(app, { db, env, hub, now });
+  registerAnalyticsRoutes(app, { db, env, now });
 
   app.setNotFoundHandler(async (_request, reply) => {
     return reply.code(404).send({

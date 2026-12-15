@@ -76,9 +76,21 @@ export function formatRuShortDate(isoDate: string): string {
   return shortDateFmt.format(new Date(Date.UTC(y, m - 1, d)));
 }
 
+const shortMonthFmt = new Intl.DateTimeFormat('ru-RU', {
+  month: 'short',
+  timeZone: 'UTC',
+});
+
 export function formatRuMonthTitle(monthIso: string): string {
   const [y, m] = monthIso.split('-').map(Number);
   if (!y || !m) return monthIso;
   const formatted = monthTitleFmt.format(new Date(Date.UTC(y, m - 1, 1)));
+  return formatted.charAt(0).toUpperCase() + formatted.slice(1);
+}
+
+export function formatRuShortMonth(monthIso: string): string {
+  const [y, m] = monthIso.split('-').map(Number);
+  if (!y || !m) return monthIso;
+  const formatted = shortMonthFmt.format(new Date(Date.UTC(y, m - 1, 1))).replace(/\.$/, '');
   return formatted.charAt(0).toUpperCase() + formatted.slice(1);
 }

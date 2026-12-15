@@ -22,6 +22,7 @@ import { NavLink, useLocation, useNavigate, useSearchParams } from 'react-router
 import { useMeQuery, useUpdateProfileMutation } from '../hooks/useAuth';
 import { useHealthQuery } from '../hooks/useHealth';
 import { usePreferencesStore } from '../store/preferences';
+import { useRealtimeStore } from '../store/realtime';
 
 interface DesktopShellProps {
   children: ReactNode;
@@ -68,6 +69,8 @@ export function DesktopShell({ children, compact, onQuickAdd }: DesktopShellProp
   const updateProfile = useUpdateProfileMutation();
   const theme = usePreferencesStore((s) => s.theme);
   const setTheme = usePreferencesStore((s) => s.setTheme);
+  const realtimeStatus = useRealtimeStore((s) => s.status);
+  const partnerOnline = useRealtimeStore((s) => s.partnerOnline);
 
   const ThemeIcon = THEME_ICONS[theme];
 
@@ -200,16 +203,32 @@ export function DesktopShell({ children, compact, onQuickAdd }: DesktopShellProp
               }`}
               title={me.user.name}
             >
-              <span
-                className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-xs font-semibold text-white"
-                style={{ backgroundColor: me.user.avatarColor }}
-              >
-                {me.user.name.slice(0, 1).toUpperCase()}
-              </span>
+              <div className="relative shrink-0">
+                <span
+                  className="flex h-8 w-8 items-center justify-center rounded-full text-xs font-semibold text-white"
+                  style={{ backgroundColor: me.user.avatarColor }}
+                >
+                  {me.user.name.slice(0, 1).toUpperCase()}
+                </span>
+                <span
+                  title={
+                    realtimeStatus === 'connected'
+                      ? partnerOnline
+                        ? 'Синхронизация активна · партнёр в сети'
+                        : 'Синхронизация активна'
+                      : 'Переподключение...'
+                  }
+                  className={`absolute -bottom-0.5 -right-0.5 h-2.5 w-2.5 rounded-full ring-2 ring-surface ${
+                    realtimeStatus === 'connected' ? 'bg-income' : 'bg-warning'
+                  }`}
+                />
+              </div>
               {!compact ? (
                 <div className="min-w-0">
                   <div className="truncate text-xs font-semibold text-text">{me.user.name}</div>
-                  <div className="truncate text-[11px] text-text-muted">{me.user.email}</div>
+                  <div className="truncate text-[11px] text-text-muted">
+                    {partnerOnline && me.partner ? `${me.partner.name} в сети` : me.user.email}
+                  </div>
                 </div>
               ) : null}
             </NavLink>

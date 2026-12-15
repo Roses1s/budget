@@ -1,19 +1,34 @@
 import { type TransactionDto, type TransactionType } from '@budget/shared';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { Navigate, Route, Routes, useSearchParams } from 'react-router-dom';
 import { TransactionFormOverlay } from './components/TransactionFormOverlay';
 import { useMeQuery } from './hooks/useAuth';
 import { useLayoutMode } from './hooks/useLayoutMode';
+import { useRealtimeSync } from './hooks/useRealtimeSync';
 import { DesktopShell } from './layouts/DesktopShell';
 import { MobileShell } from './layouts/MobileShell';
 import { AccountsPage } from './pages/AccountsPage';
+import { BudgetPage } from './pages/BudgetPage';
 import { CategoriesPage } from './pages/CategoriesPage';
+import { GoalsPage } from './pages/GoalsPage';
 import { LoginPage } from './pages/LoginPage';
 import { MorePage } from './pages/MorePage';
 import { OverviewPage } from './pages/OverviewPage';
 import { PlaceholderPage } from './pages/PlaceholderPage';
 import { TransactionsPage } from './pages/TransactionsPage';
 import { applyThemeToDom, usePreferencesStore } from './store/preferences';
+
+// Lazy-load AnalyticsPage so Chart.js stays completely out of the initial JS bundle (<= 200 KB gzip)
+const AnalyticsPage = lazy(() => import('./pages/AnalyticsPage'));
+
+function LazyFallback() {
+  return (
+    <div className="space-y-4">
+      <div className="h-12 animate-pulse rounded-2xl border border-border bg-surface" />
+      <div className="h-64 animate-pulse rounded-2xl border border-border bg-surface" />
+    </div>
+  );
+}
 
 export function App() {
   const mode = useLayoutMode();
@@ -28,6 +43,9 @@ export function App() {
   const setHapticsEnabled = usePreferencesStore((s) => s.setHapticsEnabled);
   const syncSystemTheme = usePreferencesStore((s) => s.syncSystemTheme);
   const syncedUserIdRef = useRef<string | null>(null);
+
+  // Realtime WebSocket sync (/api/ws) + iOS background recovery when authenticated
+  useRealtimeSync(Boolean(meQuery.data));
 
   // Sync DOM attributes & theme-color
   useEffect(() => {
@@ -100,37 +118,14 @@ export function App() {
       />
       <Route path="/accounts" element={<AccountsPage />} />
       <Route path="/categories" element={<CategoriesPage />} />
-      <Route
-        path="/budget"
-        element={
-          <PlaceholderPage
-            title="Бюджеты (лимиты)"
-            subtitle="Месячные лимиты по категориям с прогресс-барами (<80% зелёный, 80–100% янтарный, >100% красный) и копированием с прошлого месяца появятся на Этапе 4."
-            stage="Этап 4"
-            icon="budget"
-          />
-        }
-      />
-      <Route
-        path="/goals"
-        element={
-          <PlaceholderPage
-            title="Цели (накопления)"
-            subtitle="Трекер общих целей с целевой суммой, прогрессом и историей пополнений/снятий от каждого участника появится на Этапе 4."
-            stage="Этап 4"
-            icon="goals"
-          />
-        }
-      />
+      <Route path="/budget" element={<BudgetPage />} />
+      <Route path="/goals" element={<GoalsPage />} />
       <Route
         path="/analytics"
         element={
-          <PlaceholderPage
-            title="Аналитика"
-            subtitle="Доходы vs расходы за месяц, структура по категориям и динамика за 6 месяцев на лёгких графиках Chart.js появятся на Этапе 4."
-            stage="Этап 4"
-            icon="analytics"
-          />
+          <Suspense fallback={<LazyFallback />}>
+            <AnalyticsPage />
+          </Suspense>
         }
       />
       <Route

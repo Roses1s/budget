@@ -13,12 +13,14 @@ import {
   createSession,
   setSessionCookie,
 } from '../plugins/auth.js';
+import { type RealtimeHub } from '../realtime/hub.js';
 import { toPartnerDto, toUserDto } from '../services/users.js';
 
 export interface AuthRoutesDeps {
   db: AppDb;
   env: AppEnv;
   loginRateLimiter: LoginRateLimiter;
+  hub?: RealtimeHub;
   now?: () => number;
 }
 
@@ -28,7 +30,7 @@ function getPartner(db: AppDb, userId: string) {
 }
 
 export function registerAuthRoutes(app: FastifyInstance, deps: AuthRoutesDeps): void {
-  const { db, env, loginRateLimiter } = deps;
+  const { db, env, loginRateLimiter, hub } = deps;
   const now = deps.now ?? (() => Date.now());
   const requireAuth = createRequireAuth(db, env, now);
 
@@ -107,6 +109,11 @@ export function registerAuthRoutes(app: FastifyInstance, deps: AuthRoutesDeps): 
     if (!updated) {
       throw new HttpError(404, 'Пользователь не найден');
     }
+
+    hub?.broadcastSync({
+      entities: ['profile', 'overview', 'transactions', 'goals'],
+      actorId: request.currentUser.id,
+    });
 
     return { user: toUserDto(updated) };
   });

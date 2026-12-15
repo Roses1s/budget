@@ -1,0 +1,529 @@
+import { formatMoney, type AnalyticsScope } from '@budget/shared';
+import {
+  ArcElement,
+  BarController,
+  BarElement,
+  CategoryScale,
+  Chart,
+  DoughnutController,
+  Legend,
+  LinearScale,
+  Tooltip,
+  type ChartConfiguration,
+} from 'chart.js';
+import { BarChart3, ChevronLeft, ChevronRight, TrendingDown, TrendingUp } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { useAnalyticsQuery } from '../hooks/useStage4Data';
+import {
+  currentMonthIso,
+  formatRuMonthTitle,
+  formatRuShortMonth,
+  shiftMonthIso,
+} from '../lib/date';
+import { CategoryIcon } from '../lib/icons';
+import { usePreferencesStore } from '../store/preferences';
+
+Chart.register(
+  ArcElement,
+  BarElement,
+  CategoryScale,
+  LinearScale,
+  Tooltip,
+  Legend,
+  DoughnutController,
+  BarController,
+);
+
+function readCssVar(name: string, fallback: string): string {
+  if (typeof window === 'undefined') return fallback;
+  const val = getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+  return val || fallback;
+}
+
+function formatCompactRubles(kopecks: number): string {
+  const rub = kopecks / 100;
+  if (Math.abs(rub) >= 1_000_000) return `${(rub / 1_000_000).toFixed(1)} млн`;
+  if (Math.abs(rub) >= 1_000) return `${Math.round(rub / 1_000)} тыс`;
+  return String(Math.round(rub));
+}
+
+function ChartCanvas({
+  config,
+  heightClass = 'h-60',
+  ariaLabel,
+}: {
+  config: ChartConfiguration;
+  heightClass?: string;
+  ariaLabel: string;
+}) {
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const chart = new Chart(canvas, config);
+    return () => {
+      chart.destroy();
+    };
+  }, [config]);
+
+  return (
+    <div className={`relative w-full ${heightClass}`}>
+      <canvas ref={canvasRef} aria-label={ariaLabel} role="img" />
+    </div>
+  );
+}
+
+export function AnalyticsPage() {
+  const [month, setMonth] = useState(currentMonthIso);
+  const [scope, setScope] = useState<AnalyticsScope>('all');
+  const [breakdownType, setBreakdownType] = useState<'expense' | 'income'>('expense');
+  const theme = usePreferencesStore((s) => s.theme);
+  const resolvedTheme = usePreferencesStore((s) => s.resolvedTheme);
+
+  const analyticsQuery = useAnalyticsQuery(month, scope);
+  const data = analyticsQuery.data;
+
+  // Read live palette colors whenever theme changes
+  const palette = useMemo(() => {
+    void theme;
+    void resolvedTheme;
+    return {
+      income: readCssVar('--income', '#15803d'),
+      expense: readCssVar('--expense', '#b91c1c'),
+      text: readCssVar('--text', '#0f172a'),
+      muted: readCssVar('--text-muted', '#64748b'),
+      border: readCssVar('--border', '#e2e8f0'),
+      surface: readCssVar('--surface', '#ffffff'),
+    };
+  }, [theme, resolvedTheme]);
+
+  const breakdownItems = useMemo(() => {
+    if (!data) return [];
+    return breakdownType === 'expense' ? data.expensesByCategory : data.incomesByCategory;
+  }, [data, breakdownType]);
+
+  const breakdownTotal = useMemo(() => {
+    if (!data) return 0;
+    return breakdownType === 'expense' ? data.monthExpense : data.monthIncome;
+  }, [data, breakdownType]);
+
+  // Chart 1: Income vs Expense (current month vs previous month)
+  const incomeVsExpenseConfig = useMemo<ChartConfiguration | null>(() => {
+    if (!data) return null;
+    const prevMonthLabel = formatRuShortMonth(shiftMonthIso(month, -1));
+    const curMonthLabel = formatRuShortMonth(month);
+
+    return {
+      type: 'bar',
+      data: {
+        labels: [prevMonthLabel, curMonthLabel],
+        datasets: [
+          {
+            label: 'Доходы',
+            data: [data.prevMonthIncome / 100, data.monthIncome / 100],
+            backgroundColor: palette.income,
+            borderRadius: 8,
+            maxBarThickness: 38,
+          },
+          {
+            label: 'Расходы',
+            data: [data.prevMonthExpense / 100, data.monthExpense / 100],
+            backgroundColor: palette.expense,
+            borderRadius: 8,
+            maxBarThickness: 38,
+          },
+        ],
+      },
+      options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        plugins: {
+          legend: {
+            position: 'bottom',
+            labels: {
+              color: palette.muted,
+              boxWidth: 10,
+              boxHeight: 10,
+              usePointStyle: true,
+              pointStyle: 'circle',
+              font: { family: 'Inter, system-ui, sans-serif', size: 12 },
+            },
+          },
+          tooltip: {
+            callbacks: {
+              label: (ctx) =>
+                `${ctx.dataset.label}: ${formatMoney(Math.round(Number(ctx.raw ?? 0) * 100), { hideZeroKopecks: true })}`,
+            },
+          },
+        },
+        scales: {
+          x: {
+            grid: { display: false },
+            ticks: { color: palette.muted, font: { size: 12 } },
+            border: { display: false },
+          },
+          y: {
+            beginAtZero: true,
+            grid: { color: palette.border },
+            border: { display: false },
+            ticks: {
+              color: palette.muted,
+              font: { size: 11 },
+              callback: (v) => formatCompactRubles(Number(v) * 100),
+            },
+          },
+        },
+      },
+    };
+  }, [data, month, palette]);
+
+  // Chart 2: Category breakdown Doughnut
+  const breakdownConfig = useMemo<ChartConfiguration | null>(() => {
+    if (breakdownItems.length === 0) return null;
+    return {
+      type: 'doughnut',
+      data: {
+        labels: breakdownItems.map((i) => i.name),
+        datasets: [
+          {
+            data: breakdownItems.map((i) => i.totalAmount / 100),
+            backgroundColor: breakdownItems.map((i) => i.color),
+            borderColor: palette.surface,
+            borderWidth: 2,
+            hoverOffset: 4,
+          },
+        ],
+      },
+      options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        cutout: '66%',
+        plugins: {
+          legend: { display: false },
+          tooltip: {
+            callbacks: {
+              label: (ctx) => {
+                const item = breakdownItems[ctx.dataIndex];
+                if (!item) return '';
+                return `${item.name}: ${formatMoney(item.totalAmount, { hideZeroKopecks: true })} (${item.sharePercent}%)`;
+              },
+            },
+          },
+        },
+      },
+    };
+  }, [breakdownItems, palette]);
+
+  // Chart 3: 6-month dynamics
+  const dynamicsConfig = useMemo<ChartConfiguration | null>(() => {
+    if (!data) return null;
+    return {
+      type: 'bar',
+      data: {
+        labels: data.monthlyDynamics.map((p) => formatRuShortMonth(p.month)),
+        datasets: [
+          {
+            label: 'Доходы',
+            data: data.monthlyDynamics.map((p) => p.incomeAmount / 100),
+            backgroundColor: palette.income,
+            borderRadius: 6,
+            maxBarThickness: 24,
+          },
+          {
+            label: 'Расходы',
+            data: data.monthlyDynamics.map((p) => p.expenseAmount / 100),
+            backgroundColor: palette.expense,
+            borderRadius: 6,
+            maxBarThickness: 24,
+          },
+        ],
+      },
+      options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        plugins: {
+          legend: {
+            position: 'bottom',
+            labels: {
+              color: palette.muted,
+              boxWidth: 10,
+              boxHeight: 10,
+              usePointStyle: true,
+              pointStyle: 'circle',
+              font: { family: 'Inter, system-ui, sans-serif', size: 12 },
+            },
+          },
+          tooltip: {
+            callbacks: {
+              label: (ctx) =>
+                `${ctx.dataset.label}: ${formatMoney(Math.round(Number(ctx.raw ?? 0) * 100), { hideZeroKopecks: true })}`,
+            },
+          },
+        },
+        scales: {
+          x: {
+            grid: { display: false },
+            ticks: { color: palette.muted, font: { size: 12 } },
+            border: { display: false },
+          },
+          y: {
+            beginAtZero: true,
+            grid: { color: palette.border },
+            border: { display: false },
+            ticks: {
+              color: palette.muted,
+              font: { size: 11 },
+              callback: (v) => formatCompactRubles(Number(v) * 100),
+            },
+          },
+        },
+      },
+    };
+  }, [data, palette]);
+
+  return (
+    <div className="space-y-4">
+      {/* Controls: Month switcher + Scope */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="inline-flex items-center gap-1 rounded-xl border border-border bg-surface p-1">
+          <button
+            type="button"
+            onClick={() => setMonth((m) => shiftMonthIso(m, -1))}
+            aria-label="Предыдущий месяц"
+            className="no-select flex h-9 w-9 items-center justify-center rounded-lg text-text-secondary transition-colors hover:bg-surface-subtle hover:text-text"
+          >
+            <ChevronLeft className="h-4 w-4" />
+          </button>
+          <span className="min-w-[144px] px-2 text-center text-sm font-semibold text-text">
+            {formatRuMonthTitle(month)}
+          </span>
+          <button
+            type="button"
+            onClick={() => setMonth((m) => shiftMonthIso(m, 1))}
+            aria-label="Следующий месяц"
+            className="no-select flex h-9 w-9 items-center justify-center rounded-lg text-text-secondary transition-colors hover:bg-surface-subtle hover:text-text"
+          >
+            <ChevronRight className="h-4 w-4" />
+          </button>
+        </div>
+
+        <div className="inline-flex rounded-xl border border-border bg-surface p-1">
+          <button
+            type="button"
+            onClick={() => setScope('all')}
+            className={`no-select h-8 rounded-lg px-3 text-xs font-medium transition-colors ${
+              scope === 'all' ? 'bg-accent-soft text-accent' : 'text-text-secondary hover:text-text'
+            }`}
+          >
+            Все доступные
+          </button>
+          <button
+            type="button"
+            onClick={() => setScope('shared')}
+            className={`no-select h-8 rounded-lg px-3 text-xs font-medium transition-colors ${
+              scope === 'shared'
+                ? 'bg-accent-soft text-accent'
+                : 'text-text-secondary hover:text-text'
+            }`}
+          >
+            Только общие
+          </button>
+        </div>
+      </div>
+
+      {analyticsQuery.isLoading ? (
+        <div className="space-y-4">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+            <div className="h-24 animate-pulse rounded-2xl border border-border bg-surface" />
+            <div className="h-24 animate-pulse rounded-2xl border border-border bg-surface" />
+            <div className="h-24 animate-pulse rounded-2xl border border-border bg-surface" />
+          </div>
+          <div className="h-72 animate-pulse rounded-2xl border border-border bg-surface" />
+        </div>
+      ) : analyticsQuery.isError ? (
+        <div className="rounded-2xl border border-border bg-surface p-5 text-sm text-expense">
+          Не удалось загрузить аналитику. Попробуйте обновить страницу.
+        </div>
+      ) : data ? (
+        <>
+          {/* KPI Summary Cards */}
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+            <div className="rounded-2xl border border-border bg-surface p-4">
+              <div className="flex items-center justify-between text-xs font-medium text-text-muted">
+                <span>Доходы</span>
+                <TrendingUp className="h-4 w-4 text-income" />
+              </div>
+              <div className="mt-1.5 text-xl font-semibold text-income tabular-nums">
+                +{formatMoney(data.monthIncome, { hideZeroKopecks: true })}
+              </div>
+              <div className="mt-1 text-[11px] text-text-muted tabular-nums">
+                Прошлый месяц: {formatMoney(data.prevMonthIncome, { hideZeroKopecks: true })}
+              </div>
+            </div>
+
+            <div className="rounded-2xl border border-border bg-surface p-4">
+              <div className="flex items-center justify-between text-xs font-medium text-text-muted">
+                <span>Расходы</span>
+                <TrendingDown className="h-4 w-4 text-expense" />
+              </div>
+              <div className="mt-1.5 text-xl font-semibold text-expense tabular-nums">
+                −{formatMoney(data.monthExpense, { hideZeroKopecks: true })}
+              </div>
+              <div className="mt-1 text-[11px] text-text-muted tabular-nums">
+                Прошлый месяц: {formatMoney(data.prevMonthExpense, { hideZeroKopecks: true })}
+              </div>
+            </div>
+
+            <div className="rounded-2xl border border-border bg-surface p-4">
+              <div className="flex items-center justify-between text-xs font-medium text-text-muted">
+                <span>Баланс месяца</span>
+                <BarChart3 className="h-4 w-4 text-accent" />
+              </div>
+              <div
+                className={`mt-1.5 text-xl font-semibold tabular-nums ${
+                  data.netAmount >= 0 ? 'text-text' : 'text-expense'
+                }`}
+              >
+                {data.netAmount >= 0 ? '+' : '−'}
+                {formatMoney(Math.abs(data.netAmount), { hideZeroKopecks: true })}
+              </div>
+              <div className="mt-1 text-[11px] text-text-muted tabular-nums">
+                {data.monthIncome > 0
+                  ? `Норма сбережений: ${data.savingsRate}%`
+                  : 'Нет доходов за месяц'}
+              </div>
+            </div>
+          </div>
+
+          {/* Row: Breakdown + Income vs Expense */}
+          <div className="grid grid-cols-1 gap-4 lg:grid-cols-5">
+            {/* Category breakdown */}
+            <section className="rounded-2xl border border-border bg-surface p-4 sm:p-5 lg:col-span-3">
+              <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+                <h2 className="text-sm font-semibold text-text">Структура по категориям</h2>
+                <div className="inline-flex rounded-xl border border-border bg-bg p-0.5">
+                  <button
+                    type="button"
+                    onClick={() => setBreakdownType('expense')}
+                    className={`no-select h-7 rounded-lg px-2.5 text-xs font-medium transition-colors ${
+                      breakdownType === 'expense'
+                        ? 'bg-surface text-text shadow-sm'
+                        : 'text-text-muted hover:text-text'
+                    }`}
+                  >
+                    Расходы
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setBreakdownType('income')}
+                    className={`no-select h-7 rounded-lg px-2.5 text-xs font-medium transition-colors ${
+                      breakdownType === 'income'
+                        ? 'bg-surface text-text shadow-sm'
+                        : 'text-text-muted hover:text-text'
+                    }`}
+                  >
+                    Доходы
+                  </button>
+                </div>
+              </div>
+
+              {breakdownItems.length === 0 ? (
+                <div className="flex h-52 items-center justify-center text-sm text-text-muted">
+                  За {formatRuMonthTitle(month)} нет операций этого типа
+                </div>
+              ) : (
+                <div className="grid grid-cols-1 items-center gap-5 sm:grid-cols-5">
+                  <div className="relative mx-auto w-full max-w-[210px] sm:col-span-2">
+                    {breakdownConfig ? (
+                      <ChartCanvas
+                        config={breakdownConfig}
+                        heightClass="h-52"
+                        ariaLabel="Структура по категориям"
+                      />
+                    ) : null}
+                    <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center text-center">
+                      <span className="text-[11px] text-text-muted">Всего</span>
+                      <span className="mt-0.5 text-sm font-semibold text-text tabular-nums">
+                        {formatMoney(breakdownTotal, { hideZeroKopecks: true })}
+                      </span>
+                    </div>
+                  </div>
+
+                  <ul className="space-y-2.5 sm:col-span-3">
+                    {breakdownItems.map((item) => (
+                      <li key={item.categoryId ?? 'none'} className="space-y-1">
+                        <div className="flex items-center justify-between gap-2 text-xs">
+                          <div className="flex min-w-0 items-center gap-2">
+                            <span
+                              className="flex h-6 w-6 shrink-0 items-center justify-center rounded-lg text-white"
+                              style={{ backgroundColor: item.color }}
+                            >
+                              <CategoryIcon name={item.icon} className="h-3.5 w-3.5" />
+                            </span>
+                            <span className="truncate font-medium text-text">{item.name}</span>
+                            <span className="shrink-0 text-[11px] text-text-muted tabular-nums">
+                              {item.sharePercent}%
+                            </span>
+                          </div>
+                          <span className="shrink-0 font-semibold text-text tabular-nums">
+                            {formatMoney(item.totalAmount, { hideZeroKopecks: true })}
+                          </span>
+                        </div>
+                        <div className="h-1.5 w-full overflow-hidden rounded-full bg-surface-subtle">
+                          <div
+                            className="h-full rounded-full"
+                            style={{
+                              width: `${Math.min(100, item.sharePercent)}%`,
+                              backgroundColor: item.color,
+                            }}
+                          />
+                        </div>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+            </section>
+
+            {/* Income vs Expense comparison */}
+            <section className="rounded-2xl border border-border bg-surface p-4 sm:p-5 lg:col-span-2">
+              <div className="mb-4">
+                <h2 className="text-sm font-semibold text-text">Доходы vs Расходы</h2>
+                <p className="text-xs text-text-muted">Сравнение с предыдущим месяцем</p>
+              </div>
+              {incomeVsExpenseConfig ? (
+                <ChartCanvas
+                  config={incomeVsExpenseConfig}
+                  heightClass="h-56"
+                  ariaLabel="Сравнение доходов и расходов"
+                />
+              ) : null}
+            </section>
+          </div>
+
+          {/* 6-Month Dynamics */}
+          <section className="rounded-2xl border border-border bg-surface p-4 sm:p-5">
+            <div className="mb-4 flex flex-wrap items-baseline justify-between gap-2">
+              <div>
+                <h2 className="text-sm font-semibold text-text">Динамика за 6 месяцев</h2>
+                <p className="text-xs text-text-muted">
+                  Доходы и расходы без учёта переводов между счетами
+                </p>
+              </div>
+            </div>
+            {dynamicsConfig ? (
+              <ChartCanvas
+                config={dynamicsConfig}
+                heightClass="h-64"
+                ariaLabel="Динамика доходов и расходов за 6 месяцев"
+              />
+            ) : null}
+          </section>
+        </>
+      ) : null}
+    </div>
+  );
+}
+
+export default AnalyticsPage;

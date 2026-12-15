@@ -32,6 +32,7 @@ import { usePwaInstall } from '../hooks/usePwaInstall';
 import { supportsHaptics, triggerHaptic } from '../lib/haptics';
 import { COLOR_PALETTE } from '../lib/icons';
 import { usePreferencesStore } from '../store/preferences';
+import { useRealtimeStore } from '../store/realtime';
 
 export function MorePage() {
   const mode = useLayoutMode();
@@ -41,6 +42,8 @@ export function MorePage() {
 
   const hapticsEnabled = usePreferencesStore((s) => s.hapticsEnabled);
   const setHapticsEnabled = usePreferencesStore((s) => s.setHapticsEnabled);
+  const realtimeStatus = useRealtimeStore((s) => s.status);
+  const partnerOnline = useRealtimeStore((s) => s.partnerOnline);
   const hasVibration = supportsHaptics();
 
   const updateProfile = useUpdateProfileMutation();
@@ -143,8 +146,20 @@ export function MorePage() {
                   <div className="truncate text-base font-semibold text-text">{me.user.name}</div>
                   <div className="truncate text-xs text-text-muted">{me.user.email}</div>
                   {me.partner ? (
-                    <div className="mt-0.5 truncate text-[11px] text-text-secondary">
-                      Общий бюджет с: {me.partner.name}
+                    <div className="mt-0.5 flex items-center gap-1.5 truncate text-[11px] text-text-secondary">
+                      <span
+                        className={`inline-block h-1.5 w-1.5 shrink-0 rounded-full ${
+                          partnerOnline
+                            ? 'bg-income'
+                            : realtimeStatus === 'connected'
+                              ? 'bg-border-strong'
+                              : 'bg-warning'
+                        }`}
+                      />
+                      <span className="truncate">
+                        {me.partner.name}
+                        {partnerOnline ? ' · в сети' : ''}
+                      </span>
                     </div>
                   ) : null}
                 </div>

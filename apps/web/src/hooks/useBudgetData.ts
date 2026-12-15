@@ -187,6 +187,8 @@ export function useCreateTransactionMutation() {
       void qc.invalidateQueries({ queryKey: ['transactions'] });
       void qc.invalidateQueries({ queryKey: ['accounts'] });
       void qc.invalidateQueries({ queryKey: ['overview'] });
+      void qc.invalidateQueries({ queryKey: ['budgets'] });
+      void qc.invalidateQueries({ queryKey: ['analytics'] });
     },
   });
 }
@@ -203,6 +205,8 @@ export function useUpdateTransactionMutation() {
       void qc.invalidateQueries({ queryKey: ['transactions'] });
       void qc.invalidateQueries({ queryKey: ['accounts'] });
       void qc.invalidateQueries({ queryKey: ['overview'] });
+      void qc.invalidateQueries({ queryKey: ['budgets'] });
+      void qc.invalidateQueries({ queryKey: ['analytics'] });
     },
   });
 }
@@ -218,6 +222,8 @@ export function useDeleteTransactionMutation() {
       void qc.invalidateQueries({ queryKey: ['transactions'] });
       void qc.invalidateQueries({ queryKey: ['accounts'] });
       void qc.invalidateQueries({ queryKey: ['overview'] });
+      void qc.invalidateQueries({ queryKey: ['budgets'] });
+      void qc.invalidateQueries({ queryKey: ['analytics'] });
     },
   });
 }

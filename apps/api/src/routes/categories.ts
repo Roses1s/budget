@@ -13,6 +13,7 @@ import { type AppEnv } from '../env.js';
 import { generateId } from '../lib/crypto.js';
 import { HttpError } from '../lib/errors.js';
 import { createRequireAuth } from '../plugins/auth.js';
+import { type RealtimeHub } from '../realtime/hub.js';
 
 export function toCategoryDto(row: CategoryRow): CategoryDto {
   return {
@@ -42,9 +43,9 @@ const idParamSchema = z.object({
 
 export function registerCategoryRoutes(
   app: FastifyInstance,
-  deps: { db: AppDb; env: AppEnv; now?: () => number },
+  deps: { db: AppDb; env: AppEnv; hub?: RealtimeHub; now?: () => number },
 ): void {
-  const { db, env } = deps;
+  const { db, env, hub } = deps;
   const now = deps.now ?? (() => Date.now());
   const requireAuth = createRequireAuth(db, env, now);
 
@@ -90,6 +91,11 @@ export function registerCategoryRoutes(
     const created = db.select().from(categories).where(eq(categories.id, id)).get();
     if (!created) throw new HttpError(500, 'Не удалось создать категорию');
 
+    hub?.broadcastSync({
+      entities: ['categories'],
+      actorId: request.currentUser.id,
+    });
+
     return reply.code(201).send({ category: toCategoryDto(created) });
   });
 
@@ -116,6 +122,11 @@ export function registerCategoryRoutes(
     const updated = db.select().from(categories).where(eq(categories.id, id)).get();
     if (!updated) throw new HttpError(404, 'Категория не найдена');
 
+    hub?.broadcastSync({
+      entities: ['categories', 'budgets', 'transactions', 'overview', 'analytics'],
+      actorId: request.currentUser.id,
+    });
+
     return { category: toCategoryDto(updated) };
   });
 
@@ -141,6 +152,12 @@ export function registerCategoryRoutes(
     }
 
     db.delete(categories).where(eq(categories.id, id)).run();
+
+    hub?.broadcastSync({
+      entities: ['categories', 'budgets'],
+      actorId: request.currentUser.id,
+    });
+
     return reply.code(204).send();
   });
 }

@@ -22,8 +22,10 @@ import {
 } from '../db/schema.js';
 import { type AppEnv } from '../env.js';
 import { generateId } from '../lib/crypto.js';
+import { currentMoscowMonth, getMonthDateRange } from '../lib/date.js';
 import { HttpError } from '../lib/errors.js';
 import { createRequireAuth } from '../plugins/auth.js';
+import { type RealtimeHub } from '../realtime/hub.js';
 import { canAccessAccount, toAccountDto } from './accounts.js';
 
 const idParamSchema = z.object({
@@ -36,28 +38,6 @@ const overviewQuerySchema = z.object({
     .regex(/^\d{4}-\d{2}$/, 'Формат месяца: YYYY-MM')
     .optional(),
 });
-
-function currentMoscowMonth(nowMs: number): string {
-  const parts = new Intl.DateTimeFormat('en-CA', {
-    timeZone: 'Europe/Moscow',
-    year: 'numeric',
-    month: '2-digit',
-  }).formatToParts(new Date(nowMs));
-  const year = parts.find((p) => p.type === 'year')?.value ?? '2026';
-  const month = parts.find((p) => p.type === 'month')?.value ?? '01';
-  return `${year}-${month}`;
-}
-
-function getMonthDateRange(month: string): { from: string; to: string } {
-  const [yStr, mStr] = month.split('-');
-  const y = Number(yStr);
-  const m = Number(mStr);
-  const lastDay = new Date(Date.UTC(y, m, 0)).getUTCDate();
-  return {
-    from: `${month}-01`,
-    to: `${month}-${String(lastDay).padStart(2, '0')}`,
-  };
-}
 
 type DbLike = Pick<AppDb, 'select' | 'insert' | 'update' | 'delete'>;
 
@@ -219,9 +199,9 @@ function canAccessExistingTransaction(
 
 export function registerTransactionRoutes(
   app: FastifyInstance,
-  deps: { db: AppDb; env: AppEnv; now?: () => number },
+  deps: { db: AppDb; env: AppEnv; hub?: RealtimeHub; now?: () => number },
 ): void {
-  const { db, env } = deps;
+  const { db, env, hub } = deps;
   const now = deps.now ?? (() => Date.now());
   const requireAuth = createRequireAuth(db, env, now);
 
@@ -375,6 +355,12 @@ export function registerTransactionRoutes(
       return dto;
     });
 
+    hub?.broadcastSync({
+      entities: ['transactions', 'accounts', 'overview', 'budgets', 'analytics'],
+      actorId: userId,
+      onlyUserId: created.accountIsPersonal ? userId : undefined,
+    });
+
     return reply.code(201).send({ transaction: created });
   });
 
@@ -384,11 +370,12 @@ export function registerTransactionRoutes(
     const userId = request.currentUser.id;
     const timestamp = now();
 
-    const updated = db.transaction((tx) => {
+    const { dto: updated, onlyPersonal } = db.transaction((tx) => {
       const existing = tx.select().from(transactions).where(eq(transactions.id, id)).get();
       if (!existing || !canAccessExistingTransaction(tx, existing, userId)) {
         throw new HttpError(404, 'Операция не найдена');
       }
+      const oldAcc = tx.select().from(accounts).where(eq(accounts.id, existing.accountId)).get();
 
       const nextType = patch.type ?? existing.type;
       const mergedRaw = {
@@ -451,7 +438,13 @@ export function registerTransactionRoutes(
 
       const dto = fetchTransactionDto(tx, id, userId);
       if (!dto) throw new HttpError(500, 'Не удалось обновить операцию');
-      return dto;
+      return { dto, onlyPersonal: Boolean(oldAcc?.isPersonal) && dto.accountIsPersonal };
+    });
+
+    hub?.broadcastSync({
+      entities: ['transactions', 'accounts', 'overview', 'budgets', 'analytics'],
+      actorId: userId,
+      onlyUserId: onlyPersonal ? userId : undefined,
     });
 
     return { transaction: updated };
@@ -462,14 +455,22 @@ export function registerTransactionRoutes(
     const userId = request.currentUser.id;
     const timestamp = now();
 
-    db.transaction((tx) => {
+    const wasPersonal = db.transaction((tx) => {
       const existing = tx.select().from(transactions).where(eq(transactions.id, id)).get();
       if (!existing || !canAccessExistingTransaction(tx, existing, userId)) {
         throw new HttpError(404, 'Операция не найдена');
       }
+      const acc = tx.select().from(accounts).where(eq(accounts.id, existing.accountId)).get();
 
       applyTransactionEffect(tx, existing, -1, timestamp);
       tx.delete(transactions).where(eq(transactions.id, id)).run();
+      return Boolean(acc?.isPersonal);
+    });
+
+    hub?.broadcastSync({
+      entities: ['transactions', 'accounts', 'overview', 'budgets', 'analytics'],
+      actorId: userId,
+      onlyUserId: wasPersonal ? userId : undefined,
     });
 
     return reply.code(204).send();

@@ -8,6 +8,7 @@ import { type AppEnv } from '../env.js';
 import { generateId } from '../lib/crypto.js';
 import { HttpError } from '../lib/errors.js';
 import { createRequireAuth } from '../plugins/auth.js';
+import { type RealtimeHub } from '../realtime/hub.js';
 
 export function toAccountDto(row: AccountRow): AccountDto {
   return {
@@ -41,9 +42,9 @@ const idParamSchema = z.object({
 
 export function registerAccountRoutes(
   app: FastifyInstance,
-  deps: { db: AppDb; env: AppEnv; now?: () => number },
+  deps: { db: AppDb; env: AppEnv; hub?: RealtimeHub; now?: () => number },
 ): void {
-  const { db, env } = deps;
+  const { db, env, hub } = deps;
   const now = deps.now ?? (() => Date.now());
   const requireAuth = createRequireAuth(db, env, now);
 
@@ -93,6 +94,12 @@ export function registerAccountRoutes(
     const created = db.select().from(accounts).where(eq(accounts.id, id)).get();
     if (!created) throw new HttpError(500, 'Не удалось создать счёт');
 
+    hub?.broadcastSync({
+      entities: ['accounts', 'overview'],
+      actorId: request.currentUser.id,
+      onlyUserId: created.isPersonal ? request.currentUser.id : undefined,
+    });
+
     return reply.code(201).send({ account: toAccountDto(created) });
   });
 
@@ -116,6 +123,12 @@ export function registerAccountRoutes(
     const updated = db.select().from(accounts).where(eq(accounts.id, id)).get();
     if (!updated) throw new HttpError(404, 'Счёт не найден');
 
+    hub?.broadcastSync({
+      entities: ['accounts', 'overview', 'transactions'],
+      actorId: request.currentUser.id,
+      onlyUserId: updated.isPersonal ? request.currentUser.id : undefined,
+    });
+
     return { account: toAccountDto(updated) };
   });
 
@@ -138,6 +151,13 @@ export function registerAccountRoutes(
     }
 
     db.delete(accounts).where(eq(accounts.id, id)).run();
+
+    hub?.broadcastSync({
+      entities: ['accounts', 'overview'],
+      actorId: request.currentUser.id,
+      onlyUserId: existing.isPersonal ? request.currentUser.id : undefined,
+    });
+
     return reply.code(204).send();
   });
 }

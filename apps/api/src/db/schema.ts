@@ -1,4 +1,4 @@
-import { index, integer, sqliteTable, text } from 'drizzle-orm/sqlite-core';
+import { index, integer, sqliteTable, text, uniqueIndex } from 'drizzle-orm/sqlite-core';
 
 export const users = sqliteTable('users', {
   id: text('id').primaryKey(),
@@ -101,8 +101,68 @@ export const transactions = sqliteTable(
   ],
 );
 
+export const budgets = sqliteTable(
+  'budgets',
+  {
+    id: text('id').primaryKey(),
+    month: text('month').notNull(), // YYYY-MM
+    categoryId: text('category_id')
+      .notNull()
+      .references(() => categories.id, { onDelete: 'cascade' }),
+    limitAmount: integer('limit_amount').notNull(), // integer kopecks (> 0)
+    createdAt: integer('created_at').notNull(),
+    updatedAt: integer('updated_at').notNull(),
+  },
+  (table) => [
+    uniqueIndex('uq_budgets_month_category').on(table.month, table.categoryId),
+    index('idx_budgets_month').on(table.month),
+  ],
+);
+
+export const goals = sqliteTable(
+  'goals',
+  {
+    id: text('id').primaryKey(),
+    title: text('title').notNull(),
+    targetAmount: integer('target_amount').notNull(), // integer kopecks (> 0)
+    deadline: text('deadline'), // nullable YYYY-MM-DD
+    icon: text('icon').notNull().default('Target'),
+    color: text('color').notNull().default('#2563eb'),
+    isArchived: integer('is_archived', { mode: 'boolean' }).notNull().default(false),
+    createdBy: text('created_by')
+      .notNull()
+      .references(() => users.id, { onDelete: 'restrict' }),
+    createdAt: integer('created_at').notNull(),
+    updatedAt: integer('updated_at').notNull(),
+  },
+  (table) => [index('idx_goals_archived_created').on(table.isArchived, table.createdAt)],
+);
+
+export const goalContributions = sqliteTable(
+  'goal_contributions',
+  {
+    id: text('id').primaryKey(),
+    goalId: text('goal_id')
+      .notNull()
+      .references(() => goals.id, { onDelete: 'cascade' }),
+    userId: text('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'restrict' }),
+    amount: integer('amount').notNull(), // signed kopecks: >0 deposit, <0 withdrawal
+    date: text('date').notNull(), // YYYY-MM-DD
+    note: text('note').notNull().default(''),
+    createdAt: integer('created_at').notNull(),
+  },
+  (table) => [
+    index('idx_goal_contributions_goal_date').on(table.goalId, table.date, table.createdAt),
+  ],
+);
+
 export type UserRow = typeof users.$inferSelect;
 export type SessionRow = typeof sessions.$inferSelect;
 export type AccountRow = typeof accounts.$inferSelect;
 export type CategoryRow = typeof categories.$inferSelect;
 export type TransactionRow = typeof transactions.$inferSelect;
+export type BudgetRow = typeof budgets.$inferSelect;
+export type GoalRow = typeof goals.$inferSelect;
+export type GoalContributionRow = typeof goalContributions.$inferSelect;
