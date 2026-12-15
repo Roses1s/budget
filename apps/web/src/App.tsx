@@ -198,14 +198,19 @@ export function App() {
     }
   }, [meQuery.data, searchParams, setSearchParams]);
 
-  const openQuickAdd = useCallback((type?: TransactionType) => {
-    const safeType: TransactionType =
-      type === 'income' || type === 'transfer' || type === 'expense' ? type : 'expense';
-    setEditingTx(null);
-    setTxInitialDraft(null);
-    setTxInitialType(safeType);
-    setTxOverlayOpen(true);
-  }, []);
+  const openQuickAdd = useCallback(
+    (type?: TransactionType) => {
+      const safeType: TransactionType =
+        type === 'income' || type === 'transfer' || type === 'expense' ? type : 'expense';
+      const activeOverviewAccountId =
+        pathname === '/' ? usePreferencesStore.getState().overviewAccountId : null;
+      setEditingTx(null);
+      setTxInitialDraft(activeOverviewAccountId ? { accountId: activeOverviewAccountId } : null);
+      setTxInitialType(safeType);
+      setTxOverlayOpen(true);
+    },
+    [pathname],
+  );
 
   const openExpenseWithDraft = useCallback((draft: TransactionDraft) => {
     setEditingTx(null);

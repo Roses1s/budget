@@ -9,6 +9,7 @@ import {
 } from '@budget/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ApiError, apiFetch } from '../lib/api';
+import { usePreferencesStore } from '../store/preferences';
 
 export const AUTH_ME_KEY = ['auth', 'me'] as const;
 export const AUTH_SESSIONS_KEY = ['auth', 'sessions'] as const;
@@ -54,6 +55,7 @@ export function useLogoutMutation() {
   return useMutation({
     mutationFn: () => apiFetch<void>('/api/auth/logout', { method: 'POST' }),
     onSuccess: () => {
+      usePreferencesStore.getState().setOverviewAccountId(null);
       queryClient.clear();
       queryClient.setQueryData(AUTH_ME_KEY, null);
     },
@@ -65,6 +67,7 @@ export function useLogoutAllMutation() {
   return useMutation({
     mutationFn: () => apiFetch<void>('/api/auth/logout-all', { method: 'POST' }),
     onSuccess: () => {
+      usePreferencesStore.getState().setOverviewAccountId(null);
       queryClient.clear();
       queryClient.setQueryData(AUTH_ME_KEY, null);
     },

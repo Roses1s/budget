@@ -82,7 +82,7 @@ export function buildApp({
   app.get('/api/health', async () => {
     return {
       status: 'ok',
-      version: '1.8.2',
+      version: '1.9.0',
       stage: 'mvp',
       time: new Date().toISOString(),
     };

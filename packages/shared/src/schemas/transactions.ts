@@ -126,6 +126,7 @@ export interface TransactionsListResponse {
 
 export interface OverviewResponse {
   month: string; // YYYY-MM
+  selectedAccountId: string | null;
   totalBalance: number;
   sharedBalance: number;
   personalBalance: number;

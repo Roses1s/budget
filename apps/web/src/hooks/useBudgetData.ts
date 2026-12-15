@@ -13,7 +13,13 @@ import {
   type UpdateCategoryInput,
   type UpdateTransactionInput,
 } from '@budget/shared';
-import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import {
+  keepPreviousData,
+  useInfiniteQuery,
+  useMutation,
+  useQuery,
+  useQueryClient,
+} from '@tanstack/react-query';
 import { apiFetch } from '../lib/api';
 
 export interface TransactionFilters {
@@ -26,13 +32,17 @@ export interface TransactionFilters {
   q?: string;
 }
 
-export function useOverviewQuery(month?: string) {
+export function useOverviewQuery(month?: string, accountId?: string | null) {
   return useQuery({
-    queryKey: ['overview', month ?? 'current'],
-    queryFn: () =>
-      apiFetch<OverviewResponse>(
-        month ? `/api/overview?month=${encodeURIComponent(month)}` : '/api/overview',
-      ),
+    queryKey: ['overview', month ?? 'current', accountId ?? 'all'],
+    queryFn: () => {
+      const params = new URLSearchParams();
+      if (month) params.set('month', month);
+      if (accountId) params.set('accountId', accountId);
+      const qs = params.toString();
+      return apiFetch<OverviewResponse>(`/api/overview${qs ? `?${qs}` : ''}`);
+    },
+    placeholderData: keepPreviousData,
   });
 }
 

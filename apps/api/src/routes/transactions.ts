@@ -37,6 +37,7 @@ const overviewQuerySchema = z.object({
     .string()
     .regex(/^\d{4}-\d{2}$/, 'Формат месяца: YYYY-MM')
     .optional(),
+  accountId: z.string().min(1).max(80).optional(),
 });
 
 type DbLike = Pick<AppDb, 'select' | 'insert' | 'update' | 'delete'>;
@@ -511,8 +512,25 @@ export function registerTransactionRoutes(
       }
     }
 
+    // Decision 1A: only allow filtering by an active account visible to this user.
+    // Unknown, archived, or partner's personal accountIds uniformly fall back to null (zero leak + graceful UX).
+    const selectedAccount = query.accountId
+      ? (visibleAccounts.find((acc) => acc.id === query.accountId) ?? null)
+      : null;
+    const selectedAccountId = selectedAccount?.id ?? null;
+
     const fromAcc = alias(accounts, 'from_acc');
     const toAcc = alias(accounts, 'to_acc');
+
+    const monthTotalsConditions = [
+      gte(transactions.date, from),
+      lte(transactions.date, to),
+      or(eq(fromAcc.isPersonal, false), eq(fromAcc.ownerId, userId)),
+      or(eq(transactions.type, 'income'), eq(transactions.type, 'expense')),
+    ];
+    if (selectedAccountId) {
+      monthTotalsConditions.push(eq(transactions.accountId, selectedAccountId));
+    }
 
     const monthTotals = db
       .select({
@@ -521,14 +539,7 @@ export function registerTransactionRoutes(
       })
       .from(transactions)
       .innerJoin(fromAcc, eq(transactions.accountId, fromAcc.id))
-      .where(
-        and(
-          gte(transactions.date, from),
-          lte(transactions.date, to),
-          or(eq(fromAcc.isPersonal, false), eq(fromAcc.ownerId, userId)),
-          or(eq(transactions.type, 'income'), eq(transactions.type, 'expense')),
-        ),
-      )
+      .where(and(...monthTotalsConditions))
       .groupBy(transactions.type)
       .all();
 
@@ -537,6 +548,23 @@ export function registerTransactionRoutes(
     for (const row of monthTotals) {
       if (row.type === 'income') monthIncome = Number(row.total);
       if (row.type === 'expense') monthExpense = Number(row.total);
+    }
+
+    const recentConditions = [
+      or(eq(fromAcc.isPersonal, false), eq(fromAcc.ownerId, userId)),
+      or(
+        sql`${transactions.toAccountId} IS NULL`,
+        eq(toAcc.isPersonal, false),
+        eq(toAcc.ownerId, userId),
+      ),
+    ];
+    if (selectedAccountId) {
+      recentConditions.push(
+        or(
+          eq(transactions.accountId, selectedAccountId),
+          eq(transactions.toAccountId, selectedAccountId),
+        ),
+      );
     }
 
     const recentRows = db
@@ -556,16 +584,7 @@ export function registerTransactionRoutes(
       .leftJoin(toAcc, eq(transactions.toAccountId, toAcc.id))
       .leftJoin(categories, eq(transactions.categoryId, categories.id))
       .innerJoin(users, eq(transactions.userId, users.id))
-      .where(
-        and(
-          or(eq(fromAcc.isPersonal, false), eq(fromAcc.ownerId, userId)),
-          or(
-            sql`${transactions.toAccountId} IS NULL`,
-            eq(toAcc.isPersonal, false),
-            eq(toAcc.ownerId, userId),
-          ),
-        ),
-      )
+      .where(and(...recentConditions))
       .orderBy(desc(transactions.date), desc(transactions.createdAt), desc(transactions.id))
       .limit(10)
       .all();
@@ -594,6 +613,7 @@ export function registerTransactionRoutes(
 
     const response: OverviewResponse = {
       month,
+      selectedAccountId,
       totalBalance: sharedBalance + personalBalance,
       sharedBalance,
       personalBalance,

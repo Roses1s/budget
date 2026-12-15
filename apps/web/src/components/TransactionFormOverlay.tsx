@@ -25,6 +25,7 @@ export interface TransactionDraft {
   categoryHint?: string;
   categoryId?: string | null;
   amountKopecks?: number;
+  accountId?: string | null;
 }
 
 interface TransactionFormOverlayProps {
@@ -151,7 +152,10 @@ export function TransactionFormOverlay({
         initialDraft?.amountKopecks ? kopecksToInputString(initialDraft.amountKopecks) : '',
       );
       setDate(todayIso());
-      setAccountId(currentAccounts[0]?.id ?? '');
+      const draftAccount = initialDraft?.accountId
+        ? currentAccounts.find((a) => a.id === initialDraft.accountId)
+        : undefined;
+      setAccountId(draftAccount?.id ?? currentAccounts[0]?.id ?? '');
       setToAccountId('');
       const targetType = initialType === 'income' ? 'income' : 'expense';
       const exactCat = initialDraft?.categoryId

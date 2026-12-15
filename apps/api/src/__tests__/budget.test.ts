@@ -464,4 +464,151 @@ describe('Accounts, Privacy (Personal/Shared), Categories, Transactions & Transf
       await h.close();
     }
   });
+
+  it('filters /api/overview by accountId (including incoming/outgoing transfers) while preserving Decision 1A privacy and fallback on archived accounts', async () => {
+    const h = await createTestHarness(true);
+    try {
+      const vanyaCookie = await h.loginAs('vanya@tanyavanya.ru', 'Password123!');
+      const tanyaCookie = await h.loginAs('tanya@tanyavanya.ru', 'Password456!');
+
+      const createAcc = async (
+        cookie: string,
+        name: string,
+        initialBalance: number,
+        isPersonal = false,
+      ) => {
+        const res = await h.app.inject({
+          method: 'POST',
+          url: '/api/accounts',
+          headers: { cookie },
+          payload: { name, type: 'card', initialBalance, isPersonal },
+        });
+        expect(res.statusCode).toBe(201);
+        return res.json<{ account: AccountDto }>().account;
+      };
+
+      const cardA = await createAcc(vanyaCookie, 'Т-Банк', 100_000, false);
+      const cardB = await createAcc(vanyaCookie, 'Сбер', 50_000, false);
+      const vanyaPersonal = await createAcc(vanyaCookie, 'Секретная карта', 200_000, true);
+
+      // Income on cardA: +30_000
+      await h.app.inject({
+        method: 'POST',
+        url: '/api/transactions',
+        headers: { cookie: vanyaCookie },
+        payload: {
+          type: 'income',
+          amount: 30_000,
+          date: '2026-12-05',
+          accountId: cardA.id,
+          categoryId: 'cat_inc_salary',
+          comment: 'Аванс на Т-Банк',
+        },
+      });
+      // Expense on cardA: -10_000
+      await h.app.inject({
+        method: 'POST',
+        url: '/api/transactions',
+        headers: { cookie: vanyaCookie },
+        payload: {
+          type: 'expense',
+          amount: 10_000,
+          date: '2026-12-06',
+          accountId: cardA.id,
+          categoryId: 'cat_exp_groceries',
+          comment: 'Покупка с Т-Банк',
+        },
+      });
+      // Expense on cardB: -7_000
+      await h.app.inject({
+        method: 'POST',
+        url: '/api/transactions',
+        headers: { cookie: vanyaCookie },
+        payload: {
+          type: 'expense',
+          amount: 7_000,
+          date: '2026-12-07',
+          accountId: cardB.id,
+          categoryId: 'cat_exp_groceries',
+          comment: 'Покупка со Сбера',
+        },
+      });
+      // Transfer from cardB -> cardA: 5_000 (must appear in cardA recentTransactions too!)
+      await h.app.inject({
+        method: 'POST',
+        url: '/api/transactions',
+        headers: { cookie: vanyaCookie },
+        payload: {
+          type: 'transfer',
+          amount: 5_000,
+          date: '2026-12-08',
+          accountId: cardB.id,
+          toAccountId: cardA.id,
+          comment: 'Перевод на Т-Банк',
+        },
+      });
+      // Personal expense by Vanya: -12_000
+      await h.app.inject({
+        method: 'POST',
+        url: '/api/transactions',
+        headers: { cookie: vanyaCookie },
+        payload: {
+          type: 'expense',
+          amount: 12_000,
+          date: '2026-12-09',
+          accountId: vanyaPersonal.id,
+          categoryId: 'cat_exp_groceries',
+          comment: 'Тайный подарок',
+        },
+      });
+
+      // 1) Filter overview by cardA
+      const cardAOverviewRes = await h.app.inject({
+        method: 'GET',
+        url: `/api/overview?month=2026-12&accountId=${cardA.id}`,
+        headers: { cookie: vanyaCookie },
+      });
+      expect(cardAOverviewRes.statusCode).toBe(200);
+      const cardAOverview = cardAOverviewRes.json<OverviewResponse>();
+      expect(cardAOverview.selectedAccountId).toBe(cardA.id);
+      expect(cardAOverview.monthIncome).toBe(30_000);
+      expect(cardAOverview.monthExpense).toBe(10_000);
+      // Full accounts list & total balance stay available for the account picker
+      expect(cardAOverview.accounts).toHaveLength(3);
+      expect(cardAOverview.recentTransactions.map((t) => t.comment)).toEqual([
+        'Перевод на Т-Банк',
+        'Покупка с Т-Банк',
+        'Аванс на Т-Банк',
+      ]);
+
+      // 2) Decision 1A: Tanya passing Vanya's personal accountId falls back to null and NEVER leaks personal data
+      const tanyaAttempt = await h.app.inject({
+        method: 'GET',
+        url: `/api/overview?month=2026-12&accountId=${vanyaPersonal.id}`,
+        headers: { cookie: tanyaCookie },
+      });
+      expect(tanyaAttempt.statusCode).toBe(200);
+      const tanyaOverview = tanyaAttempt.json<OverviewResponse>();
+      expect(tanyaOverview.selectedAccountId).toBeNull();
+      expect(tanyaAttempt.body).not.toContain('Тайный подарок');
+      expect(tanyaOverview.monthExpense).toBe(17_000); // only shared cardA (10k) + cardB (7k)
+
+      // 3) Archiving cardA causes graceful fallback to selectedAccountId: null
+      await h.app.inject({
+        method: 'PATCH',
+        url: `/api/accounts/${cardA.id}`,
+        headers: { cookie: vanyaCookie },
+        payload: { isArchived: true },
+      });
+      const archivedFallback = await h.app.inject({
+        method: 'GET',
+        url: `/api/overview?month=2026-12&accountId=${cardA.id}`,
+        headers: { cookie: vanyaCookie },
+      });
+      expect(archivedFallback.statusCode).toBe(200);
+      expect(archivedFallback.json<OverviewResponse>().selectedAccountId).toBeNull();
+    } finally {
+      await h.close();
+    }
+  });
 });

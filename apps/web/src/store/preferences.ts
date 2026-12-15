@@ -7,6 +7,17 @@ import {
 import { create } from 'zustand';
 
 const HAPTICS_STORAGE_KEY = 'tv-haptics';
+const OVERVIEW_ACCOUNT_STORAGE_KEY = 'tv-overview-account';
+
+function readStoredOverviewAccountId(): string | null {
+  try {
+    const value = localStorage.getItem(OVERVIEW_ACCOUNT_STORAGE_KEY);
+    if (value && value.trim().length > 0) return value.trim();
+  } catch {
+    // Ignore storage errors
+  }
+  return null;
+}
 
 function readStoredTheme(): ThemePreference {
   try {
@@ -64,9 +75,11 @@ interface PreferencesState {
   theme: ThemePreference;
   resolvedTheme: ResolvedTheme;
   hapticsEnabled: boolean;
+  overviewAccountId: string | null;
   setTheme: (theme: ThemePreference) => void;
   syncSystemTheme: () => void;
   setHapticsEnabled: (enabled: boolean) => void;
+  setOverviewAccountId: (accountId: string | null) => void;
 }
 
 const initialTheme = readStoredTheme();
@@ -75,6 +88,7 @@ export const usePreferencesStore = create<PreferencesState>((set, get) => ({
   theme: initialTheme,
   resolvedTheme: resolveTheme(initialTheme),
   hapticsEnabled: readStoredHaptics(),
+  overviewAccountId: readStoredOverviewAccountId(),
   setTheme: (theme) => {
     try {
       localStorage.setItem(THEME_STORAGE_KEY, theme);
@@ -98,5 +112,18 @@ export const usePreferencesStore = create<PreferencesState>((set, get) => ({
       // Ignore storage errors
     }
     set({ hapticsEnabled: enabled });
+  },
+  setOverviewAccountId: (accountId) => {
+    const normalized = accountId && accountId.trim().length > 0 ? accountId.trim() : null;
+    try {
+      if (normalized) {
+        localStorage.setItem(OVERVIEW_ACCOUNT_STORAGE_KEY, normalized);
+      } else {
+        localStorage.removeItem(OVERVIEW_ACCOUNT_STORAGE_KEY);
+      }
+    } catch {
+      // Ignore storage errors
+    }
+    set({ overviewAccountId: normalized });
   },
 }));
