@@ -58,7 +58,17 @@ jobs:
           printf '%s\n' "$VPS_SSH_KEY" > ~/.ssh/deploy_key
           chmod 600 ~/.ssh/deploy_key
 
-          ssh-keyscan -H "$VPS_HOST" >> ~/.ssh/known_hosts
+          for attempt in 1 2 3; do
+            if ssh-keyscan -T 10 -H "$VPS_HOST" >> ~/.ssh/known_hosts 2>/dev/null && [ -s ~/.ssh/known_hosts ]; then
+              break
+            fi
+            echo "ssh-keyscan attempt ${attempt} failed, retrying..."
+            sleep 3
+          done
+          if [ ! -s ~/.ssh/known_hosts ]; then
+            echo "::error::ssh-keyscan failed after 3 attempts for ${VPS_HOST}"
+            exit 1
+          fi
           chmod 644 ~/.ssh/known_hosts
 
           cat > ~/.ssh/config <<EOF
@@ -67,6 +77,8 @@ jobs:
             User ${VPS_USER}
             IdentityFile ~/.ssh/deploy_key
             IdentitiesOnly yes
+            ConnectTimeout 15
+            ServerAliveInterval 15
           EOF
           chmod 600 ~/.ssh/config
 
