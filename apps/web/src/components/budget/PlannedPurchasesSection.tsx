@@ -17,7 +17,7 @@ import {
   ThumbsUp,
   Trash2,
 } from 'lucide-react';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useCategoriesQuery } from '../../hooks/useBudgetData';
 import {
   useCreatePurchaseMutation,
@@ -62,7 +62,17 @@ export function PlannedPurchasesSection({ onRecordExpense }: PlannedPurchasesSec
   const [categoryId, setCategoryId] = useState('');
   const [note, setNote] = useState('');
   const [error, setError] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
   const [goalFeedbackId, setGoalFeedbackId] = useState<string | null>(null);
+  const goalFeedbackTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (goalFeedbackTimerRef.current) {
+        clearTimeout(goalFeedbackTimerRef.current);
+      }
+    };
+  }, []);
 
   const items = useMemo(() => query.data ?? [], [query.data]);
 
@@ -146,20 +156,24 @@ export function PlannedPurchasesSection({ onRecordExpense }: PlannedPurchasesSec
 
   const handleSendToGoals = async (item: PlannedPurchaseDto) => {
     triggerHaptic(12);
+    setActionError(null);
     try {
       await createGoalMut.mutateAsync({
-        title: item.title,
+        title: item.title.trim().slice(0, 80),
         targetAmount: item.amountKopecks,
         deadline: null,
         icon: item.categoryIcon ?? 'Target',
         color: item.categoryColor ?? '#2563eb',
       });
       setGoalFeedbackId(item.id);
-      setTimeout(() => {
+      if (goalFeedbackTimerRef.current) {
+        clearTimeout(goalFeedbackTimerRef.current);
+      }
+      goalFeedbackTimerRef.current = setTimeout(() => {
         setGoalFeedbackId((cur) => (cur === item.id ? null : cur));
       }, 3000);
-    } catch {
-      // ignore
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : 'Не удалось перенести покупку в цели');
     }
   };
 
@@ -183,6 +197,12 @@ export function PlannedPurchasesSection({ onRecordExpense }: PlannedPurchasesSec
           <span>Хочу купить</span>
         </button>
       </div>
+
+      {actionError ? (
+        <div className="rounded-xl bg-expense-soft px-3.5 py-2.5 text-xs font-medium text-expense">
+          {actionError}
+        </div>
+      ) : null}
 
       {query.isLoading ? (
         <div className="h-32 animate-pulse rounded-card border border-border bg-surface" />

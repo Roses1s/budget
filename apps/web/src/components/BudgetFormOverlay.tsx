@@ -5,7 +5,7 @@ import {
   type CategoryDto,
 } from '@budget/shared';
 import { Trash2 } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useDeleteBudgetMutation, useUpsertBudgetMutation } from '../hooks/useStage4Data';
 import { formatRuMonthTitle } from '../lib/date';
 import { triggerHaptic } from '../lib/haptics';
@@ -47,8 +47,26 @@ export function BudgetFormOverlay({
     ? expenseCategories
     : expenseCategories.filter((c) => !budgetedCategoryIds.has(c.id));
 
+  const availableCategoriesRef = useRef(availableCategories);
+  availableCategoriesRef.current = availableCategories;
+  const wasOpenRef = useRef(false);
+  const lastInitKeyRef = useRef<string | null>(null);
+
+  // Initialize ONLY when opening or switching the edited item (never wipe amount on background WS refetches)
   useEffect(() => {
-    if (!open) return;
+    if (!open) {
+      wasOpenRef.current = false;
+      lastInitKeyRef.current = null;
+      return;
+    }
+
+    const initKey = `${budgetItem?.id ?? 'new'}:${preselectedCategoryId ?? ''}`;
+    if (wasOpenRef.current && lastInitKeyRef.current === initKey) {
+      return;
+    }
+    wasOpenRef.current = true;
+    lastInitKeyRef.current = initKey;
+
     setError(null);
     setConfirmDeleteOpen(false);
     if (budgetItem) {
@@ -57,14 +75,17 @@ export function BudgetFormOverlay({
         (budgetItem.limitAmount / 100).toFixed(budgetItem.limitAmount % 100 === 0 ? 0 : 2),
       );
     } else {
-      const initialCat =
-        preselectedCategoryId ??
-        expenseCategories.find((c) => !budgetedCategoryIds.has(c.id))?.id ??
-        '';
+      const initialCat = preselectedCategoryId ?? availableCategoriesRef.current[0]?.id ?? '';
       setCategoryId(initialCat);
       setAmountInput('');
     }
-  }, [open, budgetItem, preselectedCategoryId, expenseCategories, budgetedCategoryIds]);
+  }, [open, budgetItem, preselectedCategoryId]);
+
+  // Backfill category only if form opened before categories finished loading
+  useEffect(() => {
+    if (!open || budgetItem || categoryId || availableCategories.length === 0) return;
+    setCategoryId(availableCategories[0]?.id ?? '');
+  }, [open, budgetItem, categoryId, availableCategories]);
 
   const isBusy = upsertMut.isPending || deleteMut.isPending;
 
