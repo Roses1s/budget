@@ -96,6 +96,11 @@ test.describe('Tanya & Vanya PWA — End-to-End', () => {
     // 2. Quick-Add expense with Russian comma (1234,50)
     if (isMobile) {
       await page.getByRole('button', { name: 'Добавить операцию' }).click();
+      await expect(page.getByRole('menuitem', { name: 'Перевод' })).toBeVisible();
+      await expect(page.getByRole('menuitem', { name: 'Доход' })).toBeVisible();
+      await expect(page.getByRole('menuitem', { name: 'Расход' })).toBeVisible();
+      await assertNoHorizontalOverflow(page);
+      await page.getByRole('menuitem', { name: 'Расход' }).click();
     } else {
       await page.getByRole('button', { name: /Новая операция/i }).click();
     }

@@ -20,6 +20,11 @@
   --warning: #b45309;
   --warning-soft: #fffbeb;
   --scrim: rgba(15, 23, 42, 0.45);
+  --fab-bg: #e54840;
+  --fab-fg: #ffffff;
+  --fab-pill-bg: #111318;
+  --fab-pill-fg: #ffffff;
+  --fab-pill-border: transparent;
 }
 
 [data-theme='dark'] {
@@ -43,6 +48,11 @@
   --warning: #fbbf24;
   --warning-soft: rgba(251, 191, 36, 0.14);
   --scrim: rgba(2, 6, 23, 0.68);
+  --fab-bg: #ef4444;
+  --fab-fg: #ffffff;
+  --fab-pill-bg: #1e293b;
+  --fab-pill-fg: #f8fafc;
+  --fab-pill-border: #3f526e;
 }
 
 [data-theme='amoled'] {
@@ -66,4 +76,9 @@
   --warning: #fbbf24;
   --warning-soft: rgba(251, 191, 36, 0.16);
   --scrim: rgba(0, 0, 0, 0.78);
+  --fab-bg: #ef4444;
+  --fab-fg: #ffffff;
+  --fab-pill-bg: #141821;
+  --fab-pill-fg: #f8fafc;
+  --fab-pill-border: #2e3748;
 }
