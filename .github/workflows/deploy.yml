@@ -4,7 +4,7 @@ on:
   push:
     branches:
       - main
-      - arena/b3cf3be5-budget
+      - 'arena/**'
     paths-ignore:
       - '**.md'
   workflow_dispatch:

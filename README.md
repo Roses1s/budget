@@ -13,6 +13,8 @@
 ## Структура монорепозитория
 
 ```text
+AGENTS.md          — обязательная инструкция и ловушки проекта для ИИ-агентов
+docs/              — STATUS.md, HANDOVER.md, MASTER_PROMPT.md, CHANGELOG.md
 packages/shared/   — деньги в копейках (integer), темы, Zod-схемы, движок и бот «Морского боя»
 apps/api/          — Fastify REST API, аутентификация (Argon2id + cookie-сессия 30д), /api/ws, Drizzle-миграции
 apps/web/          — адаптивный PWA (MobileShell <768px + DesktopShell ≥768px), бюджет, аналитика (lazy), мини-игры (lazy)

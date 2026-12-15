@@ -1,0 +1,67 @@
+# Состояние проекта (`tanyavanya.ru`)
+
+## Сейчас
+
+- **Статус:** стабильный MVP в продакшене (`v1.0.0`, `/api/health` → `{"status":"ok","version":"1.0.0","stage":"mvp"}`).
+- **Домен:** `https://tanyavanya.ru` (оба пользователя созданы, приложение проверено и работает на Samsung Galaxy A55 и iPhone 11).
+- **Последняя проверенная сборка:**
+  - Начальный JS-бандл: **162,25 КБ gzip** (`<= 200 КБ` лимит), CSS: **6,24 КБ gzip**.
+  - Ленивые чанки: `AnalyticsPage` (Chart.js) **63,86 КБ**, `GamesPage` **1,87 КБ**, `BattleshipGame` **7,99 КБ** gzip.
+  - Автотесты: **22/22 Vitest** (`@budget/shared` 6, `@budget/web` 2, `@budget/api` 14) + **6/6 Playwright E2E** (`iphone-11` WebKit `414×896`, `android-a55` Chromium `412×915` + `360/390/414 px`, `desktop` Chromium `1280×720`).
+
+### Реализованные модули
+
+| Модуль                                                                                                                   | Статус | Ключевые файлы                                                                                        |
+| ------------------------------------------------------------------------------------------------------------------------ | ------ | ----------------------------------------------------------------------------------------------------- |
+| Аутентификация (Argon2id, 30д cookie-сессия, rate limit 5/15м, смена пароля, выход со всех устройств, CLI лимит 2 юзера) | Готово | `apps/api/src/routes/auth.ts`, `apps/api/src/plugins/auth.ts`, `apps/api/src/cli/create-user.ts`      |
+| Профиль и темы (`light`/`dark`/`system`/`amoled` без FOUC, haptics toggle)                                               | Готово | `apps/web/index.html`, `apps/web/src/store/preferences.ts`, `apps/web/src/pages/MorePage.tsx`         |
+| Счета (общие и личные `1A`, архив, переводы)                                                                             | Готово | `apps/api/src/routes/accounts.ts`, `apps/web/src/pages/AccountsPage.tsx`                              |
+| Категории (дефолты РФ + кастомные с Lucide-иконкой и цветом)                                                             | Готово | `apps/api/src/routes/categories.ts`, `apps/web/src/pages/CategoriesPage.tsx`                          |
+| Операции (расход/доход/перевод, пагинация 50, поиск с `ru_lower`, фильтры) и Обзор                                       | Готово | `apps/api/src/routes/transactions.ts`, `apps/web/src/pages/{OverviewPage,TransactionsPage}.tsx`       |
+| Месячные бюджеты (прогресс `<80%` / `80–100%` / `>100%`)                                                                 | Готово | `apps/api/src/routes/budgets.ts`, `apps/web/src/pages/BudgetPage.tsx`                                 |
+| Цели накоплений (`2A`, взносы/снятия с автором, архив)                                                                   | Готово | `apps/api/src/routes/goals.ts`, `apps/web/src/pages/GoalsPage.tsx`                                    |
+| Аналитика (ленивый Chart.js: доходы vs расходы, структура по категориям, динамика 6 мес.)                                | Готово | `apps/api/src/routes/analytics.ts`, `apps/web/src/pages/AnalyticsPage.tsx`                            |
+| Realtime `/api/ws` (presence, авто-реконнект после сна iOS, `invalidateQueries`)                                         | Готово | `apps/api/src/realtime/hub.ts`, `apps/web/src/hooks/useRealtimeSync.ts`                               |
+| Каталог мини-игр (`GameModule`, `3A`) + «Морской бой» 10×10 (бот easy/medium + PvP, 0 утечки кораблей)                   | Готово | `packages/shared/src/games/battleship.ts`, `apps/api/src/routes/battleship.ts`, `apps/web/src/games/` |
+
+### Миграции SQLite (Drizzle, 9 таблиц)
+
+- `apps/api/drizzle/0000_core.sql` — `users`, `sessions`, `accounts`, `categories`, `transactions`.
+- `apps/api/drizzle/0001_budgets_goals.sql` — `budgets`, `goals`, `goal_contributions`.
+- `apps/api/drizzle/0002_games.sql` — `game_matches`.
+
+## Сервер и команды для владельца
+
+- **VPS:** Ubuntu 26.04 LTS, Node `v22.24.0`, `pnpm 10.34.10`, Caddy `v2.11.9`, SSH-алиас `tanyavanya` (пользователь `deploy`, вход по ключу).
+- **Постоянные директории на сервере (не затираются деплоем):**
+  - `/opt/tanyavanya/data/budget.sqlite` — основная БД (SQLite WAL).
+  - `/opt/tanyavanya/backups/` — ежедневные бэкапы в `04:00` (14 копий, `sqlite3 .backup` + `gzip -9`).
+  - `/opt/tanyavanya/.env` — переменные окружения (секреты не хранятся в Git).
+  - `/opt/tanyavanya/releases/current` — симлинк на активный релиз.
+- **Частые команды на VPS:**
+  - Статус и логи сервиса: `sudo systemctl status tanyavanya` / `sudo journalctl -u tanyavanya -n 100 -f`
+  - Ручной бэкап: `sudo /opt/tanyavanya/backup.sh && ls -lh /opt/tanyavanya/backups`
+  - Создание пользователя (если нужно с нуля, максимум 2): `cd /opt/tanyavanya/releases/current && pnpm run user:create`
+  - Первичная настройка чистого сервера описана в `infra/SERVER_SETUP.md`, восстановление из бэкапа — в `README.md`.
+
+## Принятые решения заказчика (с причинами)
+
+- **`1A` — Полная изоляция личных счетов:** личные счета и все операции по ним невидимы партнёру на уровне API и WS; переводы запрещены между личным и общим счётом, чтобы не возникало «пропадающих» денег в общем балансе.
+- **`2A` — Цели как независимый трекер:** пополнение/снятие цели фиксирует историю с автором, но не трогает реальные балансы счетов — так проще вести накопления без привязки к конкретной карте.
+- **`3A` — Модульная архитектура мини-игр (`GameModule`):** каталог и каждая игра подгружаются лениво и регистрируются через `apps/web/src/games/registry.ts`, чтобы новые игры не раздували основной бюджетный бандл.
+- **`4` — Автодеплой через GitHub Actions (Вариант А):** пуш в `main` или `arena/**` запускает полный CI + Playwright E2E и при успехе автоматически обновляет `https://tanyavanya.ru` — удобно сразу проверять изменения на телефонах.
+- **Без Docker на VPS:** один Node-процесс под `systemd` (`MemoryMax=600M`) + Caddy + SQLite WAL дают минимальное потребление RAM и предсказуемые бэкапы.
+
+## Решено не делать (вне скоупа MVP)
+
+- Открытая регистрация и более 2 пользователей.
+- Мультивалютность (только RUB в копейках).
+- Push-уведомления и банковский автоимпорт (СМС/OpenBanking).
+- Офлайн-очередь записи операций (в офлайне работает shell + кэш, запись требует сети).
+
+## Бэклог идей (ждет решения заказчика)
+
+- Вторая мини-игра через `GameModule` (например, шашки, крестики-нолики 5-в-ряд или слова).
+- Экспорт операций в CSV / XLSX за выбранный период.
+- Повторяющиеся (регулярные) платежи и шаблоны операций.
+- Вливание ветки `arena/b3cf3be5-budget` в `main` через Pull Request.
