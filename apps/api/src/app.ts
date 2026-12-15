@@ -56,7 +56,7 @@ export function buildApp({
   app.get('/api/health', async () => {
     return {
       status: 'ok',
-      version: '1.2.1',
+      version: '1.2.2',
       stage: 'mvp',
       time: new Date().toISOString(),
     };
