@@ -1,0 +1,453 @@
+import {
+  formatMoney,
+  parseMoneyToKopecks,
+  type TransactionDto,
+  type TransactionType,
+} from '@budget/shared';
+import { Lock, Trash2 } from 'lucide-react';
+import { useEffect, useMemo, useState } from 'react';
+import { useMeQuery } from '../hooks/useAuth';
+import {
+  useAccountsQuery,
+  useCategoriesQuery,
+  useCreateTransactionMutation,
+  useDeleteTransactionMutation,
+  useUpdateTransactionMutation,
+} from '../hooks/useBudgetData';
+import { todayIso } from '../lib/date';
+import { triggerHaptic } from '../lib/haptics';
+import { CategoryIcon } from '../lib/icons';
+import { AdaptiveOverlay } from './AdaptiveOverlay';
+import { ConfirmDialog } from './ConfirmDialog';
+
+interface TransactionFormOverlayProps {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  initialType?: TransactionType;
+  transaction?: TransactionDto | null;
+}
+
+function kopecksToInputString(kopecks: number): string {
+  const rub = Math.trunc(kopecks / 100);
+  const kop = kopecks % 100;
+  return kop === 0 ? String(rub) : `${rub},${String(kop).padStart(2, '0')}`;
+}
+
+export function TransactionFormOverlay({
+  open,
+  onOpenChange,
+  initialType = 'expense',
+  transaction,
+}: TransactionFormOverlayProps) {
+  const isEdit = Boolean(transaction);
+  const { data: me } = useMeQuery();
+  const { data: accounts = [] } = useAccountsQuery(false);
+  const { data: allCategories = [] } = useCategoriesQuery({ includeArchived: false });
+
+  const [type, setType] = useState<TransactionType>(initialType);
+  const [amountRaw, setAmountRaw] = useState('');
+  const [date, setDate] = useState(todayIso);
+  const [accountId, setAccountId] = useState('');
+  const [toAccountId, setToAccountId] = useState('');
+  const [categoryId, setCategoryId] = useState('');
+  const [userId, setUserId] = useState('');
+  const [comment, setComment] = useState('');
+  const [error, setError] = useState<string | null>(null);
+  const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
+
+  const createMut = useCreateTransactionMutation();
+  const updateMut = useUpdateTransactionMutation();
+  const deleteMut = useDeleteTransactionMutation();
+
+  const filteredCategories = useMemo(
+    () => (type === 'transfer' ? [] : allCategories.filter((c) => c.type === type)),
+    [allCategories, type],
+  );
+
+  const selectedFromAccount = useMemo(
+    () => accounts.find((a) => a.id === accountId) ?? null,
+    [accounts, accountId],
+  );
+
+  // Decision 1A: transfer target must share the same privacy scope (shared↔shared or personal↔personal)
+  const compatibleTargetAccounts = useMemo(() => {
+    if (!selectedFromAccount) return [];
+    return accounts.filter(
+      (a) => a.id !== selectedFromAccount.id && a.isPersonal === selectedFromAccount.isPersonal,
+    );
+  }, [accounts, selectedFromAccount]);
+
+  useEffect(() => {
+    if (!open) return;
+    setError(null);
+    setConfirmDeleteOpen(false);
+
+    if (transaction) {
+      setType(transaction.type);
+      setAmountRaw(kopecksToInputString(transaction.amount));
+      setDate(transaction.date);
+      setAccountId(transaction.accountId);
+      setToAccountId(transaction.toAccountId ?? '');
+      setCategoryId(transaction.categoryId ?? '');
+      setUserId(transaction.userId);
+      setComment(transaction.comment);
+    } else {
+      setType(initialType);
+      setAmountRaw('');
+      setDate(todayIso());
+      setAccountId(accounts[0]?.id ?? '');
+      setToAccountId('');
+      const defaultCat = allCategories.find(
+        (c) => c.type === (initialType === 'income' ? 'income' : 'expense'),
+      );
+      setCategoryId(initialType === 'transfer' ? '' : (defaultCat?.id ?? ''));
+      setUserId(me?.user.id ?? '');
+      setComment('');
+    }
+  }, [open, transaction, initialType, accounts, allCategories, me?.user.id]);
+
+  // Keep category valid when switching between expense <-> income
+  useEffect(() => {
+    if (!open || type === 'transfer') return;
+    const stillValid = filteredCategories.some((c) => c.id === categoryId);
+    if (!stillValid) {
+      setCategoryId(filteredCategories[0]?.id ?? '');
+    }
+  }, [open, type, filteredCategories, categoryId]);
+
+  // Keep target account valid for transfers
+  useEffect(() => {
+    if (!open || type !== 'transfer') return;
+    const stillValid = compatibleTargetAccounts.some((a) => a.id === toAccountId);
+    if (!stillValid) {
+      setToAccountId(compatibleTargetAccounts[0]?.id ?? '');
+    }
+  }, [open, type, compatibleTargetAccounts, toAccountId]);
+
+  const parsedKopecks = parseMoneyToKopecks(amountRaw);
+  const isValidAmount = parsedKopecks !== null && parsedKopecks > 0;
+  const isBusy = createMut.isPending || updateMut.isPending || deleteMut.isPending;
+
+  const canSubmit =
+    !isBusy &&
+    isValidAmount &&
+    Boolean(accountId) &&
+    (type === 'transfer' ? Boolean(toAccountId) : Boolean(categoryId));
+
+  const participants = useMemo(() => {
+    if (!me) return [];
+    const list = [{ id: me.user.id, name: me.user.name, avatarColor: me.user.avatarColor }];
+    if (me.partner) {
+      list.push(me.partner);
+    }
+    return list;
+  }, [me]);
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!canSubmit || parsedKopecks === null) return;
+    setError(null);
+
+    const payload = {
+      type,
+      amount: parsedKopecks,
+      date,
+      accountId,
+      toAccountId: type === 'transfer' ? toAccountId : null,
+      categoryId: type === 'transfer' ? null : categoryId,
+      userId: userId || me?.user.id,
+      comment: comment.trim(),
+    };
+
+    try {
+      if (transaction) {
+        await updateMut.mutateAsync({ id: transaction.id, data: payload });
+      } else {
+        await createMut.mutateAsync(payload);
+      }
+      triggerHaptic(12);
+      onOpenChange(false);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Не удалось сохранить операцию');
+    }
+  };
+
+  const handleDelete = async () => {
+    if (!transaction) return;
+    setError(null);
+    try {
+      await deleteMut.mutateAsync(transaction.id);
+      triggerHaptic(14);
+      setConfirmDeleteOpen(false);
+      onOpenChange(false);
+    } catch (err) {
+      setConfirmDeleteOpen(false);
+      setError(err instanceof Error ? err.message : 'Не удалось удалить операцию');
+    }
+  };
+
+  return (
+    <>
+      <AdaptiveOverlay
+        open={open}
+        onOpenChange={onOpenChange}
+        title={isEdit ? 'Редактировать операцию' : 'Новая операция'}
+        footer={
+          <button
+            type="submit"
+            form="transaction-form"
+            disabled={!canSubmit}
+            className="no-select flex min-h-[48px] w-full items-center justify-center rounded-xl bg-accent px-4 text-[15px] font-medium text-accent-fg active:opacity-90 disabled:opacity-45"
+          >
+            {isBusy
+              ? 'Сохранение...'
+              : isValidAmount && parsedKopecks !== null
+                ? `${isEdit ? 'Обновить' : 'Сохранить'} · ${formatMoney(parsedKopecks)}`
+                : 'Введите сумму'}
+          </button>
+        }
+      >
+        {accounts.length === 0 ? (
+          <div className="rounded-xl border border-border bg-bg p-4 text-sm text-text-secondary">
+            Сначала создайте хотя бы один счёт в разделе «Счета» (или на вкладке «Обзор»).
+          </div>
+        ) : (
+          <form id="transaction-form" onSubmit={(e) => void handleSubmit(e)} className="space-y-4">
+            {/* Operation type */}
+            <div className="grid grid-cols-3 gap-1.5 rounded-xl bg-surface-subtle p-1">
+              {(
+                [
+                  ['expense', 'Расход'],
+                  ['income', 'Доход'],
+                  ['transfer', 'Перевод'],
+                ] as const
+              ).map(([value, label]) => {
+                const active = type === value;
+                return (
+                  <button
+                    key={value}
+                    type="button"
+                    onClick={() => {
+                      triggerHaptic(8);
+                      setType(value);
+                      setError(null);
+                    }}
+                    className={`no-select min-h-[40px] rounded-lg text-sm font-medium transition-colors ${
+                      active
+                        ? 'bg-surface text-text shadow-sm'
+                        : 'text-text-secondary active:text-text'
+                    }`}
+                  >
+                    {label}
+                  </button>
+                );
+              })}
+            </div>
+
+            {/* Amount */}
+            <div>
+              <label htmlFor="tx-amount" className="block text-xs font-medium text-text-secondary">
+                Сумма (₽)
+              </label>
+              <input
+                id="tx-amount"
+                type="text"
+                inputMode="decimal"
+                autoComplete="off"
+                placeholder="0,00"
+                value={amountRaw}
+                onChange={(e) => setAmountRaw(e.target.value)}
+                className="tabular-nums mt-1.5 w-full rounded-xl border border-border bg-bg px-3.5 py-3 text-xl font-semibold text-text outline-none focus:border-accent"
+              />
+            </div>
+
+            {/* Account (from) */}
+            <div>
+              <label htmlFor="tx-account" className="block text-xs font-medium text-text-secondary">
+                {type === 'transfer' ? 'Со счёта' : 'Счёт'}
+              </label>
+              <select
+                id="tx-account"
+                value={accountId}
+                onChange={(e) => setAccountId(e.target.value)}
+                className="mt-1.5 w-full rounded-xl border border-border bg-bg px-3.5 py-2.5 text-text outline-none focus:border-accent"
+              >
+                {accounts.map((acc) => (
+                  <option key={acc.id} value={acc.id}>
+                    {acc.name}
+                    {acc.isPersonal ? ' (личный)' : ''} —{' '}
+                    {formatMoney(acc.balance, { hideZeroKopecks: true })}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            {/* Target account (for transfer) OR Category picker */}
+            {type === 'transfer' ? (
+              <div>
+                <label
+                  htmlFor="tx-to-account"
+                  className="block text-xs font-medium text-text-secondary"
+                >
+                  На счёт
+                </label>
+                {compatibleTargetAccounts.length === 0 ? (
+                  <div className="mt-1.5 flex items-start gap-2 rounded-xl bg-surface-subtle p-3 text-xs text-text-secondary">
+                    <Lock className="mt-0.5 h-4 w-4 shrink-0 text-text-muted" />
+                    <span>
+                      Нет второго совместимого счёта. Перевод возможен между двумя общими счетами
+                      или двумя вашими личными счетами.
+                    </span>
+                  </div>
+                ) : (
+                  <select
+                    id="tx-to-account"
+                    value={toAccountId}
+                    onChange={(e) => setToAccountId(e.target.value)}
+                    className="mt-1.5 w-full rounded-xl border border-border bg-bg px-3.5 py-2.5 text-text outline-none focus:border-accent"
+                  >
+                    {compatibleTargetAccounts.map((acc) => (
+                      <option key={acc.id} value={acc.id}>
+                        {acc.name}
+                        {acc.isPersonal ? ' (личный)' : ''} —{' '}
+                        {formatMoney(acc.balance, { hideZeroKopecks: true })}
+                      </option>
+                    ))}
+                  </select>
+                )}
+              </div>
+            ) : (
+              <div>
+                <span className="block text-xs font-medium text-text-secondary">Категория</span>
+                <div className="mt-1.5 grid grid-cols-2 gap-1.5 sm:grid-cols-3">
+                  {filteredCategories.map((cat) => {
+                    const active = categoryId === cat.id;
+                    return (
+                      <button
+                        key={cat.id}
+                        type="button"
+                        onClick={() => {
+                          triggerHaptic(6);
+                          setCategoryId(cat.id);
+                        }}
+                        className={`no-select flex min-h-[42px] items-center gap-2 rounded-xl border px-2.5 py-1.5 text-left text-xs font-medium transition-colors ${
+                          active
+                            ? 'border-accent bg-accent-soft text-text'
+                            : 'border-border bg-bg text-text-secondary active:bg-surface-subtle'
+                        }`}
+                      >
+                        <span
+                          className="flex h-6 w-6 shrink-0 items-center justify-center rounded-lg text-white"
+                          style={{ backgroundColor: cat.color }}
+                        >
+                          <CategoryIcon name={cat.icon} className="h-3.5 w-3.5" />
+                        </span>
+                        <span className="truncate">{cat.name}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
+            {/* Date & Author */}
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <div>
+                <label htmlFor="tx-date" className="block text-xs font-medium text-text-secondary">
+                  Дата
+                </label>
+                <input
+                  id="tx-date"
+                  type="date"
+                  value={date}
+                  onChange={(e) => setDate(e.target.value)}
+                  className="mt-1.5 w-full rounded-xl border border-border bg-bg px-3.5 py-2.5 text-text outline-none focus:border-accent"
+                />
+              </div>
+
+              {participants.length > 1 && !selectedFromAccount?.isPersonal ? (
+                <div>
+                  <span className="block text-xs font-medium text-text-secondary">
+                    Кто платил / добавил
+                  </span>
+                  <div className="mt-1.5 grid grid-cols-2 gap-1.5">
+                    {participants.map((p) => {
+                      const active = userId === p.id;
+                      return (
+                        <button
+                          key={p.id}
+                          type="button"
+                          onClick={() => {
+                            triggerHaptic(6);
+                            setUserId(p.id);
+                          }}
+                          className={`no-select flex min-h-[44px] items-center gap-2 rounded-xl border px-2.5 text-xs font-medium ${
+                            active
+                              ? 'border-accent bg-accent-soft text-text'
+                              : 'border-border bg-bg text-text-secondary'
+                          }`}
+                        >
+                          <span
+                            className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-[10px] font-semibold text-white"
+                            style={{ backgroundColor: p.avatarColor }}
+                          >
+                            {p.name.slice(0, 1).toUpperCase()}
+                          </span>
+                          <span className="truncate">{p.name}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              ) : null}
+            </div>
+
+            {/* Comment */}
+            <div>
+              <label htmlFor="tx-comment" className="block text-xs font-medium text-text-secondary">
+                Комментарий
+              </label>
+              <input
+                id="tx-comment"
+                type="text"
+                maxLength={250}
+                placeholder="Необязательно"
+                value={comment}
+                onChange={(e) => setComment(e.target.value)}
+                className="mt-1.5 w-full rounded-xl border border-border bg-bg px-3.5 py-2.5 text-text outline-none focus:border-accent"
+              />
+            </div>
+
+            {error ? (
+              <div className="rounded-xl bg-expense-soft p-3 text-xs font-medium text-expense">
+                {error}
+              </div>
+            ) : null}
+
+            {isEdit ? (
+              <button
+                type="button"
+                disabled={isBusy}
+                onClick={() => setConfirmDeleteOpen(true)}
+                className="no-select flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl border border-border bg-surface text-xs font-medium text-expense active:bg-expense-soft"
+              >
+                <Trash2 className="h-4 w-4" />
+                Удалить операцию
+              </button>
+            ) : null}
+          </form>
+        )}
+      </AdaptiveOverlay>
+
+      <ConfirmDialog
+        open={confirmDeleteOpen}
+        onOpenChange={setConfirmDeleteOpen}
+        title="Удалить операцию?"
+        description="Операция будет удалена, а баланс счёта автоматически пересчитается."
+        confirmLabel="Удалить"
+        pending={deleteMut.isPending}
+        onConfirm={() => void handleDelete()}
+      />
+    </>
+  );
+}

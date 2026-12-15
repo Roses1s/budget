@@ -1,5 +1,6 @@
 import { type ThemePreference } from '@budget/shared';
 import { Contrast, Monitor, Moon, Sun } from 'lucide-react';
+import { useUpdateProfileMutation } from '../hooks/useAuth';
 import { triggerHaptic } from '../lib/haptics';
 import { usePreferencesStore } from '../store/preferences';
 
@@ -18,6 +19,7 @@ const OPTIONS: Array<{
 export function ThemeSelector() {
   const theme = usePreferencesStore((s) => s.theme);
   const setTheme = usePreferencesStore((s) => s.setTheme);
+  const updateProfile = useUpdateProfileMutation();
 
   return (
     <div className="grid grid-cols-2 gap-2.5" role="radiogroup" aria-label="Тема оформления">
@@ -33,6 +35,7 @@ export function ThemeSelector() {
             onClick={() => {
               triggerHaptic(10);
               setTheme(opt.value);
+              updateProfile.mutate({ theme: opt.value });
             }}
             className={`no-select flex min-h-[60px] flex-col items-start justify-center rounded-xl border px-3.5 py-2.5 text-left transition-colors ${
               active

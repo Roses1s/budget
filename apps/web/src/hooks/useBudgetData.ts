@@ -1,0 +1,223 @@
+import {
+  type AccountDto,
+  type CategoryDto,
+  type CategoryType,
+  type CreateAccountInput,
+  type CreateCategoryInput,
+  type CreateTransactionInput,
+  type OverviewResponse,
+  type TransactionDto,
+  type TransactionsListResponse,
+  type TransactionType,
+  type UpdateAccountInput,
+  type UpdateCategoryInput,
+  type UpdateTransactionInput,
+} from '@budget/shared';
+import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { apiFetch } from '../lib/api';
+
+export interface TransactionFilters {
+  from?: string;
+  to?: string;
+  categoryId?: string;
+  accountId?: string;
+  type?: TransactionType;
+  userId?: string;
+  q?: string;
+}
+
+export function useOverviewQuery(month?: string) {
+  return useQuery({
+    queryKey: ['overview', month ?? 'current'],
+    queryFn: () =>
+      apiFetch<OverviewResponse>(
+        month ? `/api/overview?month=${encodeURIComponent(month)}` : '/api/overview',
+      ),
+  });
+}
+
+export function useAccountsQuery(includeArchived = false) {
+  return useQuery({
+    queryKey: ['accounts', { includeArchived }],
+    queryFn: () =>
+      apiFetch<{ items: AccountDto[] }>(
+        `/api/accounts?includeArchived=${includeArchived ? 'true' : 'false'}`,
+      ),
+    select: (res) => res.items,
+  });
+}
+
+export function useCreateAccountMutation() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (input: CreateAccountInput) =>
+      apiFetch<{ account: AccountDto }>('/api/accounts', {
+        method: 'POST',
+        body: JSON.stringify(input),
+      }),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ['accounts'] });
+      void qc.invalidateQueries({ queryKey: ['overview'] });
+    },
+  });
+}
+
+export function useUpdateAccountMutation() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, data }: { id: string; data: UpdateAccountInput }) =>
+      apiFetch<{ account: AccountDto }>(`/api/accounts/${id}`, {
+        method: 'PATCH',
+        body: JSON.stringify(data),
+      }),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ['accounts'] });
+      void qc.invalidateQueries({ queryKey: ['overview'] });
+      void qc.invalidateQueries({ queryKey: ['transactions'] });
+    },
+  });
+}
+
+export function useDeleteAccountMutation() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) =>
+      apiFetch<void>(`/api/accounts/${id}`, {
+        method: 'DELETE',
+      }),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ['accounts'] });
+      void qc.invalidateQueries({ queryKey: ['overview'] });
+    },
+  });
+}
+
+export function useCategoriesQuery(options?: { type?: CategoryType; includeArchived?: boolean }) {
+  const type = options?.type;
+  const includeArchived = options?.includeArchived ?? false;
+  return useQuery({
+    queryKey: ['categories', { type: type ?? 'all', includeArchived }],
+    queryFn: () => {
+      const params = new URLSearchParams();
+      if (type) params.set('type', type);
+      if (includeArchived) params.set('includeArchived', 'true');
+      const qs = params.toString();
+      return apiFetch<{ items: CategoryDto[] }>(`/api/categories${qs ? `?${qs}` : ''}`);
+    },
+    select: (res) => res.items,
+  });
+}
+
+export function useCreateCategoryMutation() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (input: CreateCategoryInput) =>
+      apiFetch<{ category: CategoryDto }>('/api/categories', {
+        method: 'POST',
+        body: JSON.stringify(input),
+      }),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ['categories'] });
+    },
+  });
+}
+
+export function useUpdateCategoryMutation() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, data }: { id: string; data: UpdateCategoryInput }) =>
+      apiFetch<{ category: CategoryDto }>(`/api/categories/${id}`, {
+        method: 'PATCH',
+        body: JSON.stringify(data),
+      }),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ['categories'] });
+      void qc.invalidateQueries({ queryKey: ['transactions'] });
+      void qc.invalidateQueries({ queryKey: ['overview'] });
+    },
+  });
+}
+
+export function useDeleteCategoryMutation() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) =>
+      apiFetch<void>(`/api/categories/${id}`, {
+        method: 'DELETE',
+      }),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ['categories'] });
+    },
+  });
+}
+
+const PAGE_SIZE = 50;
+
+export function useInfiniteTransactionsQuery(filters: TransactionFilters) {
+  return useInfiniteQuery({
+    queryKey: ['transactions', filters],
+    initialPageParam: 0,
+    queryFn: ({ pageParam }) => {
+      const params = new URLSearchParams();
+      params.set('limit', String(PAGE_SIZE));
+      params.set('offset', String(pageParam));
+      if (filters.from) params.set('from', filters.from);
+      if (filters.to) params.set('to', filters.to);
+      if (filters.categoryId) params.set('categoryId', filters.categoryId);
+      if (filters.accountId) params.set('accountId', filters.accountId);
+      if (filters.type) params.set('type', filters.type);
+      if (filters.userId) params.set('userId', filters.userId);
+      if (filters.q) params.set('q', filters.q);
+      return apiFetch<TransactionsListResponse>(`/api/transactions?${params.toString()}`);
+    },
+    getNextPageParam: (lastPage) =>
+      lastPage.hasMore ? lastPage.offset + lastPage.items.length : undefined,
+  });
+}
+
+export function useCreateTransactionMutation() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (input: CreateTransactionInput) =>
+      apiFetch<{ transaction: TransactionDto }>('/api/transactions', {
+        method: 'POST',
+        body: JSON.stringify(input),
+      }),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ['transactions'] });
+      void qc.invalidateQueries({ queryKey: ['accounts'] });
+      void qc.invalidateQueries({ queryKey: ['overview'] });
+    },
+  });
+}
+
+export function useUpdateTransactionMutation() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, data }: { id: string; data: UpdateTransactionInput }) =>
+      apiFetch<{ transaction: TransactionDto }>(`/api/transactions/${id}`, {
+        method: 'PATCH',
+        body: JSON.stringify(data),
+      }),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ['transactions'] });
+      void qc.invalidateQueries({ queryKey: ['accounts'] });
+      void qc.invalidateQueries({ queryKey: ['overview'] });
+    },
+  });
+}
+
+export function useDeleteTransactionMutation() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) =>
+      apiFetch<void>(`/api/transactions/${id}`, {
+        method: 'DELETE',
+      }),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ['transactions'] });
+      void qc.invalidateQueries({ queryKey: ['accounts'] });
+      void qc.invalidateQueries({ queryKey: ['overview'] });
+    },
+  });
+}

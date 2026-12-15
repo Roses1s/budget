@@ -20,6 +20,8 @@ interface MobileShellProps {
 const ROUTE_TITLES: Record<string, string> = {
   '/': 'Обзор',
   '/transactions': 'Операции',
+  '/accounts': 'Счета',
+  '/categories': 'Категории',
   '/budget': 'Бюджет',
   '/goals': 'Цели',
   '/analytics': 'Аналитика',

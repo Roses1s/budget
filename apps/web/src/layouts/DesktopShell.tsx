@@ -12,11 +12,14 @@ import {
   Search,
   Settings,
   Sun,
+  Tag,
   Target,
+  Wallet,
   WifiOff,
 } from 'lucide-react';
 import { type ReactNode, useEffect, useRef, useState } from 'react';
-import { NavLink, useLocation, useNavigate } from 'react-router-dom';
+import { NavLink, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
+import { useMeQuery, useUpdateProfileMutation } from '../hooks/useAuth';
 import { useHealthQuery } from '../hooks/useHealth';
 import { usePreferencesStore } from '../store/preferences';
 
@@ -29,11 +32,13 @@ interface DesktopShellProps {
 const SIDEBAR_NAV = [
   { to: '/', label: 'Обзор', icon: LayoutGrid, end: true },
   { to: '/transactions', label: 'Операции', icon: ArrowLeftRight, end: false },
+  { to: '/accounts', label: 'Счета', icon: Wallet, end: false },
+  { to: '/categories', label: 'Категории', icon: Tag, end: false },
   { to: '/budget', label: 'Бюджет', icon: PieChart, end: false },
   { to: '/goals', label: 'Цели', icon: Target, end: false },
   { to: '/analytics', label: 'Аналитика', icon: BarChart3, end: false },
   { to: '/games', label: 'Игры', icon: Gamepad2, end: false },
-  { to: '/more', label: 'Настройки', icon: Settings, end: false },
+  { to: '/more', label: 'Профиль', icon: Settings, end: false },
 ];
 
 const THEME_CYCLE: ThemePreference[] = ['light', 'dark', 'amoled', 'system'];
@@ -54,16 +59,18 @@ const THEME_LABELS: Record<ThemePreference, string> = {
 
 export function DesktopShell({ children, compact, onQuickAdd }: DesktopShellProps) {
   const searchRef = useRef<HTMLInputElement>(null);
-  const [searchValue, setSearchValue] = useState('');
+  const [searchParams] = useSearchParams();
+  const [searchValue, setSearchValue] = useState(() => searchParams.get('q') ?? '');
   const navigate = useNavigate();
   const { pathname } = useLocation();
   const health = useHealthQuery();
+  const { data: me } = useMeQuery();
+  const updateProfile = useUpdateProfileMutation();
   const theme = usePreferencesStore((s) => s.theme);
   const setTheme = usePreferencesStore((s) => s.setTheme);
 
   const ThemeIcon = THEME_ICONS[theme];
 
-  // Desktop keyboard shortcuts: N -> new operation, / -> focus search, Esc -> blur search
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.ctrlKey || event.metaKey || event.altKey) return;
@@ -99,13 +106,23 @@ export function DesktopShell({ children, compact, onQuickAdd }: DesktopShellProp
     const idx = THEME_CYCLE.indexOf(theme);
     const next = THEME_CYCLE[(idx + 1) % THEME_CYCLE.length] ?? 'system';
     setTheme(next);
+    updateProfile.mutate({ theme: next });
+  };
+
+  const handleSearchChange = (value: string) => {
+    setSearchValue(value);
+    if (pathname === '/transactions') {
+      const next = new URLSearchParams(searchParams);
+      if (value.trim()) next.set('q', value);
+      else next.delete('q');
+      navigate(`/transactions${next.toString() ? `?${next.toString()}` : ''}`, { replace: true });
+    }
   };
 
   const handleSearchSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (pathname !== '/transactions') {
-      navigate(`/transactions${searchValue ? `?q=${encodeURIComponent(searchValue)}` : ''}`);
-    }
+    const trimmed = searchValue.trim();
+    navigate(`/transactions${trimmed ? `?q=${encodeURIComponent(trimmed)}` : ''}`);
   };
 
   return (
@@ -175,31 +192,33 @@ export function DesktopShell({ children, compact, onQuickAdd }: DesktopShellProp
               <WifiOff className="h-4 w-4 shrink-0" />
               {!compact ? <span>Нет связи</span> : null}
             </div>
-          ) : (
-            <div
-              className={`flex items-center px-2 py-1 text-xs text-text-muted ${
-                compact ? 'justify-center' : 'gap-2'
+          ) : me ? (
+            <NavLink
+              to="/more"
+              className={`no-select flex items-center rounded-xl p-1.5 transition-colors hover:bg-surface-subtle ${
+                compact ? 'justify-center' : 'gap-2.5'
               }`}
-              title="Статус сервера"
+              title={me.user.name}
             >
               <span
-                className={`h-2 w-2 shrink-0 rounded-full ${
-                  health.isSuccess ? 'bg-income' : 'bg-warning'
-                }`}
-              />
+                className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-xs font-semibold text-white"
+                style={{ backgroundColor: me.user.avatarColor }}
+              >
+                {me.user.name.slice(0, 1).toUpperCase()}
+              </span>
               {!compact ? (
-                <span className="truncate">
-                  {health.isSuccess ? `API v${health.data.version}` : 'Подключение...'}
-                </span>
+                <div className="min-w-0">
+                  <div className="truncate text-xs font-semibold text-text">{me.user.name}</div>
+                  <div className="truncate text-[11px] text-text-muted">{me.user.email}</div>
+                </div>
               ) : null}
-            </div>
-          )}
+            </NavLink>
+          ) : null}
         </div>
       </aside>
 
       {/* Main area */}
       <div className="flex min-w-0 flex-1 flex-col">
-        {/* Top bar */}
         <header className="flex h-14 shrink-0 items-center justify-between gap-4 border-b border-border bg-surface px-6">
           <form onSubmit={handleSearchSubmit} className="relative max-w-md flex-1">
             <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-text-muted" />
@@ -207,7 +226,7 @@ export function DesktopShell({ children, compact, onQuickAdd }: DesktopShellProp
               ref={searchRef}
               type="search"
               value={searchValue}
-              onChange={(e) => setSearchValue(e.target.value)}
+              onChange={(e) => handleSearchChange(e.target.value)}
               placeholder="Поиск операций..."
               aria-label="Поиск операций"
               className="h-9 w-full rounded-xl border border-border bg-bg pl-9 pr-10 text-base text-text outline-none placeholder:text-text-muted focus:border-accent lg:text-sm"
@@ -242,7 +261,6 @@ export function DesktopShell({ children, compact, onQuickAdd }: DesktopShellProp
           </div>
         </header>
 
-        {/* Scrollable main canvas */}
         <main className="scroll-pane flex-1">
           <div className="mx-auto max-w-6xl px-6 py-6">{children}</div>
         </main>

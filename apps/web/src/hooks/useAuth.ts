@@ -1,0 +1,97 @@
+import {
+  type ChangePasswordInput,
+  type LoginInput,
+  type MeResponse,
+  type UpdateProfileInput,
+  type UserDto,
+} from '@budget/shared';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { ApiError, apiFetch } from '../lib/api';
+
+export const AUTH_ME_KEY = ['auth', 'me'] as const;
+
+export function useMeQuery() {
+  return useQuery({
+    queryKey: AUTH_ME_KEY,
+    queryFn: async () => {
+      try {
+        return await apiFetch<MeResponse>('/api/auth/me');
+      } catch (err) {
+        if (err instanceof ApiError && err.status === 401) {
+          return null;
+        }
+        throw err;
+      }
+    },
+    staleTime: 60_000,
+    retry: (failureCount, error) => {
+      if (error instanceof ApiError && error.status === 401) return false;
+      return failureCount < 1;
+    },
+  });
+}
+
+export function useLoginMutation() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (input: LoginInput) =>
+      apiFetch<MeResponse>('/api/auth/login', {
+        method: 'POST',
+        body: JSON.stringify(input),
+      }),
+    onSuccess: (data) => {
+      queryClient.setQueryData(AUTH_ME_KEY, data);
+      void queryClient.invalidateQueries();
+    },
+  });
+}
+
+export function useLogoutMutation() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: () => apiFetch<void>('/api/auth/logout', { method: 'POST' }),
+    onSuccess: () => {
+      queryClient.clear();
+      queryClient.setQueryData(AUTH_ME_KEY, null);
+    },
+  });
+}
+
+export function useLogoutAllMutation() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: () => apiFetch<void>('/api/auth/logout-all', { method: 'POST' }),
+    onSuccess: () => {
+      queryClient.clear();
+      queryClient.setQueryData(AUTH_ME_KEY, null);
+    },
+  });
+}
+
+export function useUpdateProfileMutation() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (input: UpdateProfileInput) =>
+      apiFetch<{ user: UserDto }>('/api/profile', {
+        method: 'PATCH',
+        body: JSON.stringify(input),
+      }),
+    onSuccess: ({ user }) => {
+      queryClient.setQueryData<MeResponse | null>(AUTH_ME_KEY, (prev) =>
+        prev ? { ...prev, user } : null,
+      );
+      void queryClient.invalidateQueries({ queryKey: ['transactions'] });
+      void queryClient.invalidateQueries({ queryKey: ['overview'] });
+    },
+  });
+}
+
+export function useChangePasswordMutation() {
+  return useMutation({
+    mutationFn: (input: ChangePasswordInput) =>
+      apiFetch<{ ok: boolean }>('/api/profile/password', {
+        method: 'POST',
+        body: JSON.stringify(input),
+      }),
+  });
+}
