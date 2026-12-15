@@ -9,6 +9,7 @@ import { RealtimeHub } from './realtime/hub.js';
 import { registerAccountRoutes } from './routes/accounts.js';
 import { registerAnalyticsRoutes } from './routes/analytics.js';
 import { registerAuthRoutes } from './routes/auth.js';
+import { registerBattleshipRoutes } from './routes/battleship.js';
 import { registerBudgetRoutes } from './routes/budgets.js';
 import { registerCategoryRoutes } from './routes/categories.js';
 import { registerGoalRoutes } from './routes/goals.js';
@@ -55,8 +56,8 @@ export function buildApp({
   app.get('/api/health', async () => {
     return {
       status: 'ok',
-      version: '0.3.0',
-      stage: 'stage-4',
+      version: '0.4.0',
+      stage: 'stage-5',
       time: new Date().toISOString(),
     };
   });
@@ -68,6 +69,7 @@ export function buildApp({
   registerBudgetRoutes(app, { db, env, hub, now });
   registerGoalRoutes(app, { db, env, hub, now });
   registerAnalyticsRoutes(app, { db, env, now });
+  registerBattleshipRoutes(app, { db, env, hub, now });
 
   app.setNotFoundHandler(async (_request, reply) => {
     return reply.code(404).send({

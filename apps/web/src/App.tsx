@@ -14,12 +14,12 @@ import { GoalsPage } from './pages/GoalsPage';
 import { LoginPage } from './pages/LoginPage';
 import { MorePage } from './pages/MorePage';
 import { OverviewPage } from './pages/OverviewPage';
-import { PlaceholderPage } from './pages/PlaceholderPage';
 import { TransactionsPage } from './pages/TransactionsPage';
 import { applyThemeToDom, usePreferencesStore } from './store/preferences';
 
-// Lazy-load AnalyticsPage so Chart.js stays completely out of the initial JS bundle (<= 200 KB gzip)
+// Lazy-load AnalyticsPage (Chart.js) and GamesPage so initial JS stays well under 200 KB gzip
 const AnalyticsPage = lazy(() => import('./pages/AnalyticsPage'));
+const GamesPage = lazy(() => import('./pages/GamesPage'));
 
 function LazyFallback() {
   return (
@@ -131,12 +131,17 @@ export function App() {
       <Route
         path="/games"
         element={
-          <PlaceholderPage
-            title="Мини-игры"
-            subtitle="Модульный раздел игр и «Морской бой» (против бота и онлайн друг с другом через WebSocket) появятся на Этапе 5."
-            stage="Этап 5"
-            icon="games"
-          />
+          <Suspense fallback={<LazyFallback />}>
+            <GamesPage />
+          </Suspense>
+        }
+      />
+      <Route
+        path="/games/:gameId"
+        element={
+          <Suspense fallback={<LazyFallback />}>
+            <GamesPage />
+          </Suspense>
         }
       />
       <Route path="/more" element={<MorePage />} />

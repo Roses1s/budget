@@ -158,6 +158,30 @@ export const goalContributions = sqliteTable(
   ],
 );
 
+export const gameMatches = sqliteTable(
+  'game_matches',
+  {
+    id: text('id').primaryKey(),
+    gameId: text('game_id').notNull(), // e.g. 'battleship'
+    mode: text('mode').notNull(), // 'bot_easy' | 'bot_medium' | 'pvp'
+    status: text('status').notNull(), // 'setup' | 'playing' | 'finished' | 'abandoned'
+    player1Id: text('player1_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'restrict' }),
+    player2Id: text('player2_id').references(() => users.id, { onDelete: 'restrict' }),
+    turnPlayer: text('turn_player').notNull().default('p1'), // 'p1' | 'p2'
+    winnerRole: text('winner_role'), // 'p1' | 'p2' | null
+    stateJson: text('state_json').notNull(),
+    createdAt: integer('created_at').notNull(),
+    updatedAt: integer('updated_at').notNull(),
+    finishedAt: integer('finished_at'),
+  },
+  (table) => [
+    index('idx_game_matches_game_status').on(table.gameId, table.status, table.updatedAt),
+    index('idx_game_matches_players').on(table.player1Id, table.player2Id),
+  ],
+);
+
 export type UserRow = typeof users.$inferSelect;
 export type SessionRow = typeof sessions.$inferSelect;
 export type AccountRow = typeof accounts.$inferSelect;
@@ -166,3 +190,4 @@ export type TransactionRow = typeof transactions.$inferSelect;
 export type BudgetRow = typeof budgets.$inferSelect;
 export type GoalRow = typeof goals.$inferSelect;
 export type GoalContributionRow = typeof goalContributions.$inferSelect;
+export type GameMatchRow = typeof gameMatches.$inferSelect;

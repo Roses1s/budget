@@ -26,6 +26,7 @@ const ROUTE_TITLES: Record<string, string> = {
   '/goals': 'Цели',
   '/analytics': 'Аналитика',
   '/games': 'Игры',
+  '/games/battleship': 'Морской бой',
   '/more': 'Ещё',
 };
 
