@@ -31,6 +31,13 @@ export const changePasswordSchema = z.object({
 
 export type ChangePasswordInput = z.infer<typeof changePasswordSchema>;
 
+export const changeEmailSchema = z.object({
+  newEmail: z.string().trim().email('Введите корректный email').max(120),
+  currentPassword: z.string().min(1, 'Введите текущий пароль').max(128),
+});
+
+export type ChangeEmailInput = z.infer<typeof changeEmailSchema>;
+
 export interface UserDto {
   id: string;
   email: string;

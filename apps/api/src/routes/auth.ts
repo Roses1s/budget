@@ -1,4 +1,9 @@
-import { changePasswordSchema, loginSchema, updateProfileSchema } from '@budget/shared';
+import {
+  changeEmailSchema,
+  changePasswordSchema,
+  loginSchema,
+  updateProfileSchema,
+} from '@budget/shared';
 import { and, eq, ne } from 'drizzle-orm';
 import { type FastifyInstance } from 'fastify';
 import { type AppDb } from '../db/index.js';
@@ -142,5 +147,46 @@ export function registerAuthRoutes(app: FastifyInstance, deps: AuthRoutesDeps): 
     });
 
     return { ok: true };
+  });
+
+  app.post('/api/profile/email', { preHandler: [requireAuth] }, async (request) => {
+    const input = changeEmailSchema.parse(request.body);
+    const normalizedEmail = input.newEmail.trim().toLowerCase();
+
+    const valid = await verifyPassword(request.currentUser.passwordHash, input.currentPassword);
+    if (!valid) {
+      throw new HttpError(400, 'Текущий пароль указан неверно');
+    }
+
+    if (normalizedEmail === request.currentUser.email.toLowerCase()) {
+      throw new HttpError(400, 'Эта почта уже указана в вашем профиле');
+    }
+
+    const existing = db
+      .select({ id: users.id })
+      .from(users)
+      .where(and(eq(users.email, normalizedEmail), ne(users.id, request.currentUser.id)))
+      .get();
+    if (existing) {
+      throw new HttpError(409, 'Эта почта уже занята другим пользователем');
+    }
+
+    const updatedAt = now();
+    db.update(users)
+      .set({ email: normalizedEmail, updatedAt })
+      .where(eq(users.id, request.currentUser.id))
+      .run();
+
+    const updated = db.select().from(users).where(eq(users.id, request.currentUser.id)).get();
+    if (!updated) {
+      throw new HttpError(404, 'Пользователь не найден');
+    }
+
+    hub?.broadcastSync({
+      entities: ['profile'],
+      actorId: request.currentUser.id,
+    });
+
+    return { user: toUserDto(updated) };
   });
 }

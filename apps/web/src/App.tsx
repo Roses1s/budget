@@ -9,6 +9,7 @@ import {
   useNavigate,
   useSearchParams,
 } from 'react-router-dom';
+import { FridgeNoteBanner } from './components/FridgeNoteBanner';
 import { TransactionFormOverlay, type TransactionDraft } from './components/TransactionFormOverlay';
 import { useMeQuery } from './hooks/useAuth';
 import { useGamesAttentionQuery } from './hooks/useGamesAttention';
@@ -27,8 +28,9 @@ import { OverviewPage } from './pages/OverviewPage';
 import { TransactionsPage } from './pages/TransactionsPage';
 import { applyThemeToDom, usePreferencesStore } from './store/preferences';
 
-// Lazy-load AnalyticsPage (Chart.js), GamesPage, and TogetherPage so initial JS stays well under 200 KB gzip
+// Lazy-load AnalyticsPage (Chart.js), GamesPage, TogetherPage, and FaqPage so initial JS stays well under 200 KB gzip
 const AnalyticsPage = lazy(() => import('./pages/AnalyticsPage'));
+const FaqPage = lazy(() => import('./pages/FaqPage'));
 const GamesPage = lazy(() => import('./pages/GamesPage'));
 const TogetherPage = lazy(() => import('./pages/TogetherPage'));
 
@@ -274,6 +276,14 @@ export function App() {
           </Suspense>
         }
       />
+      <Route
+        path="/faq"
+        element={
+          <Suspense fallback={<LazyFallback />}>
+            <FaqPage />
+          </Suspense>
+        }
+      />
       <Route path="/more" element={<MorePage />} />
       <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>
@@ -298,6 +308,7 @@ export function App() {
           {routes}
         </DesktopShell>
       )}
+      <FridgeNoteBanner note={togetherQuery.data?.currentNote ?? null} />
       {couponToast ? (
         <div
           role="status"

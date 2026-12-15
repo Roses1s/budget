@@ -1,4 +1,5 @@
 import {
+  type ChangeEmailInput,
   type ChangePasswordInput,
   type LoginInput,
   type MeResponse,
@@ -93,5 +94,21 @@ export function useChangePasswordMutation() {
         method: 'POST',
         body: JSON.stringify(input),
       }),
+  });
+}
+
+export function useChangeEmailMutation() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (input: ChangeEmailInput) =>
+      apiFetch<{ user: UserDto }>('/api/profile/email', {
+        method: 'POST',
+        body: JSON.stringify(input),
+      }),
+    onSuccess: ({ user }) => {
+      queryClient.setQueryData<MeResponse | null>(AUTH_ME_KEY, (prev) =>
+        prev ? { ...prev, user } : null,
+      );
+    },
   });
 }

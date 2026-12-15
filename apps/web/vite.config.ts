@@ -10,9 +10,9 @@ export default defineConfig({
       injectRegister: 'auto',
       includeAssets: ['icons/apple-touch-icon-180.png', 'icons/favicon.svg', 'fonts/*.woff2'],
       manifest: {
-        name: 'Таня и Ваня — Бюджет',
+        name: 'Бюджет',
         short_name: 'Бюджет',
-        description: 'Общий бюджет и мини-игры для двоих',
+        description: 'Бюджет',
         lang: 'ru',
         start_url: '/',
         scope: '/',

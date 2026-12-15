@@ -207,4 +207,56 @@ describe('Health, 2-user limit, Auth & Rate Limiting', () => {
       await h.close();
     }
   });
+
+  it('allows changing email with password verification and prevents duplicate partner email', async () => {
+    const h = await createTestHarness();
+    try {
+      const cookie = await h.loginAs('vanya@tanyavanya.ru', 'Password123!');
+
+      // Wrong password rejected
+      const wrongPw = await h.app.inject({
+        method: 'POST',
+        url: '/api/profile/email',
+        headers: { cookie },
+        payload: { newEmail: 'new-vanya@example.com', currentPassword: 'WrongPassword!' },
+      });
+      expect(wrongPw.statusCode).toBe(400);
+
+      // Partner's email rejected with 409
+      const duplicate = await h.app.inject({
+        method: 'POST',
+        url: '/api/profile/email',
+        headers: { cookie },
+        payload: { newEmail: 'tanya@tanyavanya.ru', currentPassword: 'Password123!' },
+      });
+      expect(duplicate.statusCode).toBe(409);
+
+      // Valid change succeeds and normalizes case
+      const ok = await h.app.inject({
+        method: 'POST',
+        url: '/api/profile/email',
+        headers: { cookie },
+        payload: { newEmail: '  NewVanya@Example.COM ', currentPassword: 'Password123!' },
+      });
+      expect(ok.statusCode).toBe(200);
+      expect(ok.json<{ user: { email: string } }>().user.email).toBe('newvanya@example.com');
+
+      // Login works with new email, fails with old email
+      const oldLogin = await h.app.inject({
+        method: 'POST',
+        url: '/api/auth/login',
+        payload: { email: 'vanya@tanyavanya.ru', password: 'Password123!' },
+      });
+      expect(oldLogin.statusCode).toBe(401);
+
+      const newLogin = await h.app.inject({
+        method: 'POST',
+        url: '/api/auth/login',
+        payload: { email: 'newvanya@example.com', password: 'Password123!' },
+      });
+      expect(newLogin.statusCode).toBe(200);
+    } finally {
+      await h.close();
+    }
+  });
 });

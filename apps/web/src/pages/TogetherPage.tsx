@@ -448,8 +448,8 @@ export function TogetherPage({ onRecordShoppingExpense, gamesBadgeCount = 0 }: T
             <section className="rounded-card border border-dashed border-border bg-surface p-5 text-center">
               <p className="text-sm font-medium text-text">На холодильнике пока нет записки</p>
               <p className="mt-1 text-xs text-text-muted">
-                Напишите что-нибудь приятное или важное — записка сразу появится у партнёра на
-                главном экране.
+                Напишите что-нибудь приятное или важное — сверху сразу появится зелёная плашка,
+                которую можно закрыть нажатием или свайпом.
               </p>
             </section>
           )}

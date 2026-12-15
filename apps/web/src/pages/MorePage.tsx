@@ -3,8 +3,10 @@ import {
   BarChart3,
   CheckCircle2,
   ChevronRight,
+  HelpCircle,
   KeyRound,
   LogOut,
+  Mail,
   Pencil,
   Server,
   ShieldAlert,
@@ -20,6 +22,7 @@ import { ConfirmDialog } from '../components/ConfirmDialog';
 import { InstallPwaCard } from '../components/InstallPwaCard';
 import { ThemeSelector } from '../components/ThemeSelector';
 import {
+  useChangeEmailMutation,
   useChangePasswordMutation,
   useLogoutAllMutation,
   useLogoutMutation,
@@ -47,6 +50,7 @@ export function MorePage() {
   const hasVibration = supportsHaptics();
 
   const updateProfile = useUpdateProfileMutation();
+  const changeEmail = useChangeEmailMutation();
   const changePassword = useChangePasswordMutation();
   const logoutMut = useLogoutMutation();
   const logoutAllMut = useLogoutAllMutation();
@@ -56,6 +60,13 @@ export function MorePage() {
   const [nameInput, setNameInput] = useState('');
   const [avatarColorInput, setAvatarColorInput] = useState('#2563eb');
   const [profileError, setProfileError] = useState<string | null>(null);
+
+  // Email change overlay
+  const [emailOpen, setEmailOpen] = useState(false);
+  const [newEmailInput, setNewEmailInput] = useState('');
+  const [emailPasswordInput, setEmailPasswordInput] = useState('');
+  const [emailError, setEmailError] = useState<string | null>(null);
+  const [emailSuccess, setEmailSuccess] = useState(false);
 
   // Password change overlay
   const [passwordOpen, setPasswordOpen] = useState(false);
@@ -90,6 +101,39 @@ export function MorePage() {
       setProfileOpen(false);
     } catch (err) {
       setProfileError(err instanceof Error ? err.message : 'Не удалось обновить профиль');
+    }
+  };
+
+  const openEmailOverlay = () => {
+    setNewEmailInput(me?.user.email ?? '');
+    setEmailPasswordInput('');
+    setEmailError(null);
+    setEmailSuccess(false);
+    setEmailOpen(true);
+  };
+
+  const handleSaveEmail = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setEmailError(null);
+    setEmailSuccess(false);
+
+    const trimmed = newEmailInput.trim();
+    if (!trimmed) {
+      setEmailError('Введите новую почту');
+      return;
+    }
+    if (!emailPasswordInput) {
+      setEmailError('Введите текущий пароль для подтверждения');
+      return;
+    }
+
+    try {
+      await changeEmail.mutateAsync({ newEmail: trimmed, currentPassword: emailPasswordInput });
+      triggerHaptic(12);
+      setEmailPasswordInput('');
+      setEmailSuccess(true);
+    } catch (err) {
+      setEmailError(err instanceof Error ? err.message : 'Не удалось изменить почту');
     }
   };
 
@@ -256,8 +300,43 @@ export function MorePage() {
           </div>
         </section>
 
+        {/* FAQ link (visible on both mobile and desktop) */}
+        <section className="overflow-hidden rounded-card border border-border bg-surface">
+          <Link
+            to="/faq"
+            onClick={() => triggerHaptic(8)}
+            className="no-select flex min-h-[52px] items-center justify-between px-4 active:bg-surface-subtle"
+          >
+            <span className="flex items-center gap-3 text-sm font-medium text-text">
+              <HelpCircle className="h-4 w-4 text-accent" />
+              FAQ — Частые вопросы
+            </span>
+            <ChevronRight className="h-4 w-4 text-text-muted" />
+          </Link>
+        </section>
+
         {/* Security & Sessions */}
         <section className="overflow-hidden rounded-card border border-border bg-surface">
+          <button
+            type="button"
+            onClick={() => {
+              triggerHaptic(8);
+              openEmailOverlay();
+            }}
+            className="no-select flex min-h-[52px] w-full items-center justify-between gap-2 border-b border-border px-4 text-left active:bg-surface-subtle"
+          >
+            <span className="flex shrink-0 items-center gap-3 text-sm font-medium text-text">
+              <Mail className="h-4 w-4 text-text-secondary" />
+              Сменить почту
+            </span>
+            <span className="flex min-w-0 items-center gap-1.5">
+              {me ? (
+                <span className="truncate text-xs text-text-muted">{me.user.email}</span>
+              ) : null}
+              <ChevronRight className="h-4 w-4 shrink-0 text-text-muted" />
+            </span>
+          </button>
+
           <button
             type="button"
             onClick={() => {
@@ -392,6 +471,78 @@ export function MorePage() {
           {profileError ? (
             <div className="rounded-xl bg-expense-soft p-3 text-xs font-medium text-expense">
               {profileError}
+            </div>
+          ) : null}
+        </form>
+      </AdaptiveOverlay>
+
+      {/* Change email overlay */}
+      <AdaptiveOverlay
+        open={emailOpen}
+        onOpenChange={setEmailOpen}
+        title="Смена почты"
+        description="Новая почта сразу начнёт использоваться для входа в аккаунт"
+        footer={
+          <button
+            type="submit"
+            form="email-change-form"
+            disabled={changeEmail.isPending || !newEmailInput.trim() || !emailPasswordInput}
+            className="no-select flex min-h-[48px] w-full items-center justify-center rounded-xl bg-accent px-4 text-[15px] font-medium text-accent-fg active:opacity-90 disabled:opacity-45"
+          >
+            {changeEmail.isPending ? 'Сохранение...' : 'Сохранить почту'}
+          </button>
+        }
+      >
+        <form
+          id="email-change-form"
+          onSubmit={(e) => void handleSaveEmail(e)}
+          className="space-y-4"
+        >
+          <div>
+            <label htmlFor="email-new" className="block text-xs font-medium text-text-secondary">
+              Новая почта (Email)
+            </label>
+            <input
+              id="email-new"
+              type="email"
+              inputMode="email"
+              autoComplete="email"
+              autoCapitalize="none"
+              autoCorrect="off"
+              spellCheck={false}
+              value={newEmailInput}
+              onChange={(e) => setNewEmailInput(e.target.value)}
+              className="mt-1.5 w-full rounded-xl border border-border bg-bg px-3.5 py-2.5 text-text outline-none focus:border-accent"
+            />
+          </div>
+
+          <div>
+            <label
+              htmlFor="email-password"
+              className="block text-xs font-medium text-text-secondary"
+            >
+              Текущий пароль
+            </label>
+            <input
+              id="email-password"
+              type="password"
+              autoComplete="current-password"
+              value={emailPasswordInput}
+              onChange={(e) => setEmailPasswordInput(e.target.value)}
+              className="mt-1.5 w-full rounded-xl border border-border bg-bg px-3.5 py-2.5 text-text outline-none focus:border-accent"
+            />
+          </div>
+
+          {emailError ? (
+            <div className="rounded-xl bg-expense-soft p-3 text-xs font-medium text-expense">
+              {emailError}
+            </div>
+          ) : null}
+
+          {emailSuccess ? (
+            <div className="flex items-center gap-2 rounded-xl bg-income-soft p-3 text-xs font-medium text-income">
+              <CheckCircle2 className="h-4 w-4 shrink-0" />
+              Почта успешно обновлена.
             </div>
           ) : null}
         </form>

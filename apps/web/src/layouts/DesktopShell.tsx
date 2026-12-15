@@ -5,6 +5,7 @@ import {
   Contrast,
   Gamepad2,
   Heart,
+  HelpCircle,
   LayoutGrid,
   Monitor,
   Moon,
@@ -43,6 +44,7 @@ const SIDEBAR_NAV = [
   { to: '/analytics', label: 'Аналитика', icon: BarChart3, end: false },
   { to: '/together', label: 'Вдвоём', icon: Heart, end: false },
   { to: '/games', label: 'Игры', icon: Gamepad2, end: false },
+  { to: '/faq', label: 'FAQ', icon: HelpCircle, end: false },
   { to: '/more', label: 'Профиль', icon: Settings, end: false },
 ];
 
@@ -160,10 +162,7 @@ export function DesktopShell({
           />
           {!compact ? (
             <div className="min-w-0">
-              <div className="truncate text-sm font-semibold tracking-tight text-text">
-                Таня и Ваня
-              </div>
-              <div className="truncate text-[11px] text-text-muted">Общий бюджет</div>
+              <div className="truncate text-sm font-semibold tracking-tight text-text">Бюджет</div>
             </div>
           ) : null}
         </div>

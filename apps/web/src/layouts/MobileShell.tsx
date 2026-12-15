@@ -23,6 +23,10 @@ const ROUTE_TITLES: Record<string, string> = {
   '/together': 'Мы вдвоём',
   '/games': 'Игры',
   '/games/battleship': 'Морской бой',
+  '/games/wordle': '5 букв',
+  '/games/gomoku': '5 в ряд',
+  '/games/quiz': 'Викторина',
+  '/faq': 'FAQ',
   '/more': 'Ещё',
 };
 

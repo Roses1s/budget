@@ -192,7 +192,7 @@ test.describe('Tanya & Vanya PWA — End-to-End', () => {
     await opponentGrid.getByRole('gridcell').first().click();
     await expect(page.getByText(/Последний выстрел/i)).toBeVisible();
 
-    // 7. Together Wave 1: fridge note -> visible on Overview widget, realtime shopping list -> record as expense, dates & games tabs
+    // 7. Together Wave 1: fridge note -> appears as floating green banner (dismissible on tap/swipe), NOT on Overview screen
     const noteText = `Люблю тебя_${suffix}`;
     const itemTitle = `Молоко_${suffix}`;
     await page.goto('/together');
@@ -200,9 +200,15 @@ test.describe('Tanya & Vanya PWA — End-to-End', () => {
     await page.getByRole('button', { name: 'Повесить на холодильник' }).click();
     await expect(page.getByText(noteText).first()).toBeVisible();
 
-    // Check compact widget on Overview shows the note
+    // Floating green fridge-note banner appears and dismisses on click
+    const noteBanner = page.getByRole('status').filter({ hasText: noteText }).first();
+    await expect(noteBanner).toBeVisible();
+    await noteBanner.click();
+    await expect(noteBanner).toBeHidden();
+
+    // Overview screen no longer renders the fridge note
     await page.goto('/');
-    await expect(page.getByText(noteText).first()).toBeVisible();
+    await expect(page.getByText(noteText)).toHaveCount(0);
 
     // Shopping list tab
     await page.goto('/together?tab=shopping');
@@ -289,6 +295,13 @@ test.describe('Tanya & Vanya PWA — End-to-End', () => {
       .click();
     await page.getByRole('button', { name: 'Отправить викторину партнёру', exact: true }).click();
     await expect(page.getByText(/Ждём, пока/i).first()).toBeVisible();
+    await assertNoHorizontalOverflow(page);
+
+    // 11. v1.7.0: FAQ page & Change Email entry in More/Profile
+    await page.goto('/more');
+    await expect(page.getByRole('button', { name: /Сменить почту/i })).toBeVisible();
+    await page.getByRole('link', { name: /FAQ/i }).first().click();
+    await expect(page.getByText('Частые вопросы (FAQ)')).toBeVisible();
     await assertNoHorizontalOverflow(page);
   });
 });
