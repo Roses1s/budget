@@ -82,9 +82,11 @@ export function App() {
     }
   }, [meQuery.data, searchParams, setSearchParams]);
 
-  const openQuickAdd = useCallback((type: TransactionType = 'expense') => {
+  const openQuickAdd = useCallback((type?: TransactionType) => {
+    const safeType: TransactionType =
+      type === 'income' || type === 'transfer' || type === 'expense' ? type : 'expense';
     setEditingTx(null);
-    setTxInitialType(type);
+    setTxInitialType(safeType);
     setTxOverlayOpen(true);
   }, []);
 
