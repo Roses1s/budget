@@ -237,4 +237,134 @@ describe('Stage 5: Battleship API, Bot, PvP & Zero-Ship-Leak Guarantee', () => {
       await h.close();
     }
   });
+
+  it('supports hard bot, salvo rules, quick reactions, idempotent PvP rematch, and pendingTurnsCount', async () => {
+    const h = await createTestHarness(true);
+    try {
+      const vanyaCookie = await h.loginAs(VANYA.email, VANYA.password);
+      const tanyaCookie = await h.loginAs(TANYA.email, TANYA.password);
+
+      // 1. Hard bot + Salvo mode: 10 shots per initial salvo, then bot fires a salvo back
+      const salvoCreate = await h.app.inject({
+        method: 'POST',
+        url: '/api/games/battleship/matches',
+        headers: { cookie: vanyaCookie },
+        payload: { mode: 'bot_hard', rules: 'salvo' },
+      });
+      expect(salvoCreate.statusCode).toBe(201);
+      const salvoMatch = salvoCreate.json<{ match: BattleshipMatchStateDto }>().match;
+      expect(salvoMatch.mode).toBe('bot_hard');
+      expect(salvoMatch.rules).toBe('salvo');
+
+      const salvoFleet = await h.app.inject({
+        method: 'POST',
+        url: `/api/games/battleship/matches/${salvoMatch.id}/fleet`,
+        headers: { cookie: vanyaCookie },
+        payload: { ships: generateRandomFleet() },
+      });
+      expect(salvoFleet.statusCode).toBe(200);
+      const started = salvoFleet.json<{ match: BattleshipMatchStateDto }>().match;
+      expect(started.shotsLeftInTurn).toBe(10);
+      expect(started.opponentBoard.fleetTiers).toHaveLength(4);
+
+      // Fire 10 distinct unshot cells -> 10th shot triggers hard bot's salvo!
+      let lastBotShots: Array<{ x: number; y: number; result: string }> = [];
+      let currentMatch = started;
+      for (let i = 0; i < 10 && currentMatch.status === 'playing'; i++) {
+        const shotKeys = new Set(currentMatch.opponentBoard.myShots.map((s) => `${s.x},${s.y}`));
+        let target: { x: number; y: number } | null = null;
+        for (let y = 0; y < 10 && !target; y++) {
+          for (let x = 0; x < 10 && !target; x++) {
+            if (!shotKeys.has(`${x},${y}`)) target = { x, y };
+          }
+        }
+        expect(target).not.toBeNull();
+        const res = await h.app.inject({
+          method: 'POST',
+          url: `/api/games/battleship/matches/${salvoMatch.id}/shot`,
+          headers: { cookie: vanyaCookie },
+          payload: target!,
+        });
+        expect(res.statusCode).toBe(200);
+        const body = res.json<{
+          botShots: Array<{ x: number; y: number; result: string }>;
+          match: BattleshipMatchStateDto;
+        }>();
+        lastBotShots = body.botShots;
+        currentMatch = body.match;
+      }
+      expect(lastBotShots.length).toBeGreaterThanOrEqual(1);
+      expect(currentMatch.recentShots.length).toBeGreaterThanOrEqual(1);
+
+      // 2. PvP quick reaction, pendingTurnsCount, surrender, and idempotent rematch
+      const pvpCreate = await h.app.inject({
+        method: 'POST',
+        url: '/api/games/battleship/matches',
+        headers: { cookie: vanyaCookie },
+        payload: { mode: 'pvp', rules: 'classic' },
+      });
+      expect(pvpCreate.statusCode).toBe(201);
+      const pvp = pvpCreate.json<{ match: BattleshipMatchStateDto }>().match;
+
+      // Tanya should see pendingTurnsCount >= 1 because she needs to place her fleet
+      const tanyaList = (
+        await h.app.inject({
+          method: 'GET',
+          url: '/api/games/battleship/matches',
+          headers: { cookie: tanyaCookie },
+        })
+      ).json<BattleshipListResponse>();
+      expect(tanyaList.pendingTurnsCount).toBeGreaterThanOrEqual(1);
+
+      // Quick phrase reaction
+      const reactRes = await h.app.inject({
+        method: 'POST',
+        url: `/api/games/battleship/matches/${pvp.id}/reaction`,
+        headers: { cookie: vanyaCookie },
+        payload: { text: 'Красивый выстрел!' },
+      });
+      expect(reactRes.statusCode).toBe(200);
+      expect(reactRes.json<{ match: BattleshipMatchStateDto }>().match.lastReaction?.text).toBe(
+        'Красивый выстрел!',
+      );
+
+      // Finish via fleet + surrender, then rematch idempotently
+      await h.app.inject({
+        method: 'POST',
+        url: `/api/games/battleship/matches/${pvp.id}/fleet`,
+        headers: { cookie: vanyaCookie },
+        payload: { ships: generateRandomFleet() },
+      });
+      await h.app.inject({
+        method: 'POST',
+        url: `/api/games/battleship/matches/${pvp.id}/fleet`,
+        headers: { cookie: tanyaCookie },
+        payload: { ships: generateRandomFleet() },
+      });
+      await h.app.inject({
+        method: 'POST',
+        url: `/api/games/battleship/matches/${pvp.id}/surrender`,
+        headers: { cookie: tanyaCookie },
+      });
+
+      const rematch1 = await h.app.inject({
+        method: 'POST',
+        url: `/api/games/battleship/matches/${pvp.id}/rematch`,
+        headers: { cookie: vanyaCookie },
+      });
+      expect(rematch1.statusCode).toBe(201);
+      const rematchMatch1 = rematch1.json<{ match: BattleshipMatchStateDto }>().match;
+
+      // Tanya clicking rematch joins the exact same rematch match (idempotent)
+      const rematch2 = await h.app.inject({
+        method: 'POST',
+        url: `/api/games/battleship/matches/${pvp.id}/rematch`,
+        headers: { cookie: tanyaCookie },
+      });
+      expect(rematch2.statusCode).toBe(200);
+      expect(rematch2.json<{ match: BattleshipMatchStateDto }>().match.id).toBe(rematchMatch1.id);
+    } finally {
+      await h.close();
+    }
+  });
 });

@@ -1,18 +1,35 @@
-import { type BattleshipMode, type ShipPlacement } from '@budget/shared';
+import {
+  BATTLESHIP_QUICK_PHRASES,
+  coordKey,
+  formatCoord,
+  type BattleshipMode,
+  type BattleshipRuleSet,
+  type FleetTierStatus,
+  type ShipPlacement,
+  type ShotRecord,
+  type ShotResult,
+} from '@budget/shared';
 import {
   ArrowLeft,
+  Bookmark,
   Bot,
+  Brain,
   Clock,
   Crosshair,
   Flag,
+  Flame,
+  MessageSquare,
   RotateCcw,
   Shield,
   Ship,
   Swords,
   Trophy,
   Users,
+  Volume2,
+  VolumeX,
+  Zap,
 } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { ConfirmDialog } from '../../components/ConfirmDialog';
 import { triggerHaptic } from '../../lib/haptics';
@@ -24,29 +41,125 @@ import {
   useBattleshipMatchQuery,
   useCreateBattleshipMatchMutation,
   useFireShotMutation,
+  useRematchBattleshipMutation,
+  useSendReactionMutation,
   useSubmitFleetMutation,
   useSurrenderBattleshipMutation,
 } from './hooks';
+import { playBattleshipSound, readSoundEnabled, saveSoundEnabled } from './sound';
 
 const MODE_LABELS: Record<BattleshipMode, string> = {
   pvp: 'Онлайн 1 на 1',
+  bot_hard: 'Бот · сложный',
   bot_medium: 'Бот · средний',
   bot_easy: 'Бот · лёгкий',
 };
 
-const SHOT_RESULT_TEXT: Record<'miss' | 'hit' | 'sunk', string> = {
+const RULES_LABELS: Record<BattleshipRuleSet, string> = {
+  classic: 'Классика',
+  salvo: 'Залп',
+};
+
+const SHOT_RESULT_TEXT: Record<ShotResult, string> = {
   miss: 'Промах',
   hit: 'Попадание!',
   sunk: 'Корабль потоплен!',
 };
 
+function marksStorageKey(matchId: string): string {
+  return `tv-bs-marks-${matchId}`;
+}
+
+function readMarks(matchId: string | null): Set<string> {
+  if (!matchId) return new Set();
+  try {
+    const raw = localStorage.getItem(marksStorageKey(matchId));
+    if (!raw) return new Set();
+    const parsed = JSON.parse(raw) as unknown;
+    if (Array.isArray(parsed)) {
+      return new Set(parsed.filter((item): item is string => typeof item === 'string'));
+    }
+  } catch {
+    // ignore
+  }
+  return new Set();
+}
+
+function writeMarks(matchId: string, set: Set<string>): void {
+  try {
+    if (set.size === 0) {
+      localStorage.removeItem(marksStorageKey(matchId));
+    } else {
+      localStorage.setItem(marksStorageKey(matchId), JSON.stringify(Array.from(set)));
+    }
+  } catch {
+    // ignore
+  }
+}
+
+function FleetTiersBar({
+  tiers,
+  tone,
+}: {
+  tiers: readonly FleetTierStatus[];
+  tone: 'accent' | 'expense';
+}) {
+  if (tiers.length === 0) return null;
+  const activeColor = tone === 'accent' ? 'bg-accent' : 'bg-expense';
+
+  return (
+    <div
+      className="mb-3 flex flex-wrap items-center gap-2 rounded-xl bg-bg/70 px-2.5 py-2"
+      aria-label="Состав оставшегося флота"
+    >
+      {tiers.map((tier) => (
+        <div key={tier.length} className="flex items-center gap-1.5">
+          {Array.from({ length: tier.total }, (_, idx) => {
+            const isAlive = idx < tier.alive;
+            return (
+              <div
+                key={idx}
+                className={`flex items-center gap-[1px] ${isAlive ? 'opacity-100' : 'opacity-25'}`}
+                title={`${tier.length}-палубный: ${isAlive ? 'в строю' : 'потоплен'}`}
+              >
+                {Array.from({ length: tier.length }, (__, seg) => (
+                  <span
+                    key={seg}
+                    className={`block h-2 w-2 rounded-[2px] ${
+                      isAlive ? activeColor : 'bg-text-muted'
+                    }`}
+                  />
+                ))}
+              </div>
+            );
+          })}
+        </div>
+      ))}
+    </div>
+  );
+}
+
+interface BotReplayState {
+  shots: Array<{ x: number; y: number; result: ShotResult }>;
+  revealedCount: number;
+  baseIncoming: ShotRecord[];
+}
+
 export function BattleshipGame() {
   const [searchParams, setSearchParams] = useSearchParams();
   const matchId = searchParams.get('match');
 
+  const [selectedRules, setSelectedRules] = useState<BattleshipRuleSet>('classic');
   const [mobileBoardTab, setMobileBoardTab] = useState<'opponent' | 'mine'>('opponent');
+  const [markMode, setMarkMode] = useState(false);
+  const [markedKeys, setMarkedKeys] = useState<Set<string>>(() => readMarks(matchId));
+  const [soundEnabled, setSoundEnabled] = useState<boolean>(() => readSoundEnabled());
   const [surrenderOpen, setSurrenderOpen] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
+  const [botReplay, setBotReplay] = useState<BotReplayState | null>(null);
+
+  const replayTimersRef = useRef<Array<ReturnType<typeof setTimeout>>>([]);
+  const prevMatchStatusRef = useRef<string | null>(null);
 
   const partnerOnline = useRealtimeStore((s) => s.partnerOnline);
   const matchesQuery = useBattleshipMatchesQuery();
@@ -55,16 +168,55 @@ export function BattleshipGame() {
   const createMut = useCreateBattleshipMatchMutation();
   const submitFleetMut = useSubmitFleetMutation();
   const fireShotMut = useFireShotMutation();
+  const reactionMut = useSendReactionMutation();
+  const rematchMut = useRematchBattleshipMutation();
   const surrenderMut = useSurrenderBattleshipMutation();
 
   const match = matchQuery.data;
 
-  // On mobile, smoothly focus opponent board when it becomes our turn
+  const clearReplayTimers = () => {
+    for (const t of replayTimersRef.current) clearTimeout(t);
+    replayTimersRef.current = [];
+  };
+
   useEffect(() => {
-    if (match?.status === 'playing' && match.isMyTurn) {
+    return () => clearReplayTimers();
+  }, []);
+
+  // Load saved marks when switching matches
+  useEffect(() => {
+    setMarkedKeys(readMarks(matchId));
+    setMarkMode(false);
+    clearReplayTimers();
+    setBotReplay(null);
+    prevMatchStatusRef.current = null;
+  }, [matchId]);
+
+  // Play win/lose sound once when match transitions to finished
+  useEffect(() => {
+    if (!match) return;
+    const prev = prevMatchStatusRef.current;
+    prevMatchStatusRef.current = match.status;
+    if (prev && prev !== 'finished' && match.status === 'finished') {
+      playBattleshipSound(match.didIWin ? 'win' : 'lose', soundEnabled);
+    }
+  }, [match, soundEnabled]);
+
+  // On mobile, smoothly focus opponent board when it becomes our turn (after replay finishes)
+  useEffect(() => {
+    if (match?.status === 'playing' && match.isMyTurn && !botReplay) {
       setMobileBoardTab('opponent');
     }
-  }, [match?.status, match?.isMyTurn]);
+  }, [match?.status, match?.isMyTurn, botReplay]);
+
+  const toggleSound = () => {
+    setSoundEnabled((prev) => {
+      const next = !prev;
+      saveSoundEnabled(next);
+      return next;
+    });
+    triggerHaptic(8);
+  };
 
   const openMatch = (id: string) => {
     setActionError(null);
@@ -75,15 +227,20 @@ export function BattleshipGame() {
 
   const backToLobby = () => {
     setActionError(null);
+    clearReplayTimers();
+    setBotReplay(null);
     const next = new URLSearchParams(searchParams);
     next.delete('match');
     setSearchParams(next);
   };
 
-  const handleCreateMatch = async (mode: BattleshipMode) => {
+  const handleCreateMatch = async (
+    mode: BattleshipMode,
+    rules: BattleshipRuleSet = selectedRules,
+  ) => {
     setActionError(null);
     try {
-      const res = await createMut.mutateAsync(mode);
+      const res = await createMut.mutateAsync({ mode, rules });
       triggerHaptic(12);
       openMatch(res.match.id);
     } catch (err) {
@@ -102,16 +259,113 @@ export function BattleshipGame() {
     }
   };
 
+  const handleToggleMark = (x: number, y: number) => {
+    if (!matchId) return;
+    const key = coordKey(x, y);
+    triggerHaptic(6);
+    setMarkedKeys((prev) => {
+      const next = new Set(prev);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      writeMarks(matchId, next);
+      return next;
+    });
+  };
+
+  const handleClearMarks = () => {
+    if (!matchId) return;
+    triggerHaptic(8);
+    const empty = new Set<string>();
+    setMarkedKeys(empty);
+    writeMarks(matchId, empty);
+  };
+
   const handleFire = async (x: number, y: number) => {
-    if (!matchId || !match || !match.isMyTurn || fireShotMut.isPending) return;
+    if (!matchId || !match || !match.isMyTurn || fireShotMut.isPending || botReplay) return;
+
+    // Pencil/mark mode on opponent board
+    if (markMode) {
+      const alreadyShot = match.opponentBoard.myShots.some((s) => s.x === x && s.y === y);
+      if (!alreadyShot) {
+        handleToggleMark(x, y);
+      }
+      return;
+    }
+
     setActionError(null);
+    const prevIncoming = match.myBoard.incomingShots;
+
+    // Clear pencil mark on the cell we are firing at
+    const shotKey = coordKey(x, y);
+    if (markedKeys.has(shotKey)) {
+      const next = new Set(markedKeys);
+      next.delete(shotKey);
+      setMarkedKeys(next);
+      writeMarks(matchId, next);
+    }
+
     try {
       const res = await fireShotMut.mutateAsync({ matchId, x, y });
+      playBattleshipSound(res.result, soundEnabled);
       if (res.result === 'sunk') triggerHaptic(24);
       else if (res.result === 'hit') triggerHaptic(14);
       else triggerHaptic(8);
+
+      // Step-by-step animation of bot's response shots so players actually see where the bot hit!
+      if (res.botShots.length > 0) {
+        clearReplayTimers();
+        const shotsToReplay = res.botShots;
+        setBotReplay({
+          shots: shotsToReplay,
+          revealedCount: 0,
+          baseIncoming: prevIncoming,
+        });
+
+        shotsToReplay.forEach((bShot, idx) => {
+          const timer = setTimeout(
+            () => {
+              setBotReplay((curr) => (curr ? { ...curr, revealedCount: idx + 1 } : null));
+              playBattleshipSound(bShot.result, soundEnabled);
+              if (bShot.result === 'sunk') triggerHaptic(18);
+              else if (bShot.result === 'hit') triggerHaptic(10);
+            },
+            (idx + 1) * 340,
+          );
+          replayTimersRef.current.push(timer);
+        });
+
+        const endTimer = setTimeout(
+          () => {
+            setBotReplay(null);
+          },
+          shotsToReplay.length * 340 + 420,
+        );
+        replayTimersRef.current.push(endTimer);
+      }
     } catch (err) {
       setActionError(err instanceof Error ? err.message : 'Не удалось сделать выстрел');
+    }
+  };
+
+  const handleSendReaction = async (text: string) => {
+    if (!matchId || reactionMut.isPending) return;
+    triggerHaptic(8);
+    try {
+      await reactionMut.mutateAsync({ matchId, text });
+    } catch {
+      // non-critical
+    }
+  };
+
+  const handleRematch = async () => {
+    if (!matchId || rematchMut.isPending) return;
+    setActionError(null);
+    try {
+      const res = await rematchMut.mutateAsync(matchId);
+      triggerHaptic(14);
+      openMatch(res.match.id);
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : 'Не удалось создать реванш');
     }
   };
 
@@ -128,47 +382,72 @@ export function BattleshipGame() {
     }
   };
 
-  // ---- ACTIVE MATCH VIEW ----
+  // Compute displayed incoming shots during bot replay
+  const displayedIncomingShots = useMemo<ShotRecord[]>(() => {
+    if (!match) return [];
+    if (!botReplay) return match.myBoard.incomingShots;
+    const revealed = botReplay.shots.slice(0, botReplay.revealedCount).map((s) => ({
+      x: s.x,
+      y: s.y,
+      result: s.result,
+    }));
+    return [...botReplay.baseIncoming, ...revealed];
+  }, [match, botReplay]);
+
+  const activeBotReplayShot =
+    botReplay && botReplay.revealedCount > 0
+      ? (botReplay.shots[botReplay.revealedCount - 1] ?? null)
+      : null;
+
+  // ---------- ACTIVE MATCH VIEW ----------
   if (matchId) {
     return (
       <div className="space-y-4">
-        {/* Top bar */}
         <div className="flex flex-wrap items-center justify-between gap-2">
           <button
             type="button"
             onClick={backToLobby}
-            className="no-select inline-flex h-10 items-center gap-2 rounded-xl border border-border bg-surface px-3 text-xs font-medium text-text-secondary transition-colors hover:bg-surface-subtle hover:text-text"
+            className="no-select inline-flex h-10 items-center gap-1.5 rounded-xl border border-border bg-surface px-3 text-sm font-medium text-text transition-colors hover:bg-surface-subtle"
           >
             <ArrowLeft className="h-4 w-4" />
-            <span>К выбору режима</span>
+            <span>К списку</span>
           </button>
 
-          {match ? (
-            <div className="flex items-center gap-2">
-              <div className="inline-flex items-center gap-2 rounded-xl border border-border bg-surface px-3 py-2 text-xs font-medium text-text">
-                {match.opponentAvatarColor ? (
-                  <span
-                    className="h-2.5 w-2.5 rounded-full"
-                    style={{ backgroundColor: match.opponentAvatarColor }}
-                  />
-                ) : (
-                  <Bot className="h-3.5 w-3.5 text-accent" />
-                )}
-                <span>{match.opponentName}</span>
-              </div>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={toggleSound}
+              aria-label={soundEnabled ? 'Выключить звук' : 'Включить звук'}
+              title={soundEnabled ? 'Звук включён' : 'Звук выключен'}
+              className="no-select inline-flex h-10 w-10 items-center justify-center rounded-xl border border-border bg-surface text-text-secondary transition-colors hover:bg-surface-subtle hover:text-text"
+            >
+              {soundEnabled ? <Volume2 className="h-4 w-4" /> : <VolumeX className="h-4 w-4" />}
+            </button>
 
-              {match.status === 'setup' || match.status === 'playing' ? (
-                <button
-                  type="button"
-                  onClick={() => setSurrenderOpen(true)}
-                  className="no-select inline-flex h-10 items-center gap-1.5 rounded-xl border border-border bg-surface px-3 text-xs font-medium text-expense transition-colors hover:bg-expense-soft"
-                >
-                  <Flag className="h-3.5 w-3.5" />
-                  <span>{match.status === 'playing' ? 'Сдаться' : 'Отменить'}</span>
-                </button>
-              ) : null}
-            </div>
-          ) : null}
+            {match ? (
+              <>
+                <span className="inline-flex items-center gap-1.5 rounded-xl border border-border bg-surface px-3 py-2 text-xs font-medium text-text-secondary">
+                  <span>{MODE_LABELS[match.mode]}</span>
+                  {match.rules === 'salvo' ? (
+                    <span className="rounded bg-warning-soft px-1.5 py-0.5 text-[10px] font-semibold text-warning">
+                      Залп
+                    </span>
+                  ) : null}
+                </span>
+
+                {match.status === 'setup' || match.status === 'playing' ? (
+                  <button
+                    type="button"
+                    onClick={() => setSurrenderOpen(true)}
+                    className="no-select inline-flex h-10 items-center gap-1.5 rounded-xl border border-border bg-surface px-3 text-xs font-medium text-expense transition-colors hover:bg-expense-soft"
+                  >
+                    <Flag className="h-3.5 w-3.5" />
+                    <span>{match.status === 'playing' ? 'Сдаться' : 'Отменить'}</span>
+                  </button>
+                ) : null}
+              </>
+            ) : null}
+          </div>
         </div>
 
         {matchQuery.isLoading ? (
@@ -205,7 +484,7 @@ export function BattleshipGame() {
           /* PLAYING / FINISHED / ABANDONED */
           <div className="space-y-4">
             {/* Status / Victory Banner */}
-            {match.status === 'finished' ? (
+            {match.status === 'finished' && !botReplay ? (
               <div
                 className={`flex flex-wrap items-center justify-between gap-3 rounded-2xl border p-4 sm:p-5 ${
                   match.didIWin
@@ -239,57 +518,131 @@ export function BattleshipGame() {
 
                 <button
                   type="button"
-                  disabled={createMut.isPending}
-                  onClick={() => handleCreateMatch(match.mode)}
+                  disabled={rematchMut.isPending}
+                  onClick={handleRematch}
                   className="no-select inline-flex h-10 items-center gap-2 rounded-xl bg-accent px-4 text-sm font-medium text-accent-fg transition-opacity hover:opacity-95 disabled:opacity-50"
                 >
                   <RotateCcw className="h-4 w-4" />
-                  <span>Сыграть ещё</span>
+                  <span>
+                    {match.mode === 'pvp'
+                      ? match.rematchMatchId
+                        ? 'Принять реванш'
+                        : 'Предложить реванш'
+                      : 'Сыграть ещё'}
+                  </span>
                 </button>
               </div>
             ) : match.status === 'abandoned' ? (
-              <div className="rounded-2xl border border-border bg-surface p-4 text-sm text-text-muted">
-                Матч был отменён до начала боя.
+              <div className="rounded-2xl border border-border bg-surface p-4 text-sm text-text-secondary">
+                Матч отменён до начала боя.
               </div>
             ) : (
               <div
-                className={`flex flex-wrap items-center justify-between gap-3 rounded-2xl border px-4 py-3 ${
-                  match.isMyTurn ? 'border-accent/40 bg-accent-soft/70' : 'border-border bg-surface'
+                className={`space-y-2.5 rounded-2xl border px-4 py-3 ${
+                  botReplay
+                    ? 'border-warning/40 bg-warning-soft/70'
+                    : match.isMyTurn
+                      ? 'border-accent/40 bg-accent-soft/70'
+                      : 'border-border bg-surface'
                 }`}
               >
-                <div className="flex items-center gap-2.5">
-                  <Crosshair
-                    className={`h-5 w-5 shrink-0 ${
-                      match.isMyTurn ? 'text-accent' : 'text-text-muted'
-                    }`}
-                  />
-                  <div>
-                    <div className="text-sm font-semibold text-text">
-                      {match.isMyTurn
-                        ? 'Ваш ход — выберите клетку на поле соперника'
-                        : `Ход соперника (${match.opponentName})...`}
-                    </div>
-                    {match.lastShot ? (
-                      <div className="text-xs text-text-muted">
-                        Последний выстрел ({match.lastShot.by === 'me' ? 'вы' : match.opponentName}
-                        ): {SHOT_RESULT_TEXT[match.lastShot.result]}
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2.5">
+                    <Crosshair
+                      className={`h-5 w-5 shrink-0 ${
+                        botReplay
+                          ? 'text-warning'
+                          : match.isMyTurn
+                            ? 'text-accent'
+                            : 'text-text-muted'
+                      }`}
+                    />
+                    <div>
+                      <div className="flex flex-wrap items-center gap-2 text-sm font-semibold text-text">
+                        <span>
+                          {botReplay
+                            ? `Ответный залп (${match.opponentName})...`
+                            : match.isMyTurn
+                              ? 'Ваш ход — выберите клетку на поле соперника'
+                              : `Ход соперника (${match.opponentName})...`}
+                        </span>
+                        {!botReplay && match.isMyTurn && match.rules === 'salvo' ? (
+                          <span className="inline-flex items-center gap-1 rounded-full bg-warning-soft px-2 py-0.5 text-[11px] font-semibold text-warning tabular-nums">
+                            <Zap className="h-3 w-3" />
+                            Залп: {match.shotsLeftInTurn}
+                          </span>
+                        ) : null}
                       </div>
-                    ) : null}
+
+                      {activeBotReplayShot ? (
+                        <div className="text-xs text-text-secondary">
+                          Выстрел ({match.opponentName}):{' '}
+                          <span className="font-semibold">
+                            {formatCoord(activeBotReplayShot.x, activeBotReplayShot.y)}
+                          </span>{' '}
+                          · {SHOT_RESULT_TEXT[activeBotReplayShot.result]}
+                        </div>
+                      ) : match.lastShot ? (
+                        <div className="text-xs text-text-muted">
+                          Последний выстрел (
+                          {match.lastShot.by === 'me' ? 'вы' : match.opponentName}):{' '}
+                          <span className="font-semibold text-text-secondary">
+                            {formatCoord(match.lastShot.x, match.lastShot.y)}
+                          </span>{' '}
+                          · {SHOT_RESULT_TEXT[match.lastShot.result]}
+                        </div>
+                      ) : null}
+                    </div>
+                  </div>
+
+                  <div className="flex items-center gap-3 text-xs font-semibold tabular-nums">
+                    <span className="inline-flex items-center gap-1 text-text">
+                      <Shield className="h-3.5 w-3.5 text-accent" />
+                      Вы: {match.myBoard.shipsAlive}
+                    </span>
+                    <span className="inline-flex items-center gap-1 text-text">
+                      <Swords className="h-3.5 w-3.5 text-expense" />
+                      Соперник: {match.opponentBoard.shipsAlive}
+                    </span>
                   </div>
                 </div>
 
-                <div className="flex items-center gap-3 text-xs font-semibold tabular-nums">
-                  <span className="inline-flex items-center gap-1 text-text">
-                    <Shield className="h-3.5 w-3.5 text-accent" />
-                    Вы: {match.myBoard.shipsAlive}
-                  </span>
-                  <span className="inline-flex items-center gap-1 text-text">
-                    <Swords className="h-3.5 w-3.5 text-expense" />
-                    Соперник: {match.opponentBoard.shipsAlive}
-                  </span>
-                </div>
+                {/* Compact recent shots log with coordinates */}
+                {match.recentShots.length > 0 && !botReplay ? (
+                  <div className="flex flex-wrap items-center gap-1.5 border-t border-border/60 pt-2">
+                    <span className="text-[11px] text-text-muted">Ходы:</span>
+                    {match.recentShots.map((s) => (
+                      <span
+                        key={s.seq}
+                        className={`inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] font-medium tabular-nums ${
+                          s.result === 'sunk'
+                            ? 'bg-expense text-white'
+                            : s.result === 'hit'
+                              ? 'bg-expense-soft text-expense'
+                              : 'bg-surface text-text-muted'
+                        }`}
+                      >
+                        <span>{s.by === 'me' ? 'Вы' : 'Соп.'}</span>
+                        <span>{formatCoord(s.x, s.y)}</span>
+                      </span>
+                    ))}
+                  </div>
+                ) : null}
               </div>
             )}
+
+            {/* PvP reaction toast */}
+            {match.mode === 'pvp' && match.lastReaction ? (
+              <div className="flex items-center justify-between gap-2 rounded-xl border border-border bg-surface px-3.5 py-2 text-xs">
+                <div className="flex items-center gap-2 text-text">
+                  <MessageSquare className="h-3.5 w-3.5 shrink-0 text-accent" />
+                  <span className="font-medium text-text-secondary">
+                    {match.lastReaction.by === 'me' ? 'Вы' : match.opponentName}:
+                  </span>
+                  <span className="font-semibold">{match.lastReaction.text}</span>
+                </div>
+              </div>
+            ) : null}
 
             {actionError ? (
               <div className="rounded-xl bg-expense-soft px-3.5 py-2.5 text-xs font-medium text-expense">
@@ -325,26 +678,56 @@ export function BattleshipGame() {
               </button>
             </div>
 
-            {/* Dual boards (tabbed on mobile, side-by-side on desktop) */}
+            {/* Dual boards (tabbed + mini-map on mobile, side-by-side on desktop) */}
             <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
               <section
                 className={`rounded-2xl border border-border bg-surface p-3.5 sm:p-5 ${
                   mobileBoardTab === 'opponent' ? 'block' : 'hidden lg:block'
                 }`}
               >
-                <div className="mb-3 flex items-center justify-between">
+                <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
                   <h3 className="text-sm font-semibold text-text">
                     Поле соперника · {match.opponentName}
                   </h3>
-                  <span className="text-xs text-text-muted tabular-nums">
-                    Осталось: {match.opponentBoard.shipsAlive}
-                  </span>
+                  {match.status === 'playing' ? (
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          triggerHaptic(6);
+                          setMarkMode((v) => !v);
+                        }}
+                        className={`no-select inline-flex h-8 items-center gap-1 rounded-lg border px-2.5 text-xs font-medium transition-colors ${
+                          markMode
+                            ? 'border-warning bg-warning-soft text-warning'
+                            : 'border-border bg-bg text-text-secondary hover:text-text'
+                        }`}
+                      >
+                        <Bookmark className="h-3.5 w-3.5" />
+                        <span>{markMode ? 'Пометки: вкл' : 'Пометки'}</span>
+                      </button>
+                      {markedKeys.size > 0 ? (
+                        <button
+                          type="button"
+                          onClick={handleClearMarks}
+                          className="no-select inline-flex h-8 items-center rounded-lg border border-border bg-bg px-2 text-xs text-text-muted hover:text-text"
+                        >
+                          Сброс ({markedKeys.size})
+                        </button>
+                      ) : null}
+                    </div>
+                  ) : null}
                 </div>
+
+                <FleetTiersBar tiers={match.opponentBoard.fleetTiers} tone="expense" />
+
                 <BattleshipBoard
                   ships={match.opponentBoard.revealedShips}
                   shots={match.opponentBoard.myShots}
-                  interactive={match.status === 'playing' && match.isMyTurn}
-                  disabled={fireShotMut.isPending}
+                  interactive={match.status === 'playing' && (match.isMyTurn || markMode)}
+                  disabled={fireShotMut.isPending || Boolean(botReplay)}
+                  markedKeys={markedKeys}
+                  markMode={markMode}
                   lastShotCoord={
                     match.lastShot?.by === 'me'
                       ? { x: match.lastShot.x, y: match.lastShot.y }
@@ -353,6 +736,37 @@ export function BattleshipGame() {
                   onCellClick={handleFire}
                   ariaLabel="Поле соперника"
                 />
+
+                {/* Mobile inline mini-map of my own fleet right under opponent board */}
+                <div
+                  className={`mt-4 rounded-xl border p-3 lg:hidden ${
+                    botReplay ? 'border-warning/60 bg-warning-soft/40' : 'border-border bg-bg/60'
+                  }`}
+                >
+                  <div className="mb-2 flex items-center justify-between">
+                    <span className="text-xs font-semibold text-text">Мой флот (мини-карта)</span>
+                    <button
+                      type="button"
+                      onClick={() => setMobileBoardTab('mine')}
+                      className="text-xs font-medium text-accent"
+                    >
+                      Крупно
+                    </button>
+                  </div>
+                  <BattleshipBoard
+                    ships={match.myBoard.ships}
+                    shots={displayedIncomingShots}
+                    compact
+                    lastShotCoord={
+                      activeBotReplayShot
+                        ? { x: activeBotReplayShot.x, y: activeBotReplayShot.y }
+                        : match.lastShot?.by === 'opponent'
+                          ? { x: match.lastShot.x, y: match.lastShot.y }
+                          : null
+                    }
+                    ariaLabel="Мини-карта моего флота"
+                  />
+                </div>
               </section>
 
               <section
@@ -360,37 +774,62 @@ export function BattleshipGame() {
                   mobileBoardTab === 'mine' ? 'block' : 'hidden lg:block'
                 }`}
               >
-                <div className="mb-3 flex items-center justify-between">
+                <div className="mb-2 flex items-center justify-between">
                   <h3 className="text-sm font-semibold text-text">Мой флот</h3>
                   <span className="text-xs text-text-muted tabular-nums">
                     Осталось: {match.myBoard.shipsAlive}
                   </span>
                 </div>
+
+                <FleetTiersBar tiers={match.myBoard.fleetTiers} tone="accent" />
+
                 <BattleshipBoard
                   ships={match.myBoard.ships}
-                  shots={match.myBoard.incomingShots}
+                  shots={displayedIncomingShots}
                   lastShotCoord={
-                    match.lastShot?.by === 'opponent'
-                      ? { x: match.lastShot.x, y: match.lastShot.y }
-                      : null
+                    activeBotReplayShot
+                      ? { x: activeBotReplayShot.x, y: activeBotReplayShot.y }
+                      : match.lastShot?.by === 'opponent'
+                        ? { x: match.lastShot.x, y: match.lastShot.y }
+                        : null
                   }
                   ariaLabel="Моё поле"
                 />
               </section>
             </div>
+
+            {/* Quick text reactions bar in PvP */}
+            {match.mode === 'pvp' && (match.status === 'playing' || match.status === 'finished') ? (
+              <div className="rounded-2xl border border-border bg-surface p-3">
+                <div className="mb-2 text-xs font-medium text-text-muted">Быстрые фразы</div>
+                <div className="flex flex-wrap gap-2">
+                  {BATTLESHIP_QUICK_PHRASES.map((phrase) => (
+                    <button
+                      key={phrase}
+                      type="button"
+                      disabled={reactionMut.isPending}
+                      onClick={() => handleSendReaction(phrase)}
+                      className="no-select inline-flex h-9 items-center rounded-full border border-border bg-bg px-3 text-xs font-medium text-text transition-colors hover:border-accent hover:bg-accent-soft hover:text-accent active:scale-95 disabled:opacity-50"
+                    >
+                      {phrase}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            ) : null}
           </div>
         )}
 
         <ConfirmDialog
           open={surrenderOpen}
           onOpenChange={setSurrenderOpen}
-          title={match?.status === 'playing' ? 'Сдаться в этом матче?' : 'Отменить матч?'}
+          title={match?.status === 'playing' ? 'Сдаться в этой партии?' : 'Отменить матч?'}
           description={
             match?.status === 'playing'
               ? 'Сопернику будет засчитана победа.'
-              : 'Матч будет закрыт до начала боя.'
+              : 'Матч будет отменён без записи результата.'
           }
-          confirmLabel={match?.status === 'playing' ? 'Сдаться' : 'Отменить'}
+          confirmLabel={match?.status === 'playing' ? 'Сдаться' : 'Отменить матч'}
           danger
           pending={surrenderMut.isPending}
           onConfirm={handleSurrender}
@@ -399,22 +838,61 @@ export function BattleshipGame() {
     );
   }
 
-  // ---- LOBBY VIEW ----
+  // ---------- LOBBY VIEW ----------
   const data = matchesQuery.data;
 
   return (
-    <div className="space-y-4">
-      <div className="flex items-center gap-3">
-        <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-accent-soft text-accent">
-          <Ship className="h-5 w-5" />
+    <div className="space-y-5">
+      {/* Header */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex items-center gap-3">
+          <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-accent-soft text-accent">
+            <Ship className="h-5 w-5" />
+          </div>
+          <div>
+            <h1 className="text-lg font-semibold text-text">Морской бой</h1>
+            <p className="text-xs text-text-muted">
+              Классика 10×10 или Залповый огонь · с партнёром или против бота
+            </p>
+          </div>
         </div>
-        <div>
-          <h1 className="text-lg font-semibold text-text">Морской бой</h1>
-          <p className="text-xs text-text-muted">
-            Поле 10×10 · 10 кораблей · бонусный выстрел при попадании
-          </p>
+
+        {/* Rule set switcher */}
+        <div
+          className="grid grid-cols-2 gap-1 rounded-xl border border-border bg-surface p-1"
+          role="radiogroup"
+          aria-label="Режим правил"
+        >
+          {(['classic', 'salvo'] as const).map((rule) => {
+            const active = selectedRules === rule;
+            return (
+              <button
+                key={rule}
+                type="button"
+                role="radio"
+                aria-checked={active}
+                onClick={() => {
+                  triggerHaptic(8);
+                  setSelectedRules(rule);
+                }}
+                className={`no-select inline-flex h-9 items-center justify-center gap-1.5 rounded-lg px-3 text-xs font-semibold transition-colors ${
+                  active ? 'bg-accent text-accent-fg' : 'text-text-secondary hover:text-text'
+                }`}
+              >
+                {rule === 'salvo' ? <Zap className="h-3.5 w-3.5" /> : null}
+                <span>{RULES_LABELS[rule]}</span>
+              </button>
+            );
+          })}
         </div>
       </div>
+
+      {selectedRules === 'salvo' ? (
+        <div className="rounded-xl border border-warning/30 bg-warning-soft px-3.5 py-2.5 text-xs text-text-secondary">
+          <span className="font-semibold text-warning">Залповый огонь:</span> за один ход вы делаете
+          столько выстрелов, сколько у вас осталось живых кораблей.
+        </div>
+      ) : null}
 
       {actionError ? (
         <div className="rounded-xl bg-expense-soft px-3.5 py-2.5 text-xs font-medium text-expense">
@@ -437,19 +915,28 @@ export function BattleshipGame() {
                 className="no-select flex w-full items-center justify-between gap-3 rounded-2xl border border-accent/40 bg-accent-soft/50 p-4 text-left transition-colors hover:bg-accent-soft"
               >
                 <div className="min-w-0">
-                  <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
                     <span className="truncate text-sm font-semibold text-text">
                       {m.opponentName}
                     </span>
                     <span className="rounded-md bg-surface px-1.5 py-0.5 text-[11px] font-medium text-text-secondary">
                       {MODE_LABELS[m.mode]}
                     </span>
+                    {m.rules === 'salvo' ? (
+                      <span className="rounded-md bg-warning-soft px-1.5 py-0.5 text-[11px] font-medium text-warning">
+                        Залп
+                      </span>
+                    ) : null}
                   </div>
                   <div className="mt-0.5 text-xs text-text-secondary">
                     {m.status === 'setup'
-                      ? 'Расстановка кораблей'
+                      ? m.needsMySetup
+                        ? 'Расставьте корабли'
+                        : 'Ожидаем расстановку соперника'
                       : m.isMyTurn
-                        ? 'Ваш ход!'
+                        ? m.rules === 'salvo'
+                          ? `Ваш ход! Осталось выстрелов: ${m.shotsLeftInTurn}`
+                          : 'Ваш ход!'
                         : 'Ожидается ход соперника'}
                   </div>
                 </div>
@@ -463,7 +950,7 @@ export function BattleshipGame() {
       ) : null}
 
       {/* Mode selection */}
-      <section className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+      <section className="grid grid-cols-1 gap-3 sm:grid-cols-2">
         <button
           type="button"
           disabled={createMut.isPending}
@@ -484,6 +971,21 @@ export function BattleshipGame() {
           <div className="mt-3 text-sm font-semibold text-text">Онлайн 1 на 1</div>
           <p className="mt-1 text-xs text-text-muted">
             Играйте друг с другом в реальном времени. Матч сохраняется даже если свернуть iPhone.
+          </p>
+        </button>
+
+        <button
+          type="button"
+          disabled={createMut.isPending}
+          onClick={() => handleCreateMatch('bot_hard')}
+          className="no-select flex flex-col items-start rounded-2xl border border-border bg-surface p-4 text-left transition-colors hover:border-accent hover:bg-surface-subtle/40 disabled:opacity-50"
+        >
+          <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-expense-soft text-expense">
+            <Brain className="h-5 w-5" />
+          </span>
+          <div className="mt-3 text-sm font-semibold text-text">Бот · сложный</div>
+          <p className="mt-1 text-xs text-text-muted">
+            Строит вероятностную тепловую карту по оставшимся кораблям и точно добивает.
           </p>
         </button>
 
@@ -513,59 +1015,95 @@ export function BattleshipGame() {
           </span>
           <div className="mt-3 text-sm font-semibold text-text">Бот · лёгкий</div>
           <p className="mt-1 text-xs text-text-muted">
-            Стреляет по случайным клеткам — для спокойной партии.
+            Спокойная партия со случайными выстрелами бота.
           </p>
         </button>
       </section>
 
-      {/* Scoreboard & Recent matches */}
+      {/* Rich Pair & Personal Stats */}
       {data ? (
-        <section className="grid grid-cols-2 gap-3">
+        <section className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <div className="rounded-2xl border border-border bg-surface p-4">
-            <div className="text-xs text-text-muted">Счёт онлайн (PvP)</div>
-            <div className="mt-1 text-xl font-semibold text-text tabular-nums">
+            <div className="flex items-center justify-between">
+              <div className="text-xs font-medium text-text-muted">
+                Счёт пары ({data.stats.myName} : {data.stats.partnerName ?? 'Партнёр'})
+              </div>
+              {data.stats.pvpCurrentStreak && data.stats.pvpCurrentStreak.count >= 2 ? (
+                <span className="inline-flex items-center gap-1 rounded-full bg-warning-soft px-2 py-0.5 text-[11px] font-semibold text-warning tabular-nums">
+                  <Flame className="h-3 w-3" />
+                  Серия {data.stats.pvpCurrentStreak.count}
+                </span>
+              ) : null}
+            </div>
+            <div className="mt-1.5 text-2xl font-semibold text-text tabular-nums">
               {data.stats.pvpMyWins} : {data.stats.pvpPartnerWins}
             </div>
+            <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-xs text-text-muted tabular-nums">
+              <span>
+                Против ботов: {data.stats.botWins} побед · {data.stats.botLosses} пораж.
+              </span>
+            </div>
           </div>
+
           <div className="rounded-2xl border border-border bg-surface p-4">
-            <div className="text-xs text-text-muted">Против бота</div>
-            <div className="mt-1 text-xl font-semibold text-text tabular-nums">
-              {data.stats.botWins} побед · {data.stats.botLosses} пораж.
+            <div className="text-xs font-medium text-text-muted">Ваши рекорды</div>
+            <div className="mt-2 grid grid-cols-2 gap-3 tabular-nums">
+              <div>
+                <div className="text-[11px] text-text-muted">Лучшая точность</div>
+                <div className="mt-0.5 text-lg font-semibold text-text">
+                  {data.stats.bestAccuracyPercent !== null
+                    ? `${data.stats.bestAccuracyPercent}%`
+                    : '—'}
+                </div>
+              </div>
+              <div>
+                <div className="text-[11px] text-text-muted">Быстрая победа</div>
+                <div className="mt-0.5 text-lg font-semibold text-text">
+                  {data.stats.fastestWinMoves !== null
+                    ? `${data.stats.fastestWinMoves} выстр.`
+                    : '—'}
+                </div>
+              </div>
             </div>
           </div>
         </section>
       ) : null}
 
+      {/* Recent finished matches */}
       {data && data.recentMatches.length > 0 ? (
         <section className="rounded-2xl border border-border bg-surface p-4">
-          <h2 className="mb-3 text-xs font-semibold uppercase tracking-wide text-text-muted">
-            Последние партии
-          </h2>
-          <ul className="divide-y divide-border">
+          <h2 className="mb-3 text-sm font-semibold text-text">Недавние партии</h2>
+          <div className="divide-y divide-border">
             {data.recentMatches.map((m) => (
-              <li key={m.id}>
-                <button
-                  type="button"
-                  onClick={() => openMatch(m.id)}
-                  className="no-select flex w-full items-center justify-between gap-3 py-2.5 text-left hover:opacity-85"
-                >
-                  <div className="min-w-0">
-                    <div className="truncate text-sm font-medium text-text">{m.opponentName}</div>
-                    <div className="text-xs text-text-muted">
-                      {MODE_LABELS[m.mode]} · {m.moveCount} ходов
-                    </div>
+              <button
+                key={m.id}
+                type="button"
+                onClick={() => openMatch(m.id)}
+                className="no-select flex min-h-[48px] w-full items-center justify-between gap-3 py-2.5 text-left transition-colors hover:bg-surface-subtle/40"
+              >
+                <div className="min-w-0">
+                  <div className="flex flex-wrap items-center gap-1.5 text-sm font-medium text-text">
+                    <span className="truncate">{m.opponentName}</span>
+                    {m.rules === 'salvo' ? (
+                      <span className="rounded bg-surface-subtle px-1.5 py-0.5 text-[10px] text-text-muted">
+                        Залп
+                      </span>
+                    ) : null}
                   </div>
-                  <span
-                    className={`shrink-0 rounded-lg px-2 py-1 text-xs font-semibold ${
-                      m.didIWin ? 'bg-income-soft text-income' : 'bg-expense-soft text-expense'
-                    }`}
-                  >
-                    {m.didIWin ? 'Победа' : 'Поражение'}
-                  </span>
-                </button>
-              </li>
+                  <div className="text-xs text-text-muted tabular-nums">
+                    {MODE_LABELS[m.mode]} · {m.moveCount} ходов
+                  </div>
+                </div>
+                <span
+                  className={`shrink-0 rounded-full px-2.5 py-1 text-xs font-semibold ${
+                    m.didIWin ? 'bg-income-soft text-income' : 'bg-expense-soft text-expense'
+                  }`}
+                >
+                  {m.didIWin ? 'Победа' : 'Поражение'}
+                </span>
+              </button>
             ))}
-          </ul>
+          </div>
         </section>
       ) : null}
     </div>

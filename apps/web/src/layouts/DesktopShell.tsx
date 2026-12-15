@@ -28,6 +28,7 @@ interface DesktopShellProps {
   children: ReactNode;
   compact: boolean; // true for tablet (768–1023px), false for desktop (>=1024px)
   onQuickAdd: () => void;
+  gamesBadgeCount?: number;
 }
 
 const SIDEBAR_NAV = [
@@ -58,7 +59,12 @@ const THEME_LABELS: Record<ThemePreference, string> = {
   system: 'Система',
 };
 
-export function DesktopShell({ children, compact, onQuickAdd }: DesktopShellProps) {
+export function DesktopShell({
+  children,
+  compact,
+  onQuickAdd,
+  gamesBadgeCount = 0,
+}: DesktopShellProps) {
   const searchRef = useRef<HTMLInputElement>(null);
   const [searchParams] = useSearchParams();
   const [searchValue, setSearchValue] = useState(() => searchParams.get('q') ?? '');
@@ -177,8 +183,21 @@ export function DesktopShell({ children, compact, onQuickAdd }: DesktopShellProp
                   }`
                 }
               >
-                <Icon className="h-[18px] w-[18px] shrink-0" strokeWidth={1.9} />
-                {!compact ? <span className="truncate">{item.label}</span> : null}
+                <span className="relative flex items-center justify-center">
+                  <Icon className="h-[18px] w-[18px] shrink-0" strokeWidth={1.9} />
+                  {compact && item.to === '/games' && gamesBadgeCount > 0 ? (
+                    <span
+                      aria-label={`Активных ходов в играх: ${gamesBadgeCount}`}
+                      className="absolute -right-1.5 -top-1 h-2.5 w-2.5 rounded-full bg-expense"
+                    />
+                  ) : null}
+                </span>
+                {!compact ? <span className="flex-1 truncate">{item.label}</span> : null}
+                {!compact && item.to === '/games' && gamesBadgeCount > 0 ? (
+                  <span className="rounded-full bg-expense px-1.5 py-0.5 text-[10px] font-semibold leading-none text-white tabular-nums">
+                    {gamesBadgeCount > 9 ? '9+' : gamesBadgeCount}
+                  </span>
+                ) : null}
               </NavLink>
             );
           })}

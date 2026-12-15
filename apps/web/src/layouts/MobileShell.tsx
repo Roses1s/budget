@@ -16,6 +16,7 @@ import { triggerHaptic } from '../lib/haptics';
 interface MobileShellProps {
   children: ReactNode;
   onQuickAdd: (type?: TransactionType) => void;
+  gamesBadgeCount?: number;
 }
 
 const ROUTE_TITLES: Record<string, string> = {
@@ -39,7 +40,7 @@ const NAV_ITEMS = [
   { to: '/more', label: 'Ещё', icon: MoreHorizontal, end: false },
 ];
 
-export function MobileShell({ children, onQuickAdd }: MobileShellProps) {
+export function MobileShell({ children, onQuickAdd, gamesBadgeCount = 0 }: MobileShellProps) {
   const { pathname } = useLocation();
   const title = ROUTE_TITLES[pathname] ?? 'Бюджет';
   const health = useHealthQuery();
@@ -100,7 +101,17 @@ export function MobileShell({ children, onQuickAdd }: MobileShellProps) {
                   }`
                 }
               >
-                <Icon className="h-5 w-5 shrink-0" strokeWidth={1.9} />
+                <span className="relative flex items-center justify-center">
+                  <Icon className="h-5 w-5 shrink-0" strokeWidth={1.9} />
+                  {item.to === '/games' && gamesBadgeCount > 0 ? (
+                    <span
+                      aria-label={`Активных ходов в играх: ${gamesBadgeCount}`}
+                      className="absolute -right-2 -top-1 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-expense px-1 text-[10px] font-semibold leading-none text-white tabular-nums"
+                    >
+                      {gamesBadgeCount > 9 ? '9+' : gamesBadgeCount}
+                    </span>
+                  ) : null}
+                </span>
                 <span className="max-w-full truncate">{item.label}</span>
               </NavLink>
             );

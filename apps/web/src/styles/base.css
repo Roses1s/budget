@@ -116,6 +116,18 @@
   }
 }
 
+@keyframes shot-pop {
+  0% {
+    transform: scale(0.72);
+  }
+  60% {
+    transform: scale(1.08);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+
 .animate-sheet-in {
   animation: sheet-in 180ms cubic-bezier(0.22, 1, 0.36, 1);
 }
@@ -132,11 +144,16 @@
   animation: fab-item-in 170ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
+.animate-shot-pop {
+  animation: shot-pop 240ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
 @media (prefers-reduced-motion: reduce) {
   .animate-sheet-in,
   .animate-modal-in,
   .animate-fade-in,
-  .animate-fab-item-in {
+  .animate-fab-item-in,
+  .animate-shot-pop {
     animation: none !important;
   }
 

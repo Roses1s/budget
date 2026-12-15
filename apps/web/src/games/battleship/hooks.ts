@@ -2,6 +2,7 @@ import {
   type BattleshipListResponse,
   type BattleshipMatchStateDto,
   type BattleshipMode,
+  type BattleshipRuleSet,
   type ShipPlacement,
   type ShotResult,
 } from '@budget/shared';
@@ -28,10 +29,16 @@ export function useBattleshipMatchQuery(matchId: string | null) {
 export function useCreateBattleshipMatchMutation() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (mode: BattleshipMode) =>
+    mutationFn: ({
+      mode,
+      rules = 'classic',
+    }: {
+      mode: BattleshipMode;
+      rules?: BattleshipRuleSet;
+    }) =>
       apiFetch<{ match: BattleshipMatchStateDto }>('/api/games/battleship/matches', {
         method: 'POST',
-        body: JSON.stringify({ mode }),
+        body: JSON.stringify({ mode, rules }),
       }),
     onSuccess: (res) => {
       qc.setQueryData(['games', 'battleship', 'match', res.match.id], res);
@@ -72,6 +79,40 @@ export function useFireShotMutation() {
       }),
     onSuccess: (res) => {
       qc.setQueryData(['games', 'battleship', 'match', res.match.id], { match: res.match });
+      void qc.invalidateQueries({ queryKey: ['games', 'battleship', 'matches'] });
+    },
+  });
+}
+
+export function useSendReactionMutation() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ matchId, text }: { matchId: string; text: string }) =>
+      apiFetch<{ match: BattleshipMatchStateDto }>(
+        `/api/games/battleship/matches/${matchId}/reaction`,
+        {
+          method: 'POST',
+          body: JSON.stringify({ text }),
+        },
+      ),
+    onSuccess: (res) => {
+      qc.setQueryData(['games', 'battleship', 'match', res.match.id], res);
+    },
+  });
+}
+
+export function useRematchBattleshipMutation() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (matchId: string) =>
+      apiFetch<{ match: BattleshipMatchStateDto }>(
+        `/api/games/battleship/matches/${matchId}/rematch`,
+        {
+          method: 'POST',
+        },
+      ),
+    onSuccess: (res) => {
+      qc.setQueryData(['games', 'battleship', 'match', res.match.id], res);
       void qc.invalidateQueries({ queryKey: ['games', 'battleship', 'matches'] });
     },
   });

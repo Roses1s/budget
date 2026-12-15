@@ -1,7 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import {
   chooseBotShot,
+  formatCoord,
+  generateEdgeFleet,
   generateRandomFleet,
+  getFleetTierCounts,
   resolveShot,
   validateFleetPlacement,
   type ShipPlacement,
@@ -94,5 +97,45 @@ describe('Battleship pure engine & Bot AI', () => {
       expect(pick.y).toBe(4);
       expect([3, 6]).toContain(pick.x);
     }
+  });
+
+  it('hard probability-density bot prioritizes center on empty board and finishes wounded axis', () => {
+    // On an empty board, center cells (4..5, 4..5) have highest placement density
+    const firstPick = chooseBotShot([], 'hard');
+    expect(firstPick.x).toBeGreaterThanOrEqual(3);
+    expect(firstPick.x).toBeLessThanOrEqual(6);
+    expect(firstPick.y).toBeGreaterThanOrEqual(3);
+    expect(firstPick.y).toBeLessThanOrEqual(6);
+
+    // With two horizontal hits at (4,4)-(5,4), hard bot MUST extend along row y=4
+    const horizontalHits: ShotRecord[] = [
+      { x: 4, y: 4, result: 'hit' },
+      { x: 5, y: 4, result: 'hit' },
+    ];
+    for (let i = 0; i < 10; i++) {
+      const pick = chooseBotShot(horizontalHits, 'hard', Math.random, [4, 3, 2, 1]);
+      expect(pick.y).toBe(4);
+      expect([3, 6]).toContain(pick.x);
+    }
+  });
+
+  it('generates valid edge-preset fleets, formats Russian coords, and tracks fleet tiers', () => {
+    for (let i = 0; i < 10; i++) {
+      const edgeFleet = generateEdgeFleet();
+      expect(edgeFleet).toHaveLength(10);
+      expect(validateFleetPlacement(edgeFleet)).toEqual({ valid: true });
+    }
+
+    expect(formatCoord(0, 0)).toBe('А1');
+    expect(formatCoord(9, 9)).toBe('К10');
+
+    const fleet = generateRandomFleet();
+    const initialTiers = getFleetTierCounts(fleet, []);
+    expect(initialTiers).toEqual([
+      { length: 4, total: 1, alive: 1 },
+      { length: 3, total: 2, alive: 2 },
+      { length: 2, total: 3, alive: 3 },
+      { length: 1, total: 4, alive: 4 },
+    ]);
   });
 });

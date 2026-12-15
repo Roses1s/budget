@@ -167,14 +167,17 @@ test.describe('Tanya & Vanya PWA — End-to-End', () => {
     expect(box?.width ?? 0).toBeGreaterThan(100);
     expect(box?.height ?? 0).toBeGreaterThan(100);
 
-    // 6. Battleship 10x10 vs medium bot — auto-placement, ready, fire shot, zero overflow
+    // 6. Battleship 2.0: edge preset, hard bot, fleet tiers, marks, shot with coords, zero overflow
     await page.goto('/games/battleship');
-    await page.getByRole('button', { name: /Ищет корабли по шахматной сетке/i }).click();
+    await expect(page.getByRole('radio', { name: /Залп/i })).toBeVisible();
+    await page.getByRole('button', { name: /Строит вероятностную тепловую карту/i }).click();
     await expect(page.getByText('Расставьте свой флот')).toBeVisible();
+    await page.getByRole('button', { name: 'По краям' }).click();
     await assertNoHorizontalOverflow(page);
 
     await page.getByRole('button', { name: 'Готов к бою' }).click();
     await expect(page.getByText(/Ваш ход/i)).toBeVisible();
+    await expect(page.getByLabel('Состав оставшегося флота').first()).toBeVisible();
     await assertNoHorizontalOverflow(page);
 
     const opponentGrid = page.getByRole('grid', { name: 'Поле соперника' });
