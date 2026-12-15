@@ -28,8 +28,12 @@ if ! command -v pnpm >/dev/null 2>&1; then
   die "pnpm not found locally. Enable via 'corepack enable' or install pnpm 10."
 fi
 
-log "1/5 Building shared, API, and web locally..."
-pnpm build
+if [[ "${SKIP_BUILD:-0}" != "1" ]]; then
+  log "1/5 Building shared, API, and web locally..."
+  pnpm build
+else
+  log "1/5 Skipping build (SKIP_BUILD=1)..."
+fi
 
 log "2/5 Staging release artifacts (no local node_modules)..."
 STAGE_DIR="$(mktemp -d)"
