@@ -236,6 +236,92 @@ export const importantDates = sqliteTable(
   (table) => [index('idx_important_dates_date').on(table.date, table.createdAt)],
 );
 
+export const wishlistItems = sqliteTable(
+  'wishlist_items',
+  {
+    id: text('id').primaryKey(),
+    ownerId: text('owner_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'restrict' }),
+    title: text('title').notNull(),
+    priceKopecks: integer('price_kopecks'),
+    url: text('url').notNull().default(''),
+    note: text('note').notNull().default(''),
+    reservedById: text('reserved_by_id').references(() => users.id, { onDelete: 'set null' }),
+    reservedAt: integer('reserved_at'),
+    isReceived: integer('is_received', { mode: 'boolean' }).notNull().default(false),
+    createdAt: integer('created_at').notNull(),
+    updatedAt: integer('updated_at').notNull(),
+  },
+  (table) => [
+    index('idx_wishlist_owner_received').on(table.ownerId, table.isReceived, table.createdAt),
+  ],
+);
+
+export const ideaItems = sqliteTable(
+  'idea_items',
+  {
+    id: text('id').primaryKey(),
+    category: text('category', { enum: ['movie', 'place', 'weekend'] }).notNull(),
+    title: text('title').notNull(),
+    note: text('note').notNull().default(''),
+    addedById: text('added_by_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'restrict' }),
+    isDone: integer('is_done', { mode: 'boolean' }).notNull().default(false),
+    createdAt: integer('created_at').notNull(),
+    updatedAt: integer('updated_at').notNull(),
+  },
+  (table) => [index('idx_idea_items_cat_done').on(table.category, table.isDone, table.createdAt)],
+);
+
+export const ideaVotes = sqliteTable(
+  'idea_votes',
+  {
+    id: text('id').primaryKey(),
+    ideaId: text('idea_id')
+      .notNull()
+      .references(() => ideaItems.id, { onDelete: 'cascade' }),
+    userId: text('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'restrict' }),
+    vote: text('vote', { enum: ['want', 'later'] }).notNull(),
+    updatedAt: integer('updated_at').notNull(),
+  },
+  (table) => [uniqueIndex('uq_idea_votes_idea_user').on(table.ideaId, table.userId)],
+);
+
+export const coupons = sqliteTable(
+  'coupons',
+  {
+    id: text('id').primaryKey(),
+    title: text('title').notNull(),
+    description: text('description').notNull().default(''),
+    icon: text('icon').notNull().default('Gift'),
+    fromUserId: text('from_user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'restrict' }),
+    toUserId: text('to_user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'restrict' }),
+    status: text('status', { enum: ['active', 'redeemed', 'fulfilled'] })
+      .notNull()
+      .default('active'),
+    redeemedAt: integer('redeemed_at'),
+    fulfilledAt: integer('fulfilled_at'),
+    createdAt: integer('created_at').notNull(),
+    updatedAt: integer('updated_at').notNull(),
+  },
+  (table) => [
+    index('idx_coupons_users_status').on(
+      table.toUserId,
+      table.fromUserId,
+      table.status,
+      table.updatedAt,
+    ),
+  ],
+);
+
 export type UserRow = typeof users.$inferSelect;
 export type SessionRow = typeof sessions.$inferSelect;
 export type AccountRow = typeof accounts.$inferSelect;
@@ -248,3 +334,7 @@ export type GameMatchRow = typeof gameMatches.$inferSelect;
 export type FridgeNoteRow = typeof fridgeNotes.$inferSelect;
 export type ShoppingItemRow = typeof shoppingItems.$inferSelect;
 export type ImportantDateRow = typeof importantDates.$inferSelect;
+export type WishlistItemRow = typeof wishlistItems.$inferSelect;
+export type IdeaItemRow = typeof ideaItems.$inferSelect;
+export type IdeaVoteRow = typeof ideaVotes.$inferSelect;
+export type CouponRow = typeof coupons.$inferSelect;

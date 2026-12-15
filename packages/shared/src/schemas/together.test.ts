@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { computeImportantDateMetrics, pluralizeRuDays, pluralizeRuYears } from './together.js';
+import {
+  computeImportantDateMetrics,
+  createWishlistItemSchema,
+  pluralizeRuDays,
+  pluralizeRuYears,
+} from './together.js';
 
 describe('computeImportantDateMetrics', () => {
   it('computes days elapsed and next anniversary for "since" dates', () => {
@@ -51,5 +56,29 @@ describe('computeImportantDateMetrics', () => {
     expect(pluralizeRuYears(5)).toBe('лет');
     expect(pluralizeRuYears(12)).toBe('лет');
     expect(pluralizeRuYears(21)).toBe('год');
+  });
+
+  it('validates wishlist URLs safely (blocks javascript: XSS)', () => {
+    expect(
+      createWishlistItemSchema.safeParse({
+        title: 'Наушники',
+        url: 'https://example.com/item',
+        priceKopecks: 1500000,
+      }).success,
+    ).toBe(true);
+
+    expect(
+      createWishlistItemSchema.safeParse({
+        title: 'Книга',
+        url: '',
+      }).success,
+    ).toBe(true);
+
+    expect(
+      createWishlistItemSchema.safeParse({
+        title: 'Bad',
+        url: 'javascript:alert(1)',
+      }).success,
+    ).toBe(false);
   });
 });

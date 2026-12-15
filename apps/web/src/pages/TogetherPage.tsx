@@ -12,20 +12,27 @@ import {
   Calendar,
   Check,
   ChevronRight,
+  Dices,
   Gamepad2,
+  Gift,
   Heart,
   Plus,
   Receipt,
   Repeat,
   ShoppingCart,
   StickyNote,
+  Ticket,
   Trash2,
 } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { AdaptiveOverlay } from '../components/AdaptiveOverlay';
+import { CouponsSection } from '../components/together/CouponsSection';
+import { IdeasSection } from '../components/together/IdeasSection';
+import { WishlistSection } from '../components/together/WishlistSection';
 import { type TransactionDraft } from '../components/TransactionFormOverlay';
 import { GAME_MODULES } from '../games/registry';
+import { useMeQuery } from '../hooks/useAuth';
 import {
   useAddShoppingItemMutation,
   useClearCheckedShoppingMutation,
@@ -43,7 +50,7 @@ import { formatRuShortDate, todayIso } from '../lib/date';
 import { triggerHaptic } from '../lib/haptics';
 import { DATE_ICON_LABELS, DATE_ICON_MAP, formatNoteTimestamp } from '../lib/togetherUi';
 
-type TogetherTab = 'notes' | 'shopping' | 'dates' | 'games';
+type TogetherTab = 'notes' | 'shopping' | 'dates' | 'wishlist' | 'ideas' | 'coupons' | 'games';
 
 interface TogetherPageProps {
   onRecordShoppingExpense: (draft: TransactionDraft) => void;
@@ -51,7 +58,15 @@ interface TogetherPageProps {
 }
 
 function parseTab(raw: string | null): TogetherTab {
-  if (raw === 'shopping' || raw === 'dates' || raw === 'games' || raw === 'notes') {
+  if (
+    raw === 'shopping' ||
+    raw === 'dates' ||
+    raw === 'wishlist' ||
+    raw === 'ideas' ||
+    raw === 'coupons' ||
+    raw === 'games' ||
+    raw === 'notes'
+  ) {
     return raw;
   }
   return 'notes';
@@ -70,6 +85,8 @@ function formatFullRuDate(iso: string): string {
 export function TogetherPage({ onRecordShoppingExpense, gamesBadgeCount = 0 }: TogetherPageProps) {
   const [searchParams, setSearchParams] = useSearchParams();
   const activeTab = parseTab(searchParams.get('tab'));
+  const { data: me } = useMeQuery();
+  const myId = me?.user.id ?? '';
 
   const together = useTogetherQuery();
   const createNote = useCreateFridgeNoteMutation();
@@ -264,6 +281,12 @@ export function TogetherPage({ onRecordShoppingExpense, gamesBadgeCount = 0 }: T
     }
   };
 
+  const pendingCouponsCount = useMemo(
+    () =>
+      (data?.coupons ?? []).filter((c) => c.fromUserId === myId && c.status === 'redeemed').length,
+    [data?.coupons, myId],
+  );
+
   const TABS: {
     id: TogetherTab;
     label: string;
@@ -280,6 +303,15 @@ export function TogetherPage({ onRecordShoppingExpense, gamesBadgeCount = 0 }: T
       badgeTone: 'accent',
     },
     { id: 'dates', label: 'Даты', icon: Calendar },
+    { id: 'wishlist', label: 'Вишлист', icon: Gift },
+    { id: 'ideas', label: 'Идеи', icon: Dices },
+    {
+      id: 'coupons',
+      label: 'Купоны',
+      icon: Ticket,
+      badge: pendingCouponsCount > 0 ? pendingCouponsCount : undefined,
+      badgeTone: 'expense',
+    },
     {
       id: 'games',
       label: 'Игры',
@@ -291,11 +323,11 @@ export function TogetherPage({ onRecordShoppingExpense, gamesBadgeCount = 0 }: T
 
   return (
     <div className="space-y-4">
-      {/* Compact 4-tab switcher */}
+      {/* Compact responsive tab switcher: 4 + 3 clean rows on mobile, single 7-tab bar on desktop */}
       <div
         role="tablist"
         aria-label="Разделы «Мы вдвоём»"
-        className="grid grid-cols-4 gap-1 rounded-2xl border border-border bg-surface p-1"
+        className="grid grid-cols-4 gap-1 rounded-2xl border border-border bg-surface p-1 sm:grid-cols-7"
       >
         {TABS.map((tab) => {
           const Icon = tab.icon;
@@ -307,7 +339,7 @@ export function TogetherPage({ onRecordShoppingExpense, gamesBadgeCount = 0 }: T
               role="tab"
               aria-selected={active}
               onClick={() => setTab(tab.id)}
-              className={`no-select relative flex min-h-[44px] flex-col items-center justify-center gap-1 rounded-xl px-1 py-1.5 text-[11px] font-medium transition-colors sm:flex-row sm:gap-1.5 sm:text-xs ${
+              className={`no-select relative flex min-h-[44px] flex-col items-center justify-center gap-1 rounded-xl px-1 py-1.5 text-[11px] font-medium transition-colors sm:text-xs ${
                 active
                   ? 'bg-accent text-accent-fg shadow-sm'
                   : 'text-text-secondary hover:bg-surface-subtle hover:text-text'
@@ -852,7 +884,16 @@ export function TogetherPage({ onRecordShoppingExpense, gamesBadgeCount = 0 }: T
         </div>
       ) : null}
 
-      {/* TAB 4: MINI-GAMES HUB */}
+      {/* TAB 4: WISHLIST */}
+      {activeTab === 'wishlist' && data ? <WishlistSection items={data.wishlistItems} /> : null}
+
+      {/* TAB 5: IDEAS & ROULETTE */}
+      {activeTab === 'ideas' && data ? <IdeasSection ideas={data.ideas} /> : null}
+
+      {/* TAB 6: WISH COUPONS */}
+      {activeTab === 'coupons' && data ? <CouponsSection coupons={data.coupons} /> : null}
+
+      {/* TAB 7: MINI-GAMES HUB */}
       {activeTab === 'games' ? (
         <div className="space-y-4">
           <div>

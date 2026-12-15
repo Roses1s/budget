@@ -212,5 +212,30 @@ test.describe('Tanya & Vanya PWA — End-to-End', () => {
     await page.getByRole('tab', { name: /Игры/i }).click();
     await expect(page.getByText('Морской бой')).toBeVisible();
     await assertNoHorizontalOverflow(page);
+
+    // 8. Together Wave 2: Wishlist, Ideas + Roulette, Wish Coupons
+    const wishTitle = `Наушники_${suffix}`;
+    await page.getByRole('tab', { name: /Вишлист/i }).click();
+    await page.getByRole('button', { name: /Хочу/i }).click();
+    await page.locator('#wish-title').fill(wishTitle);
+    await page.getByRole('button', { name: 'Добавить в вишлист' }).click();
+    await expect(page.getByText(wishTitle)).toBeVisible();
+    await assertNoHorizontalOverflow(page);
+
+    const ideaTitle = `Дюна_${suffix}`;
+    await page.getByRole('tab', { name: /Идеи/i }).click();
+    await page.getByLabel('Название идеи').fill(ideaTitle);
+    await page.getByRole('button', { name: 'Добавить идею' }).click();
+    await expect(page.getByText(ideaTitle)).toBeVisible();
+    await expect(page.getByRole('button', { name: /Выбрать случайно/i })).toBeVisible();
+    await assertNoHorizontalOverflow(page);
+
+    const couponTitle = `Массаж_${suffix}`;
+    await page.getByRole('tab', { name: /Купоны/i }).click();
+    await page.getByRole('button', { name: 'Подарить', exact: true }).click();
+    await page.locator('#coupon-title').fill(couponTitle);
+    await page.getByRole('button', { name: 'Подарить купон' }).click();
+    await expect(page.getByText(couponTitle)).toBeVisible();
+    await assertNoHorizontalOverflow(page);
   });
 });

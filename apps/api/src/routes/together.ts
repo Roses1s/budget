@@ -1,21 +1,42 @@
 import {
+  COUPON_ICONS,
+  createCouponSchema,
   createFridgeNoteSchema,
+  createIdeaItemSchema,
   createImportantDateSchema,
   createShoppingItemSchema,
+  createWishlistItemSchema,
   IMPORTANT_DATE_ICONS,
+  updateIdeaItemSchema,
   updateImportantDateSchema,
   updateShoppingItemSchema,
+  updateWishlistItemSchema,
+  voteIdeaSchema,
+  type CouponDto,
+  type CouponIcon,
   type FridgeNoteDto,
+  type IdeaItemDto,
+  type IdeaVoteValue,
   type ImportantDateDto,
   type ImportantDateIcon,
   type ShoppingItemDto,
   type TogetherSummaryDto,
+  type WishlistItemDto,
 } from '@budget/shared';
-import { asc, desc, eq } from 'drizzle-orm';
+import { and, asc, desc, eq, ne } from 'drizzle-orm';
 import { type FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { type AppDb } from '../db/index.js';
-import { fridgeNotes, importantDates, shoppingItems, users } from '../db/schema.js';
+import {
+  coupons,
+  fridgeNotes,
+  ideaItems,
+  ideaVotes,
+  importantDates,
+  shoppingItems,
+  users,
+  wishlistItems,
+} from '../db/schema.js';
 import { type AppEnv } from '../env.js';
 import { generateId } from '../lib/crypto.js';
 import { HttpError } from '../lib/errors.js';
@@ -33,23 +54,30 @@ interface TogetherRouteDeps {
   now?: () => number;
 }
 
-const VALID_ICONS = new Set<string>(IMPORTANT_DATE_ICONS);
+const VALID_DATE_ICONS = new Set<string>(IMPORTANT_DATE_ICONS);
+const VALID_COUPON_ICONS = new Set<string>(COUPON_ICONS);
 
-function safeIcon(icon: string): ImportantDateIcon {
-  return VALID_ICONS.has(icon) ? (icon as ImportantDateIcon) : 'Heart';
+function safeDateIcon(icon: string): ImportantDateIcon {
+  return VALID_DATE_ICONS.has(icon) ? (icon as ImportantDateIcon) : 'Heart';
 }
 
-function loadUserMap(db: AppDb): Map<string, { name: string; avatarColor: string }> {
+function safeCouponIcon(icon: string): CouponIcon {
+  return VALID_COUPON_ICONS.has(icon) ? (icon as CouponIcon) : 'Gift';
+}
+
+function loadUserMap(db: AppDb): Map<string, { id: string; name: string; avatarColor: string }> {
   const rows = db
     .select({ id: users.id, name: users.name, avatarColor: users.avatarColor })
     .from(users)
     .all();
-  return new Map(rows.map((u) => [u.id, { name: u.name, avatarColor: u.avatarColor }]));
+  return new Map(rows.map((u) => [u.id, u]));
 }
 
-function loadTogetherSummary(db: AppDb): TogetherSummaryDto {
+function loadTogetherSummary(db: AppDb, currentUserId: string): TogetherSummaryDto {
   const userMap = loadUserMap(db);
+  const partner = Array.from(userMap.values()).find((u) => u.id !== currentUserId) ?? null;
 
+  // 1. Fridge notes
   const noteRows = db
     .select()
     .from(fridgeNotes)
@@ -74,6 +102,7 @@ function loadTogetherSummary(db: AppDb): TogetherSummaryDto {
     };
   });
 
+  // 2. Realtime shopping list
   const shoppingRows = db
     .select()
     .from(shoppingItems)
@@ -98,6 +127,7 @@ function loadTogetherSummary(db: AppDb): TogetherSummaryDto {
     };
   });
 
+  // 3. Important dates
   const dateRows = db
     .select()
     .from(importantDates)
@@ -110,17 +140,108 @@ function loadTogetherSummary(db: AppDb): TogetherSummaryDto {
     date: row.date,
     kind: row.kind,
     repeatYearly: row.repeatYearly,
-    icon: safeIcon(row.icon),
+    icon: safeDateIcon(row.icon),
     createdById: row.createdById,
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
   }));
+
+  // 4. Wishlist (Zero-Spoiler Guarantee: owner NEVER sees reservation status)
+  const wishlistRows = db
+    .select()
+    .from(wishlistItems)
+    .orderBy(asc(wishlistItems.isReceived), desc(wishlistItems.createdAt))
+    .all();
+
+  const wishlistDtos: WishlistItemDto[] = wishlistRows.map((row) => {
+    const owner = userMap.get(row.ownerId);
+    const isOwner = row.ownerId === currentUserId;
+    return {
+      id: row.id,
+      ownerId: row.ownerId,
+      ownerName: owner?.name ?? 'Партнёр',
+      title: row.title,
+      priceKopecks: row.priceKopecks,
+      url: row.url,
+      note: row.note,
+      isReceived: row.isReceived,
+      reservedByMe: isOwner ? false : row.reservedById === currentUserId,
+      canReserve: !isOwner && !row.isReceived,
+      createdAt: row.createdAt,
+      updatedAt: row.updatedAt,
+    };
+  });
+
+  // 5. Ideas + votes
+  const ideaRows = db
+    .select()
+    .from(ideaItems)
+    .orderBy(asc(ideaItems.isDone), desc(ideaItems.createdAt))
+    .all();
+
+  const voteRows = db.select().from(ideaVotes).all();
+  const votesByIdea = new Map<string, Map<string, IdeaVoteValue>>();
+  for (const v of voteRows) {
+    let perIdea = votesByIdea.get(v.ideaId);
+    if (!perIdea) {
+      perIdea = new Map();
+      votesByIdea.set(v.ideaId, perIdea);
+    }
+    perIdea.set(v.userId, v.vote);
+  }
+
+  const ideaDtos: IdeaItemDto[] = ideaRows.map((row) => {
+    const addedBy = userMap.get(row.addedById);
+    const perIdea = votesByIdea.get(row.id);
+    const myVote = perIdea?.get(currentUserId) ?? null;
+    const partnerVote = partner ? (perIdea?.get(partner.id) ?? null) : null;
+    return {
+      id: row.id,
+      category: row.category,
+      title: row.title,
+      note: row.note,
+      addedById: row.addedById,
+      addedByName: addedBy?.name ?? 'Партнёр',
+      isDone: row.isDone,
+      myVote,
+      partnerVote,
+      partnerName: partner?.name ?? null,
+      isMatch: myVote === 'want' && partnerVote === 'want',
+      createdAt: row.createdAt,
+      updatedAt: row.updatedAt,
+    };
+  });
+
+  // 6. Coupons
+  const couponRows = db.select().from(coupons).orderBy(desc(coupons.updatedAt)).all();
+  const couponDtos: CouponDto[] = couponRows.map((row) => {
+    const fromUser = userMap.get(row.fromUserId);
+    const toUser = userMap.get(row.toUserId);
+    return {
+      id: row.id,
+      title: row.title,
+      description: row.description,
+      icon: safeCouponIcon(row.icon),
+      fromUserId: row.fromUserId,
+      fromUserName: fromUser?.name ?? 'Партнёр',
+      toUserId: row.toUserId,
+      toUserName: toUser?.name ?? 'Партнёр',
+      status: row.status,
+      redeemedAt: row.redeemedAt,
+      fulfilledAt: row.fulfilledAt,
+      createdAt: row.createdAt,
+      updatedAt: row.updatedAt,
+    };
+  });
 
   return {
     currentNote: recentNotes[0] ?? null,
     recentNotes,
     shoppingItems: shoppingDtos,
     dates: dateDtos,
+    wishlistItems: wishlistDtos,
+    ideas: ideaDtos,
+    coupons: couponDtos,
   };
 }
 
@@ -136,8 +257,8 @@ export function registerTogetherRoutes(app: FastifyInstance, deps: TogetherRoute
   };
 
   // GET /api/together — unified snapshot for widget & /together page
-  app.get('/api/together', { preHandler: requireAuth }, async () => {
-    return loadTogetherSummary(db);
+  app.get('/api/together', { preHandler: requireAuth }, async (request) => {
+    return loadTogetherSummary(db, request.currentUser.id);
   });
 
   // --- Fridge notes ---
@@ -160,7 +281,7 @@ export function registerTogetherRoutes(app: FastifyInstance, deps: TogetherRoute
       .run();
 
     broadcast(request.currentUser.id);
-    return reply.code(201).send(loadTogetherSummary(db));
+    return reply.code(201).send(loadTogetherSummary(db, request.currentUser.id));
   });
 
   app.post('/api/together/notes/:id/heart', { preHandler: requireAuth }, async (request) => {
@@ -183,7 +304,7 @@ export function registerTogetherRoutes(app: FastifyInstance, deps: TogetherRoute
       .run();
 
     broadcast(request.currentUser.id);
-    return loadTogetherSummary(db);
+    return loadTogetherSummary(db, request.currentUser.id);
   });
 
   app.delete('/api/together/notes/:id', { preHandler: requireAuth }, async (request) => {
@@ -195,7 +316,7 @@ export function registerTogetherRoutes(app: FastifyInstance, deps: TogetherRoute
 
     db.delete(fridgeNotes).where(eq(fridgeNotes.id, id)).run();
     broadcast(request.currentUser.id);
-    return loadTogetherSummary(db);
+    return loadTogetherSummary(db, request.currentUser.id);
   });
 
   // --- Realtime shopping list ---
@@ -220,7 +341,7 @@ export function registerTogetherRoutes(app: FastifyInstance, deps: TogetherRoute
       .run();
 
     broadcast(request.currentUser.id);
-    return reply.code(201).send(loadTogetherSummary(db));
+    return reply.code(201).send(loadTogetherSummary(db, request.currentUser.id));
   });
 
   app.patch('/api/together/shopping/:id', { preHandler: requireAuth }, async (request) => {
@@ -253,7 +374,7 @@ export function registerTogetherRoutes(app: FastifyInstance, deps: TogetherRoute
       .run();
 
     broadcast(request.currentUser.id);
-    return loadTogetherSummary(db);
+    return loadTogetherSummary(db, request.currentUser.id);
   });
 
   app.delete('/api/together/shopping/:id', { preHandler: requireAuth }, async (request) => {
@@ -265,13 +386,13 @@ export function registerTogetherRoutes(app: FastifyInstance, deps: TogetherRoute
 
     db.delete(shoppingItems).where(eq(shoppingItems.id, id)).run();
     broadcast(request.currentUser.id);
-    return loadTogetherSummary(db);
+    return loadTogetherSummary(db, request.currentUser.id);
   });
 
   app.post('/api/together/shopping/clear-checked', { preHandler: requireAuth }, async (request) => {
     db.delete(shoppingItems).where(eq(shoppingItems.isChecked, true)).run();
     broadcast(request.currentUser.id);
-    return loadTogetherSummary(db);
+    return loadTogetherSummary(db, request.currentUser.id);
   });
 
   // --- Important dates ---
@@ -296,7 +417,7 @@ export function registerTogetherRoutes(app: FastifyInstance, deps: TogetherRoute
       .run();
 
     broadcast(request.currentUser.id);
-    return reply.code(201).send(loadTogetherSummary(db));
+    return reply.code(201).send(loadTogetherSummary(db, request.currentUser.id));
   });
 
   app.patch('/api/together/dates/:id', { preHandler: requireAuth }, async (request) => {
@@ -324,7 +445,7 @@ export function registerTogetherRoutes(app: FastifyInstance, deps: TogetherRoute
       .run();
 
     broadcast(request.currentUser.id);
-    return loadTogetherSummary(db);
+    return loadTogetherSummary(db, request.currentUser.id);
   });
 
   app.delete('/api/together/dates/:id', { preHandler: requireAuth }, async (request) => {
@@ -336,6 +457,327 @@ export function registerTogetherRoutes(app: FastifyInstance, deps: TogetherRoute
 
     db.delete(importantDates).where(eq(importantDates.id, id)).run();
     broadcast(request.currentUser.id);
-    return loadTogetherSummary(db);
+    return loadTogetherSummary(db, request.currentUser.id);
+  });
+
+  // --- Wave 2: Wishlist (secret reservation) ---
+
+  app.post('/api/together/wishlist', { preHandler: requireAuth }, async (request, reply) => {
+    const body = createWishlistItemSchema.parse(request.body);
+    const timestamp = now();
+    const id = generateId('wish');
+
+    db.insert(wishlistItems)
+      .values({
+        id,
+        ownerId: request.currentUser.id,
+        title: body.title,
+        priceKopecks: body.priceKopecks ?? null,
+        url: body.url,
+        note: body.note,
+        reservedById: null,
+        reservedAt: null,
+        isReceived: false,
+        createdAt: timestamp,
+        updatedAt: timestamp,
+      })
+      .run();
+
+    broadcast(request.currentUser.id);
+    return reply.code(201).send(loadTogetherSummary(db, request.currentUser.id));
+  });
+
+  app.patch('/api/together/wishlist/:id', { preHandler: requireAuth }, async (request) => {
+    const { id } = idParamSchema.parse(request.params);
+    const body = updateWishlistItemSchema.parse(request.body);
+    const existing = db.select().from(wishlistItems).where(eq(wishlistItems.id, id)).get();
+    if (!existing) {
+      throw new HttpError(404, 'Желание не найдено');
+    }
+
+    const isOwner = existing.ownerId === request.currentUser.id;
+    const isEditingDetails =
+      body.title !== undefined ||
+      body.priceKopecks !== undefined ||
+      body.url !== undefined ||
+      body.note !== undefined;
+    if (isEditingDetails && !isOwner) {
+      throw new HttpError(403, 'Редактировать описание может только владелец списка');
+    }
+
+    db.update(wishlistItems)
+      .set({
+        title: body.title ?? existing.title,
+        priceKopecks: body.priceKopecks !== undefined ? body.priceKopecks : existing.priceKopecks,
+        url: body.url ?? existing.url,
+        note: body.note ?? existing.note,
+        isReceived: body.isReceived ?? existing.isReceived,
+        updatedAt: now(),
+      })
+      .where(eq(wishlistItems.id, id))
+      .run();
+
+    broadcast(request.currentUser.id);
+    return loadTogetherSummary(db, request.currentUser.id);
+  });
+
+  app.post('/api/together/wishlist/:id/reserve', { preHandler: requireAuth }, async (request) => {
+    const { id } = idParamSchema.parse(request.params);
+    const existing = db.select().from(wishlistItems).where(eq(wishlistItems.id, id)).get();
+    if (!existing) {
+      throw new HttpError(404, 'Желание не найдено');
+    }
+    if (existing.ownerId === request.currentUser.id) {
+      throw new HttpError(400, 'Нельзя забронировать собственное желание');
+    }
+    if (existing.isReceived) {
+      throw new HttpError(400, 'Этот подарок уже отмечен как подаренный');
+    }
+
+    const timestamp = now();
+    const alreadyMine = existing.reservedById === request.currentUser.id;
+
+    db.update(wishlistItems)
+      .set({
+        reservedById: alreadyMine ? null : request.currentUser.id,
+        reservedAt: alreadyMine ? null : timestamp,
+        // Keep updatedAt unchanged so even timestamp ordering never hints at a secret reservation
+      })
+      .where(eq(wishlistItems.id, id))
+      .run();
+
+    // Zero-spoiler: do NOT broadcast to the owner; return updated state only to the reserving partner
+    return loadTogetherSummary(db, request.currentUser.id);
+  });
+
+  app.delete('/api/together/wishlist/:id', { preHandler: requireAuth }, async (request) => {
+    const { id } = idParamSchema.parse(request.params);
+    const existing = db.select().from(wishlistItems).where(eq(wishlistItems.id, id)).get();
+    if (!existing) {
+      throw new HttpError(404, 'Желание не найдено');
+    }
+    if (existing.ownerId !== request.currentUser.id) {
+      throw new HttpError(403, 'Удалять желания может только владелец списка');
+    }
+
+    db.delete(wishlistItems).where(eq(wishlistItems.id, id)).run();
+    broadcast(request.currentUser.id);
+    return loadTogetherSummary(db, request.currentUser.id);
+  });
+
+  // --- Wave 2: Ideas & Roulette ---
+
+  app.post('/api/together/ideas', { preHandler: requireAuth }, async (request, reply) => {
+    const body = createIdeaItemSchema.parse(request.body);
+    const timestamp = now();
+    const id = generateId('idea');
+
+    db.transaction((tx) => {
+      tx.insert(ideaItems)
+        .values({
+          id,
+          category: body.category,
+          title: body.title,
+          note: body.note,
+          addedById: request.currentUser.id,
+          isDone: false,
+          createdAt: timestamp,
+          updatedAt: timestamp,
+        })
+        .run();
+
+      // Author automatically votes 'want' so partner's 'want' immediately creates a match
+      tx.insert(ideaVotes)
+        .values({
+          id: generateId('vote'),
+          ideaId: id,
+          userId: request.currentUser.id,
+          vote: 'want',
+          updatedAt: timestamp,
+        })
+        .run();
+    });
+
+    broadcast(request.currentUser.id);
+    return reply.code(201).send(loadTogetherSummary(db, request.currentUser.id));
+  });
+
+  app.patch('/api/together/ideas/:id', { preHandler: requireAuth }, async (request) => {
+    const { id } = idParamSchema.parse(request.params);
+    const body = updateIdeaItemSchema.parse(request.body);
+    const existing = db.select().from(ideaItems).where(eq(ideaItems.id, id)).get();
+    if (!existing) {
+      throw new HttpError(404, 'Идея не найдена');
+    }
+
+    db.update(ideaItems)
+      .set({
+        category: body.category ?? existing.category,
+        title: body.title ?? existing.title,
+        note: body.note ?? existing.note,
+        isDone: body.isDone ?? existing.isDone,
+        updatedAt: now(),
+      })
+      .where(eq(ideaItems.id, id))
+      .run();
+
+    broadcast(request.currentUser.id);
+    return loadTogetherSummary(db, request.currentUser.id);
+  });
+
+  app.post('/api/together/ideas/:id/vote', { preHandler: requireAuth }, async (request) => {
+    const { id } = idParamSchema.parse(request.params);
+    const body = voteIdeaSchema.parse(request.body);
+    const existing = db.select().from(ideaItems).where(eq(ideaItems.id, id)).get();
+    if (!existing) {
+      throw new HttpError(404, 'Идея не найдена');
+    }
+
+    const timestamp = now();
+    const existingVote = db
+      .select()
+      .from(ideaVotes)
+      .where(and(eq(ideaVotes.ideaId, id), eq(ideaVotes.userId, request.currentUser.id)))
+      .get();
+
+    if (body.vote === null) {
+      if (existingVote) {
+        db.delete(ideaVotes).where(eq(ideaVotes.id, existingVote.id)).run();
+      }
+    } else if (existingVote) {
+      db.update(ideaVotes)
+        .set({ vote: body.vote, updatedAt: timestamp })
+        .where(eq(ideaVotes.id, existingVote.id))
+        .run();
+    } else {
+      db.insert(ideaVotes)
+        .values({
+          id: generateId('vote'),
+          ideaId: id,
+          userId: request.currentUser.id,
+          vote: body.vote,
+          updatedAt: timestamp,
+        })
+        .run();
+    }
+
+    broadcast(request.currentUser.id);
+    return loadTogetherSummary(db, request.currentUser.id);
+  });
+
+  app.delete('/api/together/ideas/:id', { preHandler: requireAuth }, async (request) => {
+    const { id } = idParamSchema.parse(request.params);
+    const existing = db.select().from(ideaItems).where(eq(ideaItems.id, id)).get();
+    if (!existing) {
+      throw new HttpError(404, 'Идея не найдена');
+    }
+
+    db.delete(ideaItems).where(eq(ideaItems.id, id)).run();
+    broadcast(request.currentUser.id);
+    return loadTogetherSummary(db, request.currentUser.id);
+  });
+
+  // --- Wave 2: Wish Coupons ---
+
+  app.post('/api/together/coupons', { preHandler: requireAuth }, async (request, reply) => {
+    const body = createCouponSchema.parse(request.body);
+    const partner = db
+      .select({ id: users.id })
+      .from(users)
+      .where(ne(users.id, request.currentUser.id))
+      .get();
+
+    if (!partner) {
+      throw new HttpError(400, 'Второй пользователь ещё не создан — некому подарить купон');
+    }
+
+    const timestamp = now();
+    const id = generateId('coup');
+
+    db.insert(coupons)
+      .values({
+        id,
+        title: body.title,
+        description: body.description,
+        icon: body.icon,
+        fromUserId: request.currentUser.id,
+        toUserId: partner.id,
+        status: 'active',
+        redeemedAt: null,
+        fulfilledAt: null,
+        createdAt: timestamp,
+        updatedAt: timestamp,
+      })
+      .run();
+
+    broadcast(request.currentUser.id);
+    return reply.code(201).send(loadTogetherSummary(db, request.currentUser.id));
+  });
+
+  app.post('/api/together/coupons/:id/redeem', { preHandler: requireAuth }, async (request) => {
+    const { id } = idParamSchema.parse(request.params);
+    const existing = db.select().from(coupons).where(eq(coupons.id, id)).get();
+    if (!existing) {
+      throw new HttpError(404, 'Купон не найден');
+    }
+    if (existing.toUserId !== request.currentUser.id) {
+      throw new HttpError(403, 'Активировать купон может только получатель');
+    }
+    if (existing.status !== 'active') {
+      throw new HttpError(400, 'Этот купон уже активирован или исполнен');
+    }
+
+    const timestamp = now();
+    db.update(coupons)
+      .set({
+        status: 'redeemed',
+        redeemedAt: timestamp,
+        updatedAt: timestamp,
+      })
+      .where(eq(coupons.id, id))
+      .run();
+
+    broadcast(request.currentUser.id);
+    return loadTogetherSummary(db, request.currentUser.id);
+  });
+
+  app.post('/api/together/coupons/:id/fulfill', { preHandler: requireAuth }, async (request) => {
+    const { id } = idParamSchema.parse(request.params);
+    const existing = db.select().from(coupons).where(eq(coupons.id, id)).get();
+    if (!existing) {
+      throw new HttpError(404, 'Купон не найден');
+    }
+    if (existing.status === 'fulfilled') {
+      return loadTogetherSummary(db, request.currentUser.id);
+    }
+
+    const timestamp = now();
+    db.update(coupons)
+      .set({
+        status: 'fulfilled',
+        redeemedAt: existing.redeemedAt ?? timestamp,
+        fulfilledAt: timestamp,
+        updatedAt: timestamp,
+      })
+      .where(eq(coupons.id, id))
+      .run();
+
+    broadcast(request.currentUser.id);
+    return loadTogetherSummary(db, request.currentUser.id);
+  });
+
+  app.delete('/api/together/coupons/:id', { preHandler: requireAuth }, async (request) => {
+    const { id } = idParamSchema.parse(request.params);
+    const existing = db.select().from(coupons).where(eq(coupons.id, id)).get();
+    if (!existing) {
+      throw new HttpError(404, 'Купон не найден');
+    }
+    if (existing.status !== 'fulfilled' && existing.fromUserId !== request.currentUser.id) {
+      throw new HttpError(403, 'Удалить активный купон может только тот, кто его подарил');
+    }
+
+    db.delete(coupons).where(eq(coupons.id, id)).run();
+    broadcast(request.currentUser.id);
+    return loadTogetherSummary(db, request.currentUser.id);
   });
 }

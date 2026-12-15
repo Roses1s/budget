@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { positiveKopecksSchema } from './accounts.js';
 import { isoDateSchema } from './transactions.js';
 
 export const IMPORTANT_DATE_KINDS = ['since', 'countdown'] as const;
@@ -101,7 +102,186 @@ export interface TogetherSummaryDto {
   recentNotes: FridgeNoteDto[];
   shoppingItems: ShoppingItemDto[];
   dates: ImportantDateDto[];
+  wishlistItems: WishlistItemDto[];
+  ideas: IdeaItemDto[];
+  coupons: CouponDto[];
 }
+
+// --- Wave 2: Wishlist (secret reservation), Ideas + Roulette, Wish Coupons ---
+
+const safeHttpUrlSchema = z
+  .string()
+  .trim()
+  .max(500, 'Ссылка слишком длинная')
+  .refine(
+    (val) => {
+      if (val === '') return true;
+      if (!/^https?:\/\/\S+$/i.test(val)) return false;
+      return z.string().url().safeParse(val).success;
+    },
+    { message: 'Ссылка должна начинаться с http:// или https://' },
+  );
+
+export const createWishlistItemSchema = z.object({
+  title: z.string().trim().min(1, 'Введите название желания').max(120, 'Максимум 120 символов'),
+  priceKopecks: positiveKopecksSchema.nullable().optional().default(null),
+  url: safeHttpUrlSchema.optional().default(''),
+  note: z.string().trim().max(300, 'Максимум 300 символов').optional().default(''),
+});
+
+export type CreateWishlistItemInput = z.infer<typeof createWishlistItemSchema>;
+
+export const updateWishlistItemSchema = z.object({
+  title: z.string().trim().min(1, 'Введите название желания').max(120).optional(),
+  priceKopecks: positiveKopecksSchema.nullable().optional(),
+  url: safeHttpUrlSchema.optional(),
+  note: z.string().trim().max(300).optional(),
+  isReceived: z.boolean().optional(),
+});
+
+export type UpdateWishlistItemInput = z.infer<typeof updateWishlistItemSchema>;
+
+export interface WishlistItemDto {
+  id: string;
+  ownerId: string;
+  ownerName: string;
+  title: string;
+  priceKopecks: number | null;
+  url: string;
+  note: string;
+  isReceived: boolean;
+  /**
+   * Zero-spoiler guarantee: ALWAYS false when viewer is the owner.
+   * True only when viewer is the partner who reserved this gift.
+   */
+  reservedByMe: boolean;
+  /** True only when viewer is NOT the owner and item is not yet received */
+  canReserve: boolean;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export const IDEA_CATEGORIES = ['movie', 'place', 'weekend'] as const;
+export type IdeaCategory = (typeof IDEA_CATEGORIES)[number];
+
+export const IDEA_VOTES = ['want', 'later'] as const;
+export type IdeaVoteValue = (typeof IDEA_VOTES)[number];
+
+export const createIdeaItemSchema = z.object({
+  category: z.enum(IDEA_CATEGORIES),
+  title: z.string().trim().min(1, 'Введите название идеи').max(120, 'Максимум 120 символов'),
+  note: z.string().trim().max(300, 'Максимум 300 символов').optional().default(''),
+});
+
+export type CreateIdeaItemInput = z.infer<typeof createIdeaItemSchema>;
+
+export const updateIdeaItemSchema = z.object({
+  category: z.enum(IDEA_CATEGORIES).optional(),
+  title: z.string().trim().min(1).max(120).optional(),
+  note: z.string().trim().max(300).optional(),
+  isDone: z.boolean().optional(),
+});
+
+export type UpdateIdeaItemInput = z.infer<typeof updateIdeaItemSchema>;
+
+export const voteIdeaSchema = z.object({
+  vote: z.enum(IDEA_VOTES).nullable(),
+});
+
+export type VoteIdeaInput = z.infer<typeof voteIdeaSchema>;
+
+export interface IdeaItemDto {
+  id: string;
+  category: IdeaCategory;
+  title: string;
+  note: string;
+  addedById: string;
+  addedByName: string;
+  isDone: boolean;
+  myVote: IdeaVoteValue | null;
+  partnerVote: IdeaVoteValue | null;
+  partnerName: string | null;
+  /** True when both partners voted 'want' */
+  isMatch: boolean;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export const COUPON_ICONS = [
+  'Gift',
+  'Heart',
+  'Coffee',
+  'Sparkles',
+  'Film',
+  'Utensils',
+  'Sun',
+  'Ticket',
+] as const;
+export type CouponIcon = (typeof COUPON_ICONS)[number];
+
+export const COUPON_STATUSES = ['active', 'redeemed', 'fulfilled'] as const;
+export type CouponStatus = (typeof COUPON_STATUSES)[number];
+
+export const createCouponSchema = z.object({
+  title: z.string().trim().min(1, 'Введите название купона').max(100, 'Максимум 100 символов'),
+  description: z.string().trim().max(240, 'Максимум 240 символов').optional().default(''),
+  icon: z.enum(COUPON_ICONS).default('Gift'),
+});
+
+export type CreateCouponInput = z.infer<typeof createCouponSchema>;
+
+export interface CouponDto {
+  id: string;
+  title: string;
+  description: string;
+  icon: CouponIcon;
+  fromUserId: string;
+  fromUserName: string;
+  toUserId: string;
+  toUserName: string;
+  status: CouponStatus;
+  redeemedAt: number | null;
+  fulfilledAt: number | null;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export const COUPON_PRESETS: readonly {
+  title: string;
+  description: string;
+  icon: CouponIcon;
+}[] = [
+  {
+    title: 'Массаж 20 минут',
+    description: 'В любой вечер без отговорок',
+    icon: 'Sparkles',
+  },
+  {
+    title: 'Завтрак в постель',
+    description: 'Кофе, тосты и полная забота с утра',
+    icon: 'Coffee',
+  },
+  {
+    title: 'Выбор фильма без споров',
+    description: 'Смотрим то, что выберешь ты',
+    icon: 'Film',
+  },
+  {
+    title: 'Ужин и посуда на мне',
+    description: 'Сегодня ты отдыхаешь, кухня полностью моя',
+    icon: 'Utensils',
+  },
+  {
+    title: 'Свидание-сюрприз',
+    description: 'Полностью придумываю и организую наш вечер',
+    icon: 'Heart',
+  },
+  {
+    title: 'Выходной по твоему плану',
+    description: 'День так, как захочешь ты',
+    icon: 'Sun',
+  },
+];
 
 export interface ImportantDateMetrics {
   /** For 'since': days elapsed (>=0). For 'countdown': days until next occurrence (can be negative if past non-repeating). */

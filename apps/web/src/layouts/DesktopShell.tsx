@@ -30,6 +30,7 @@ interface DesktopShellProps {
   compact: boolean; // true for tablet (768–1023px), false for desktop (>=1024px)
   onQuickAdd: () => void;
   gamesBadgeCount?: number;
+  togetherBadgeCount?: number;
 }
 
 const SIDEBAR_NAV = [
@@ -66,6 +67,7 @@ export function DesktopShell({
   compact,
   onQuickAdd,
   gamesBadgeCount = 0,
+  togetherBadgeCount = 0,
 }: DesktopShellProps) {
   const searchRef = useRef<HTMLInputElement>(null);
   const [searchParams] = useSearchParams();
@@ -169,6 +171,12 @@ export function DesktopShell({
         <nav aria-label="Навигация" className="scroll-pane flex-1 space-y-1 p-2.5">
           {SIDEBAR_NAV.map((item) => {
             const Icon = item.icon;
+            const itemBadge =
+              item.to === '/games'
+                ? gamesBadgeCount
+                : item.to === '/together'
+                  ? togetherBadgeCount
+                  : 0;
             return (
               <NavLink
                 key={item.to}
@@ -187,17 +195,17 @@ export function DesktopShell({
               >
                 <span className="relative flex items-center justify-center">
                   <Icon className="h-[18px] w-[18px] shrink-0" strokeWidth={1.9} />
-                  {compact && item.to === '/games' && gamesBadgeCount > 0 ? (
+                  {compact && itemBadge > 0 ? (
                     <span
-                      aria-label={`Активных ходов в играх: ${gamesBadgeCount}`}
+                      aria-label={`Новых уведомлений: ${itemBadge}`}
                       className="absolute -right-1.5 -top-1 h-2.5 w-2.5 rounded-full bg-expense"
                     />
                   ) : null}
                 </span>
                 {!compact ? <span className="flex-1 truncate">{item.label}</span> : null}
-                {!compact && item.to === '/games' && gamesBadgeCount > 0 ? (
+                {!compact && itemBadge > 0 ? (
                   <span className="rounded-full bg-expense px-1.5 py-0.5 text-[10px] font-semibold leading-none text-white tabular-nums">
-                    {gamesBadgeCount > 9 ? '9+' : gamesBadgeCount}
+                    {itemBadge > 9 ? '9+' : itemBadge}
                   </span>
                 ) : null}
               </NavLink>

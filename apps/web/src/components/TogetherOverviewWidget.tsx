@@ -1,6 +1,15 @@
-import { ChevronDown, ChevronRight, ChevronUp, Heart, Pencil, ShoppingCart } from 'lucide-react';
+import {
+  ChevronDown,
+  ChevronRight,
+  ChevronUp,
+  Heart,
+  Pencil,
+  ShoppingCart,
+  Ticket,
+} from 'lucide-react';
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
+import { useMeQuery } from '../hooks/useAuth';
 import {
   useCreateFridgeNoteMutation,
   useTogetherQuery,
@@ -21,6 +30,7 @@ function readInitialCollapsed(): boolean {
 }
 
 export function TogetherOverviewWidget() {
+  const { data: me } = useMeQuery();
   const { data, isLoading } = useTogetherQuery();
   const createNote = useCreateFridgeNoteMutation();
   const toggleHeart = useToggleFridgeHeartMutation();
@@ -47,8 +57,12 @@ export function TogetherOverviewWidget() {
     return null;
   }
 
+  const myId = me?.user.id ?? '';
   const currentNote = data.currentNote;
   const uncheckedCount = data.shoppingItems.filter((item) => !item.isChecked).length;
+  const pendingCouponsCount = data.coupons.filter(
+    (c) => c.fromUserId === myId && c.status === 'redeemed',
+  ).length;
   const dateChips = pickOverviewDateHighlights(data.dates);
 
   const openNoteEditor = () => {
@@ -186,9 +200,20 @@ export function TogetherOverviewWidget() {
               </button>
             )}
 
-            {/* Compact highlights row: nearest important dates + shopping badge */}
-            {dateChips.length > 0 || uncheckedCount > 0 ? (
+            {/* Compact highlights row: redeemed coupons + nearest important dates + shopping badge */}
+            {pendingCouponsCount > 0 || dateChips.length > 0 || uncheckedCount > 0 ? (
               <div className="flex flex-wrap items-center gap-1.5">
+                {pendingCouponsCount > 0 ? (
+                  <Link
+                    to="/together?tab=coupons"
+                    onClick={() => triggerHaptic(8)}
+                    className="no-select inline-flex items-center gap-1.5 rounded-full border border-expense/45 bg-expense-soft px-2.5 py-1 text-xs font-semibold text-expense active:opacity-80"
+                  >
+                    <Ticket className="h-3.5 w-3.5 shrink-0" />
+                    <span className="tabular-nums">Купон ждёт: {pendingCouponsCount}</span>
+                  </Link>
+                ) : null}
+
                 {dateChips.map((chip) => {
                   const Icon = DATE_ICON_MAP[chip.icon];
                   return (
