@@ -7,13 +7,16 @@ import {
   KeyRound,
   LogOut,
   Mail,
+  Monitor,
   Pencil,
   Server,
   ShieldAlert,
+  Smartphone,
   Tag,
   Target,
   Vibrate,
   Wallet,
+  X,
 } from 'lucide-react';
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
@@ -27,6 +30,8 @@ import {
   useLogoutAllMutation,
   useLogoutMutation,
   useMeQuery,
+  useRevokeSessionMutation,
+  useSessionsQuery,
   useUpdateProfileMutation,
 } from '../hooks/useAuth';
 import { useHealthQuery } from '../hooks/useHealth';
@@ -36,6 +41,74 @@ import { supportsHaptics, triggerHaptic } from '../lib/haptics';
 import { COLOR_PALETTE } from '../lib/icons';
 import { usePreferencesStore } from '../store/preferences';
 import { useRealtimeStore } from '../store/realtime';
+
+function parseDeviceLabel(ua: string): { label: string; isMobile: boolean } {
+  const raw = ua || '';
+  const isIphone = /iPhone/i.test(raw);
+  const isIpad = /iPad/i.test(raw);
+  const isAndroid = /Android/i.test(raw);
+  const isWindows = /Windows/i.test(raw);
+  const isMac = /Macintosh|Mac OS X/i.test(raw) && !isIphone && !isIpad;
+  const isLinux = /Linux/i.test(raw) && !isAndroid;
+
+  const os = isIphone
+    ? 'iPhone'
+    : isIpad
+      ? 'iPad'
+      : isAndroid
+        ? 'Android'
+        : isWindows
+          ? 'Windows'
+          : isMac
+            ? 'macOS'
+            : isLinux
+              ? 'Linux'
+              : 'Устройство';
+
+  const browser = /SamsungBrowser/i.test(raw)
+    ? 'Samsung Internet'
+    : /YaBrowser/i.test(raw)
+      ? 'Яндекс Браузер'
+      : /Edg\//i.test(raw)
+        ? 'Edge'
+        : /OPR\/|Opera/i.test(raw)
+          ? 'Opera'
+          : /Firefox|FxiOS/i.test(raw)
+            ? 'Firefox'
+            : /Chrome|CriOS/i.test(raw)
+              ? 'Chrome'
+              : /Safari/i.test(raw)
+                ? 'Safari'
+                : '';
+
+  return {
+    label: browser ? `${os} · ${browser}` : os,
+    isMobile: isIphone || isAndroid || /Mobile/i.test(raw),
+  };
+}
+
+function formatSessionTime(ts: number): string {
+  const date = new Date(ts);
+  const now = new Date();
+  const isSameDay =
+    date.getFullYear() === now.getFullYear() &&
+    date.getMonth() === now.getMonth() &&
+    date.getDate() === now.getDate();
+
+  const time = date.toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' });
+  if (isSameDay) return `сегодня, ${time}`;
+
+  const yesterday = new Date(now);
+  yesterday.setDate(now.getDate() - 1);
+  const isYesterday =
+    date.getFullYear() === yesterday.getFullYear() &&
+    date.getMonth() === yesterday.getMonth() &&
+    date.getDate() === yesterday.getDate();
+  if (isYesterday) return `вчера, ${time}`;
+
+  const dayMonth = date.toLocaleDateString('ru-RU', { day: 'numeric', month: 'short' });
+  return `${dayMonth}, ${time}`;
+}
 
 export function MorePage() {
   const mode = useLayoutMode();
@@ -54,6 +127,8 @@ export function MorePage() {
   const changePassword = useChangePasswordMutation();
   const logoutMut = useLogoutMutation();
   const logoutAllMut = useLogoutAllMutation();
+  const sessionsQuery = useSessionsQuery();
+  const revokeSession = useRevokeSessionMutation();
 
   // Profile edit overlay
   const [profileOpen, setProfileOpen] = useState(false);
@@ -382,6 +457,75 @@ export function MorePage() {
           </button>
         </section>
 
+        {/* Active devices / sessions */}
+        <section className="rounded-card border border-border bg-surface p-4">
+          <div className="flex items-center justify-between gap-2">
+            <h2 className="text-sm font-semibold text-text">Активные устройства</h2>
+            {sessionsQuery.data ? (
+              <span className="tabular-nums text-xs text-text-muted">
+                {sessionsQuery.data.sessions.length}
+              </span>
+            ) : null}
+          </div>
+          <p className="mt-0.5 text-xs text-text-muted">
+            Все браузеры и телефоны, где сейчас открыт ваш аккаунт.
+          </p>
+
+          <div className="mt-3 divide-y divide-border">
+            {sessionsQuery.isLoading ? (
+              <div className="py-2 text-xs text-text-muted">Загрузка устройств...</div>
+            ) : sessionsQuery.data && sessionsQuery.data.sessions.length > 0 ? (
+              sessionsQuery.data.sessions.map((session) => {
+                const { label, isMobile } = parseDeviceLabel(session.userAgent);
+                const DeviceIcon = isMobile ? Smartphone : Monitor;
+                return (
+                  <div
+                    key={session.id}
+                    className="flex items-center justify-between gap-3 py-2.5 first:pt-0 last:pb-0"
+                  >
+                    <div className="flex min-w-0 items-center gap-3">
+                      <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-surface-subtle text-text-secondary">
+                        <DeviceIcon className="h-4 w-4" />
+                      </span>
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-1.5">
+                          <span className="truncate text-sm font-medium text-text">{label}</span>
+                          {session.isCurrent ? (
+                            <span className="shrink-0 rounded-full bg-income-soft px-2 py-0.5 text-[10px] font-semibold text-income">
+                              Это устройство
+                            </span>
+                          ) : null}
+                        </div>
+                        <div className="truncate text-xs text-text-muted">
+                          Активность: {formatSessionTime(session.lastSeenAt)}
+                        </div>
+                      </div>
+                    </div>
+
+                    {!session.isCurrent ? (
+                      <button
+                        type="button"
+                        disabled={revokeSession.isPending}
+                        onClick={() => {
+                          triggerHaptic(8);
+                          revokeSession.mutate(session.id);
+                        }}
+                        aria-label={`Завершить сессию ${label}`}
+                        className="no-select inline-flex min-h-[34px] shrink-0 items-center gap-1 rounded-lg border border-border px-2.5 text-xs font-medium text-expense active:bg-expense-soft disabled:opacity-45"
+                      >
+                        <X className="h-3.5 w-3.5" />
+                        <span>Выйти</span>
+                      </button>
+                    ) : null}
+                  </div>
+                );
+              })
+            ) : (
+              <div className="py-2 text-xs text-text-muted">Нет активных сессий.</div>
+            )}
+          </div>
+        </section>
+
         {/* System / API diagnostics */}
         <section className="rounded-card border border-border bg-surface p-4">
           <div className="flex items-center gap-2 text-sm font-semibold text-text">
@@ -481,7 +625,7 @@ export function MorePage() {
         open={emailOpen}
         onOpenChange={setEmailOpen}
         title="Смена почты"
-        description="Новая почта сразу начнёт использоваться для входа в аккаунт"
+        description="Новая почта сразу начнёт использоваться для входа; остальные устройства будут разлогинены"
         footer={
           <button
             type="submit"
@@ -542,7 +686,7 @@ export function MorePage() {
           {emailSuccess ? (
             <div className="flex items-center gap-2 rounded-xl bg-income-soft p-3 text-xs font-medium text-income">
               <CheckCircle2 className="h-4 w-4 shrink-0" />
-              Почта успешно обновлена.
+              Почта успешно обновлена. Остальные устройства разлогинены.
             </div>
           ) : null}
         </form>

@@ -9,6 +9,19 @@ const ARGON2_OPTIONS = {
   parallelism: 1,
 };
 
+let dummyHashPromise: Promise<string> | null = null;
+
+/**
+ * Returns a valid Argon2id hash generated with the same parameters as real user passwords.
+ * Used during login when an email does not exist so timing matches real password verification.
+ */
+export function getDummyPasswordHash(): Promise<string> {
+  if (!dummyHashPromise) {
+    dummyHashPromise = hash('dummy-timing-guard-password', ARGON2_OPTIONS);
+  }
+  return dummyHashPromise;
+}
+
 export async function hashPassword(password: string): Promise<string> {
   return hash(password, ARGON2_OPTIONS);
 }

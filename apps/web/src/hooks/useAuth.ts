@@ -3,6 +3,7 @@ import {
   type ChangePasswordInput,
   type LoginInput,
   type MeResponse,
+  type SessionsResponse,
   type UpdateProfileInput,
   type UserDto,
 } from '@budget/shared';
@@ -10,6 +11,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ApiError, apiFetch } from '../lib/api';
 
 export const AUTH_ME_KEY = ['auth', 'me'] as const;
+export const AUTH_SESSIONS_KEY = ['auth', 'sessions'] as const;
 
 export function useMeQuery() {
   return useQuery({
@@ -88,12 +90,16 @@ export function useUpdateProfileMutation() {
 }
 
 export function useChangePasswordMutation() {
+  const queryClient = useQueryClient();
   return useMutation({
     mutationFn: (input: ChangePasswordInput) =>
       apiFetch<{ ok: boolean }>('/api/profile/password', {
         method: 'POST',
         body: JSON.stringify(input),
       }),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: AUTH_SESSIONS_KEY });
+    },
   });
 }
 
@@ -109,6 +115,28 @@ export function useChangeEmailMutation() {
       queryClient.setQueryData<MeResponse | null>(AUTH_ME_KEY, (prev) =>
         prev ? { ...prev, user } : null,
       );
+      void queryClient.invalidateQueries({ queryKey: AUTH_SESSIONS_KEY });
+    },
+  });
+}
+
+export function useSessionsQuery() {
+  return useQuery({
+    queryKey: AUTH_SESSIONS_KEY,
+    queryFn: () => apiFetch<SessionsResponse>('/api/auth/sessions'),
+    staleTime: 30_000,
+  });
+}
+
+export function useRevokeSessionMutation() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (sessionId: string) =>
+      apiFetch<void>(`/api/auth/sessions/${encodeURIComponent(sessionId)}`, {
+        method: 'DELETE',
+      }),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: AUTH_SESSIONS_KEY });
     },
   });
 }

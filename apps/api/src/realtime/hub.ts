@@ -5,6 +5,7 @@ import { type Duplex } from 'node:stream';
 import { WebSocket, WebSocketServer } from 'ws';
 import { type AppDb } from '../db/index.js';
 import { type AppEnv } from '../env.js';
+import { isAllowedWsOrigin } from '../lib/origin.js';
 import { SESSION_COOKIE_NAME, verifySessionToken } from '../plugins/auth.js';
 
 interface TrackedSocket {
@@ -62,6 +63,17 @@ export class RealtimeHub {
       const url = request.url ?? '';
       const pathname = url.split('?')[0];
       if (pathname !== '/api/ws') {
+        return;
+      }
+
+      if (
+        this.env.NODE_ENV === 'production' &&
+        !isAllowedWsOrigin(request.headers.origin, this.env.APP_ORIGIN)
+      ) {
+        socket.write(
+          'HTTP/1.1 403 Forbidden\r\nContent-Type: text/plain\r\nConnection: close\r\n\r\nForbidden',
+        );
+        socket.destroy();
         return;
       }
 

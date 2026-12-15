@@ -4,6 +4,7 @@ import { ZodError } from 'zod';
 import { type AppDb } from './db/index.js';
 import { type AppEnv } from './env.js';
 import { HttpError } from './lib/errors.js';
+import { isAllowedHttpOrigin } from './lib/origin.js';
 import { LoginRateLimiter } from './lib/rate-limit.js';
 import { RealtimeHub } from './realtime/hub.js';
 import { registerAccountRoutes } from './routes/accounts.js';
@@ -48,6 +49,25 @@ export function buildApp({
 
   app.register(fastifyCookie);
 
+  // Prevent search engine indexing of any API responses
+  app.addHook('onSend', async (_request, reply, payload) => {
+    reply.header('X-Robots-Tag', 'noindex, nofollow');
+    return payload;
+  });
+
+  // Strict Origin / CSRF protection in production for all state-changing HTTP methods
+  if (env.NODE_ENV === 'production') {
+    const MUTATING_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
+    app.addHook('onRequest', async (request, reply) => {
+      if (!MUTATING_METHODS.has(request.method)) return;
+      if (!isAllowedHttpOrigin(request.headers, env.APP_ORIGIN)) {
+        return reply.code(403).send({
+          error: 'Запрещённый источник запроса',
+        });
+      }
+    });
+  }
+
   const limiter =
     loginRateLimiter ??
     new LoginRateLimiter({
@@ -62,7 +82,7 @@ export function buildApp({
   app.get('/api/health', async () => {
     return {
       status: 'ok',
-      version: '1.7.1',
+      version: '1.8.0',
       stage: 'mvp',
       time: new Date().toISOString(),
     };

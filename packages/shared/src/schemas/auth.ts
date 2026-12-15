@@ -57,3 +57,16 @@ export interface MeResponse {
   user: UserDto;
   partner: PartnerDto | null;
 }
+
+export interface SessionDto {
+  id: string;
+  userAgent: string;
+  createdAt: number;
+  lastSeenAt: number;
+  expiresAt: number;
+  isCurrent: boolean;
+}
+
+export interface SessionsResponse {
+  sessions: SessionDto[];
+}

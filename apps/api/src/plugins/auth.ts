@@ -8,6 +8,7 @@ import { HttpError } from '../lib/errors.js';
 
 export const SESSION_COOKIE_NAME = 'tv_session';
 const DAY_MS = 24 * 60 * 60 * 1000;
+const LAST_SEEN_TOUCH_MS = 5 * 60 * 1000;
 
 declare module 'fastify' {
   interface FastifyRequest {
@@ -97,7 +98,8 @@ export function verifySessionToken(
     return null;
   }
 
-  // Sliding renewal: extend session when less than half TTL remains
+  // Sliding renewal: extend session when less than half TTL remains;
+  // otherwise opportunistically touch lastSeenAt every 5 minutes for device activity visibility.
   const halfTtlMs = (ttlDays * DAY_MS) / 2;
   let renewed = false;
   if (row.session.expiresAt - now < halfTtlMs) {
@@ -107,6 +109,8 @@ export function verifySessionToken(
       .where(eq(sessions.id, row.session.id))
       .run();
     renewed = true;
+  } else if (now - row.session.lastSeenAt >= LAST_SEEN_TOUCH_MS) {
+    db.update(sessions).set({ lastSeenAt: now }).where(eq(sessions.id, row.session.id)).run();
   }
 
   return {

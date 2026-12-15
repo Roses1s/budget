@@ -11,6 +11,7 @@ tanyavanya.ru {
 		X-Frame-Options "DENY"
 		Referrer-Policy "strict-origin-when-cross-origin"
 		Permissions-Policy "camera=(), microphone=(), geolocation=()"
+		X-Robots-Tag "noindex, nofollow"
 		Content-Security-Policy "default-src 'self'; script-src 'self' 'sha256-CIvI+sklylgsGUuL1WQ2BUk91XgzcN5sXngSeLcuDnc='; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self' wss://tanyavanya.ru; worker-src 'self'; manifest-src 'self'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'; object-src 'none'"
 		-Server
 	}
