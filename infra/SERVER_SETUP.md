@@ -91,7 +91,7 @@ Host tanyavanya
     User deploy
     IdentityFile ~/.ssh/tanyavanya_ed25519
     IdentitiesOnly yes
-"@ | Add-Content -Path "$env:USERPROFILE\.ssh\config"
+"@ | Add-Content -Path "$env:USERPROFILE\.ssh\config" -Encoding Ascii
 ```
 
 Проверьте вход по ключу (пароль для SSH не должен спрашиваться):
