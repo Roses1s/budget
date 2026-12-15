@@ -13,9 +13,13 @@ import { registerBattleshipRoutes } from './routes/battleship.js';
 import { registerBudgetRoutes } from './routes/budgets.js';
 import { registerCategoryRoutes } from './routes/categories.js';
 import { registerFinancePlusRoutes } from './routes/finance-plus.js';
+import { registerGamesAttentionRoutes } from './routes/games-attention.js';
 import { registerGoalRoutes } from './routes/goals.js';
+import { registerGomokuRoutes } from './routes/gomoku.js';
+import { registerQuizRoutes } from './routes/quiz.js';
 import { registerTogetherRoutes } from './routes/together.js';
 import { registerTransactionRoutes } from './routes/transactions.js';
+import { registerWordleRoutes } from './routes/wordle.js';
 
 export interface BuildAppOptions {
   env: AppEnv;
@@ -58,7 +62,7 @@ export function buildApp({
   app.get('/api/health', async () => {
     return {
       status: 'ok',
-      version: '1.5.0',
+      version: '1.6.0',
       stage: 'mvp',
       time: new Date().toISOString(),
     };
@@ -72,7 +76,11 @@ export function buildApp({
   registerFinancePlusRoutes(app, { db, env, hub, now });
   registerGoalRoutes(app, { db, env, hub, now });
   registerAnalyticsRoutes(app, { db, env, now });
+  registerGamesAttentionRoutes(app, { db, env, now });
   registerBattleshipRoutes(app, { db, env, hub, now });
+  registerWordleRoutes(app, { db, env, hub, now });
+  registerGomokuRoutes(app, { db, env, hub, now });
+  registerQuizRoutes(app, { db, env, hub, now });
   registerTogetherRoutes(app, { db, env, hub, now });
 
   app.setNotFoundHandler(async (_request, reply) => {

@@ -1,5 +1,5 @@
 import { type TransactionDto, type TransactionType } from '@budget/shared';
-import { Ship, Ticket, X } from 'lucide-react';
+import { Gamepad2, Ticket, X } from 'lucide-react';
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import {
   Navigate,
@@ -52,6 +52,7 @@ export function App() {
   const [txInitialDraft, setTxInitialDraft] = useState<TransactionDraft | null>(null);
   const [editingTx, setEditingTx] = useState<TransactionDto | null>(null);
   const [turnToast, setTurnToast] = useState<{
+    gameId: string;
     matchId: string;
     label: string;
   } | null>(null);
@@ -118,8 +119,8 @@ export function App() {
   }, [couponToast, pathname]);
 
   useEffect(() => {
-    const pending = gamesAttention.data?.pendingMatch ?? null;
-    const key = pending ? `${pending.id}:${pending.updatedAt}` : '';
+    const pending = gamesAttention.data?.pendingItem ?? null;
+    const key = pending ? `${pending.gameId}:${pending.matchId}:${pending.updatedAt}` : '';
     const isOnGames = pathname === '/games' || pathname.startsWith('/games/');
 
     if (prevPendingKeyRef.current === null) {
@@ -132,11 +133,9 @@ export function App() {
 
     if (key && key !== prevPendingKeyRef.current) {
       prevPendingKeyRef.current = key;
-      if (!isOnGames && pending && pending.mode === 'pvp') {
-        const label = pending.needsMySetup
-          ? `${pending.opponentName} приглашает в Морской бой`
-          : `Ваш ход в Морском бое (${pending.opponentName})`;
-        setTurnToast({ matchId: pending.id, label });
+      if (!isOnGames && pending && pending.opponentName) {
+        const label = `${pending.gameTitle}: ${pending.actionLabel} (${pending.opponentName})`;
+        setTurnToast({ gameId: pending.gameId, matchId: pending.matchId, label });
       }
     } else if (!key) {
       prevPendingKeyRef.current = '';
@@ -342,14 +341,19 @@ export function App() {
           <button
             type="button"
             onClick={() => {
-              const targetId = turnToast.matchId;
+              const targetGameId = turnToast.gameId;
+              const targetMatchId = turnToast.matchId;
               setTurnToast(null);
-              navigate(`/games/battleship?match=${targetId}`);
+              navigate(
+                targetGameId === 'battleship'
+                  ? `/games/battleship?match=${targetMatchId}`
+                  : `/games/${targetGameId}`,
+              );
             }}
             className="no-select flex min-w-0 flex-1 items-center gap-2.5 text-left"
           >
             <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-accent-soft text-accent">
-              <Ship className="h-4 w-4" />
+              <Gamepad2 className="h-4 w-4" />
             </span>
             <span className="min-w-0">
               <span className="block truncate text-xs font-semibold text-text">

@@ -10,4 +10,8 @@ export * from './schemas/analytics.js';
 export * from './schemas/realtime.js';
 export * from './schemas/together.js';
 export * from './schemas/finance-plus.js';
+export * from './games/attention.js';
 export * from './games/battleship.js';
+export * from './games/gomoku.js';
+export * from './games/quiz.js';
+export * from './games/wordle.js';

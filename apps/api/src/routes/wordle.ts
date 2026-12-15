@@ -1,0 +1,338 @@
+import {
+  WORDLE_MAX_ATTEMPTS,
+  createWordleMatchSchema,
+  evaluateWordleGuess,
+  normalizeRuWord,
+  pickDailyWord,
+  pickRandomWord,
+  submitWordleGuessSchema,
+  type WordleAttemptDto,
+  type WordleListResponse,
+  type WordleMatchDto,
+  type WordleMode,
+  type WordleStatus,
+} from '@budget/shared';
+import { and, desc, eq, ne, or } from 'drizzle-orm';
+import { type FastifyInstance } from 'fastify';
+import { z } from 'zod';
+import { type AppDb } from '../db/index.js';
+import { gameMatches, users, type GameMatchRow, type UserRow } from '../db/schema.js';
+import { type AppEnv } from '../env.js';
+import { generateId } from '../lib/crypto.js';
+import { currentMoscowDate } from '../lib/date.js';
+import { HttpError } from '../lib/errors.js';
+import { createRequireAuth } from '../plugins/auth.js';
+import { type RealtimeHub } from '../realtime/hub.js';
+
+const GAME_ID = 'wordle';
+const idParamSchema = z.object({ id: z.string().min(1) });
+
+interface WordleInternalState {
+  variant: WordleMode;
+  secretWord: string;
+  hint: string | null;
+  dailyDate: string | null;
+  attempts: WordleAttemptDto[];
+  wonByGuesser: boolean | null;
+}
+
+function parseState(raw: string): WordleInternalState {
+  return JSON.parse(raw) as WordleInternalState;
+}
+
+function loadUsersMap(db: AppDb): Map<string, UserRow> {
+  const map = new Map<string, UserRow>();
+  for (const u of db.select().from(users).all()) {
+    map.set(u.id, u);
+  }
+  return map;
+}
+
+function resolveWinnerUserId(row: GameMatchRow): string | null {
+  if (row.winnerRole === 'p1') return row.player1Id;
+  if (row.winnerRole === 'p2') return row.player2Id;
+  return null;
+}
+
+function toWordleDto(
+  row: GameMatchRow,
+  viewerId: string,
+  usersMap: Map<string, UserRow>,
+): WordleMatchDto {
+  const state = parseState(row.stateJson);
+  const isPvp = state.variant === 'pvp';
+  // In PvP: p1 is the setter, p2 is the guesser.
+  // In bot/daily: p1 is the guesser (bot is p2).
+  const role: 'setter' | 'guesser' = isPvp && row.player1Id === viewerId ? 'setter' : 'guesser';
+  const setterName = isPvp ? (usersMap.get(row.player1Id)?.name ?? null) : 'Словарь';
+  const guesserId = isPvp ? row.player2Id : row.player1Id;
+  const guesserName = guesserId ? (usersMap.get(guesserId)?.name ?? null) : null;
+
+  const isPlaying = row.status === 'playing';
+  const revealSecret = role === 'setter' || !isPlaying;
+
+  return {
+    id: row.id,
+    mode: state.variant,
+    status: row.status as WordleStatus,
+    role,
+    setterName,
+    guesserName,
+    hint: state.hint,
+    dailyDate: state.dailyDate,
+    attempts: state.attempts,
+    maxAttempts: WORDLE_MAX_ATTEMPTS,
+    secretWord: revealSecret ? state.secretWord : null,
+    canGuess: isPlaying && role === 'guesser' && state.attempts.length < WORDLE_MAX_ATTEMPTS,
+    wonByGuesser: state.wonByGuesser,
+    winnerId: resolveWinnerUserId(row),
+    createdAt: row.createdAt,
+    updatedAt: row.updatedAt,
+    finishedAt: row.finishedAt,
+  };
+}
+
+function getParticipantMatch(db: AppDb, matchId: string, userId: string): GameMatchRow {
+  const row = db
+    .select()
+    .from(gameMatches)
+    .where(and(eq(gameMatches.id, matchId), eq(gameMatches.gameId, GAME_ID)))
+    .get();
+  if (!row) {
+    throw new HttpError(404, 'Партия не найдена');
+  }
+  if (row.player1Id !== userId && row.player2Id !== userId) {
+    throw new HttpError(403, 'Нет доступа к этой партии');
+  }
+  return row;
+}
+
+export function registerWordleRoutes(
+  app: FastifyInstance,
+  deps: { db: AppDb; env: AppEnv; hub?: RealtimeHub; now?: () => number },
+): void {
+  const { db, env, hub } = deps;
+  const now = deps.now ?? (() => Date.now());
+  const requireAuth = createRequireAuth(db, env, now);
+
+  app.get('/api/games/wordle/matches', { preHandler: [requireAuth] }, async (request) => {
+    const userId = request.currentUser.id;
+    const usersMap = loadUsersMap(db);
+
+    const rows = db
+      .select()
+      .from(gameMatches)
+      .where(
+        and(
+          eq(gameMatches.gameId, GAME_ID),
+          or(eq(gameMatches.player1Id, userId), eq(gameMatches.player2Id, userId)),
+        ),
+      )
+      .orderBy(desc(gameMatches.updatedAt))
+      .all();
+
+    const activeMatches: WordleMatchDto[] = [];
+    const recentMatches: WordleMatchDto[] = [];
+    let played = 0;
+    let guessed = 0;
+    let pvpWins = 0;
+
+    for (const row of rows) {
+      const dto = toWordleDto(row, userId, usersMap);
+      if (row.status === 'playing') {
+        activeMatches.push(dto);
+      } else {
+        if (recentMatches.length < 12) {
+          recentMatches.push(dto);
+        }
+        if (row.status === 'finished') {
+          played += 1;
+          if (dto.role === 'guesser' && dto.wonByGuesser) {
+            guessed += 1;
+          }
+          if (dto.mode === 'pvp' && dto.winnerId === userId) {
+            pvpWins += 1;
+          }
+        }
+      }
+    }
+
+    const pendingCount = activeMatches.filter((m) => m.canGuess).length;
+
+    const response: WordleListResponse = {
+      activeMatches,
+      recentMatches,
+      pendingCount,
+      stats: { played, guessed, pvpWins },
+    };
+    return response;
+  });
+
+  app.get('/api/games/wordle/matches/:id', { preHandler: [requireAuth] }, async (request) => {
+    const { id } = idParamSchema.parse(request.params);
+    const row = getParticipantMatch(db, id, request.currentUser.id);
+    const usersMap = loadUsersMap(db);
+    return { match: toWordleDto(row, request.currentUser.id, usersMap) };
+  });
+
+  app.post('/api/games/wordle/matches', { preHandler: [requireAuth] }, async (request, reply) => {
+    const input = createWordleMatchSchema.parse(request.body);
+    const userId = request.currentUser.id;
+    const ts = now();
+    const usersMap = loadUsersMap(db);
+
+    let player2Id: string | null = null;
+    let turnPlayer: 'p1' | 'p2' = 'p1';
+    let secretWord: string;
+    let dailyDate: string | null = null;
+    const dbMode: 'pvp' | 'bot' = input.mode === 'pvp' ? 'pvp' : 'bot';
+
+    if (input.mode === 'pvp') {
+      const partner = db.select().from(users).where(ne(users.id, userId)).get();
+      if (!partner) {
+        throw new HttpError(400, 'Партнёр ещё не создан в приложении');
+      }
+      player2Id = partner.id;
+      turnPlayer = 'p2';
+      secretWord = normalizeRuWord(input.secretWord!);
+    } else if (input.mode === 'daily') {
+      dailyDate = currentMoscowDate(ts);
+      secretWord = pickDailyWord(dailyDate);
+    } else {
+      secretWord = pickRandomWord();
+    }
+
+    const state: WordleInternalState = {
+      variant: input.mode,
+      secretWord,
+      hint: input.hint?.trim() ? input.hint.trim() : null,
+      dailyDate,
+      attempts: [],
+      wonByGuesser: null,
+    };
+
+    const id = generateId('gm');
+    db.insert(gameMatches)
+      .values({
+        id,
+        gameId: GAME_ID,
+        mode: dbMode,
+        status: 'playing',
+        player1Id: userId,
+        player2Id,
+        turnPlayer,
+        winnerRole: null,
+        stateJson: JSON.stringify(state),
+        createdAt: ts,
+        updatedAt: ts,
+        finishedAt: null,
+      })
+      .run();
+
+    hub?.broadcastSync({ entities: ['games'], actorId: userId });
+
+    const created = db.select().from(gameMatches).where(eq(gameMatches.id, id)).get()!;
+    return reply.code(201).send({ match: toWordleDto(created, userId, usersMap) });
+  });
+
+  app.post(
+    '/api/games/wordle/matches/:id/guess',
+    { preHandler: [requireAuth] },
+    async (request) => {
+      const { id } = idParamSchema.parse(request.params);
+      const input = submitWordleGuessSchema.parse(request.body);
+      const userId = request.currentUser.id;
+      const row = getParticipantMatch(db, id, userId);
+
+      if (row.status !== 'playing') {
+        throw new HttpError(400, 'Партия уже завершена');
+      }
+
+      const state = parseState(row.stateJson);
+      const isPvp = state.variant === 'pvp';
+      const guesserId = isPvp ? row.player2Id : row.player1Id;
+      if (guesserId !== userId) {
+        throw new HttpError(403, 'Это слово отгадывает ваш партнёр');
+      }
+
+      if (state.attempts.length >= WORDLE_MAX_ATTEMPTS) {
+        throw new HttpError(400, 'Попытки закончились');
+      }
+
+      const word = normalizeRuWord(input.word);
+      const states = evaluateWordleGuess(state.secretWord, word);
+      state.attempts.push({ word, states });
+
+      const isExact = word === state.secretWord;
+      const outOfAttempts = state.attempts.length >= WORDLE_MAX_ATTEMPTS;
+      const ts = now();
+
+      let nextStatus: WordleStatus = 'playing';
+      let winnerRole: 'p1' | 'p2' | null = null;
+      let finishedAt: number | null = null;
+
+      if (isExact) {
+        nextStatus = 'finished';
+        state.wonByGuesser = true;
+        winnerRole = isPvp ? 'p2' : 'p1';
+        finishedAt = ts;
+      } else if (outOfAttempts) {
+        nextStatus = 'finished';
+        state.wonByGuesser = false;
+        winnerRole = isPvp ? 'p1' : 'p2'; // in bot mode, p2 is bot
+        finishedAt = ts;
+      }
+
+      db.update(gameMatches)
+        .set({
+          status: nextStatus,
+          winnerRole,
+          stateJson: JSON.stringify(state),
+          updatedAt: ts,
+          finishedAt,
+        })
+        .where(eq(gameMatches.id, id))
+        .run();
+
+      hub?.broadcastSync({
+        entities: nextStatus === 'finished' ? ['games', 'analytics'] : ['games'],
+        actorId: userId,
+      });
+
+      const updated = db.select().from(gameMatches).where(eq(gameMatches.id, id)).get()!;
+      const usersMap = loadUsersMap(db);
+      return { match: toWordleDto(updated, userId, usersMap) };
+    },
+  );
+
+  app.post(
+    '/api/games/wordle/matches/:id/abandon',
+    { preHandler: [requireAuth] },
+    async (request) => {
+      const { id } = idParamSchema.parse(request.params);
+      const userId = request.currentUser.id;
+      const row = getParticipantMatch(db, id, userId);
+
+      if (row.status === 'finished' || row.status === 'abandoned') {
+        const usersMap = loadUsersMap(db);
+        return { match: toWordleDto(row, userId, usersMap) };
+      }
+
+      const ts = now();
+      db.update(gameMatches)
+        .set({
+          status: 'abandoned',
+          updatedAt: ts,
+          finishedAt: ts,
+        })
+        .where(eq(gameMatches.id, id))
+        .run();
+
+      hub?.broadcastSync({ entities: ['games'], actorId: userId });
+
+      const updated = db.select().from(gameMatches).where(eq(gameMatches.id, id)).get()!;
+      const usersMap = loadUsersMap(db);
+      return { match: toWordleDto(updated, userId, usersMap) };
+    },
+  );
+}

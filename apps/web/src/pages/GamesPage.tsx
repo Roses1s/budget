@@ -1,7 +1,9 @@
-import { ArrowLeft, ChevronRight, Gamepad2 } from 'lucide-react';
+import { type GameSlug } from '@budget/shared';
+import { ArrowLeft, ChevronRight } from 'lucide-react';
 import { Suspense } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { GAME_MODULES, getGameModule } from '../games/registry';
+import { useGamesAttentionQuery } from '../hooks/useGamesAttention';
 
 function GameSkeleton() {
   return (
@@ -15,6 +17,8 @@ function GameSkeleton() {
 export function GamesPage() {
   const { gameId } = useParams<{ gameId?: string }>();
   const activeModule = getGameModule(gameId);
+  const attentionQuery = useGamesAttentionQuery(!activeModule);
+  const byGame = attentionQuery.data?.byGame;
 
   if (gameId && activeModule) {
     const GameComponent = activeModule.Component;
@@ -41,13 +45,14 @@ export function GamesPage() {
       <div>
         <h1 className="text-lg font-semibold text-text">Мини-игры</h1>
         <p className="text-xs text-text-muted">
-          Небольшие игры для двоих — загружаются отдельно и не замедляют бюджет
+          Игры для двоих — каждая загружается отдельно и не замедляет бюджет
         </p>
       </div>
 
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
         {GAME_MODULES.map((game) => {
           const Icon = game.icon;
+          const badge = byGame?.[game.id as GameSlug] ?? 0;
           return (
             <Link
               key={game.id}
@@ -56,13 +61,18 @@ export function GamesPage() {
             >
               <div className="flex min-w-0 items-center gap-3.5">
                 <span
-                  className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl text-white"
+                  className="relative flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl text-white"
                   style={{ backgroundColor: game.accentColor }}
                 >
                   <Icon className="h-6 w-6" />
+                  {badge > 0 ? (
+                    <span className="absolute -right-1 -top-1 flex h-5 min-w-[20px] items-center justify-center rounded-full bg-expense px-1 text-[10px] font-bold text-white shadow">
+                      {badge}
+                    </span>
+                  ) : null}
                 </span>
                 <div className="min-w-0">
-                  <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-1.5">
                     <span className="truncate text-base font-semibold text-text">{game.title}</span>
                     <span className="shrink-0 rounded-md bg-surface-subtle px-1.5 py-0.5 text-[11px] font-medium text-text-muted">
                       {game.playersLabel}
@@ -75,19 +85,6 @@ export function GamesPage() {
             </Link>
           );
         })}
-
-        {/* Modular placeholder card showing how future games plug in */}
-        <div className="flex items-center gap-3.5 rounded-2xl border border-dashed border-border bg-bg/60 p-4">
-          <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-surface-subtle text-text-muted">
-            <Gamepad2 className="h-6 w-6" />
-          </span>
-          <div className="min-w-0">
-            <div className="text-sm font-medium text-text-secondary">Скоро новые игры</div>
-            <p className="mt-0.5 text-xs text-text-muted">
-              Каталог модульный — новые игры подключаются отдельными плагинами.
-            </p>
-          </div>
-        </div>
       </div>
     </div>
   );

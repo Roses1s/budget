@@ -128,7 +128,9 @@ test.describe('Tanya & Vanya PWA — End-to-End', () => {
     expect(sharedOptionValue).toBeTruthy();
     await accountSelect.selectOption(sharedOptionValue!);
 
-    await page.getByRole('button', { name: /Сохранить/i }).click();
+    const saveTxBtn = page.getByRole('button', { name: /Сохранить/i });
+    await saveTxBtn.click();
+    await expect(saveTxBtn).toBeHidden();
 
     await page.goto('/transactions');
     await expect(page.getByText(/1[\s\u00A0\u202F]234,50[\s\u00A0\u202F]₽/).first()).toBeVisible();
@@ -258,6 +260,35 @@ test.describe('Tanya & Vanya PWA — End-to-End', () => {
     await page.locator('#buy-amount').fill('25000');
     await page.getByRole('button', { name: 'Добавить в обсуждение' }).click();
     await expect(page.getByText(buyTitle)).toBeVisible();
+    await assertNoHorizontalOverflow(page);
+
+    // 10. Wave 4 Mini-Games: Wordle («5 букв»), Gomoku («5 в ряд»), Couple Quiz
+    await page.goto('/games');
+    await expect(page.getByText('5 букв')).toBeVisible();
+    await expect(page.getByText('5 в ряд')).toBeVisible();
+    await expect(page.getByText('Как хорошо ты меня знаешь')).toBeVisible();
+    await assertNoHorizontalOverflow(page);
+
+    // Wordle daily word
+    await page.goto('/games/wordle');
+    await page.getByRole('button', { name: 'Слово дня' }).click();
+    await expect(page.getByText(/Слово дня \(/i)).toBeVisible();
+    await assertNoHorizontalOverflow(page);
+
+    // Gomoku vs bot
+    await page.goto('/games/gomoku');
+    await page.getByRole('button', { name: 'Против бота' }).click();
+    await expect(page.getByText('Ваш ход')).toBeVisible();
+    await assertNoHorizontalOverflow(page);
+
+    // Couple Quiz builder
+    await page.goto('/games/quiz');
+    await page
+      .getByRole('button', { name: /Создать раунд|Собрать раунд/i })
+      .first()
+      .click();
+    await page.getByRole('button', { name: 'Отправить викторину партнёру' }).click();
+    await expect(page.getByText(/Ждём, пока/i)).toBeVisible();
     await assertNoHorizontalOverflow(page);
   });
 });

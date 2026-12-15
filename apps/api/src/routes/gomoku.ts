@@ -1,0 +1,337 @@
+import {
+  checkGomokuWin,
+  chooseGomokuBotMove,
+  createEmptyGomokuBoard,
+  createGomokuMatchSchema,
+  gomokuMoveSchema,
+  isGomokuBoardFull,
+  type GomokuCell,
+  type GomokuCoord,
+  type GomokuDifficulty,
+  type GomokuListResponse,
+  type GomokuMatchDto,
+  type GomokuMode,
+  type GomokuStatus,
+} from '@budget/shared';
+import { and, desc, eq, ne, or } from 'drizzle-orm';
+import { type FastifyInstance } from 'fastify';
+import { z } from 'zod';
+import { type AppDb } from '../db/index.js';
+import { gameMatches, users, type GameMatchRow, type UserRow } from '../db/schema.js';
+import { type AppEnv } from '../env.js';
+import { generateId } from '../lib/crypto.js';
+import { HttpError } from '../lib/errors.js';
+import { createRequireAuth } from '../plugins/auth.js';
+import { type RealtimeHub } from '../realtime/hub.js';
+
+const GAME_ID = 'gomoku';
+const idParamSchema = z.object({ id: z.string().min(1) });
+
+interface GomokuInternalState {
+  board: GomokuCell[][];
+  botDifficulty: GomokuDifficulty | null;
+  moveCount: number;
+  lastMove: GomokuCoord | null;
+  winningLine: GomokuCoord[] | null;
+  winnerSymbol: 1 | 2 | null;
+  isDraw: boolean;
+}
+
+function parseState(raw: string): GomokuInternalState {
+  return JSON.parse(raw) as GomokuInternalState;
+}
+
+function loadUsersMap(db: AppDb): Map<string, UserRow> {
+  const map = new Map<string, UserRow>();
+  for (const u of db.select().from(users).all()) {
+    map.set(u.id, u);
+  }
+  return map;
+}
+
+function resolveWinnerUserId(row: GameMatchRow): string | null {
+  if (row.winnerRole === 'p1') return row.player1Id;
+  if (row.winnerRole === 'p2') return row.player2Id;
+  return null;
+}
+
+function toGomokuDto(
+  row: GameMatchRow,
+  viewerId: string,
+  usersMap: Map<string, UserRow>,
+): GomokuMatchDto {
+  const state = parseState(row.stateJson);
+  const myRole: 'p1' | 'p2' = row.player1Id === viewerId ? 'p1' : 'p2';
+  const mySymbol: 1 | 2 = myRole === 'p1' ? 1 : 2;
+  const opponentId = row.mode === 'pvp' ? (myRole === 'p1' ? row.player2Id : row.player1Id) : null;
+  const opponentName =
+    row.mode === 'bot' ? 'Бот' : opponentId ? (usersMap.get(opponentId)?.name ?? null) : null;
+
+  return {
+    id: row.id,
+    mode: row.mode as GomokuMode,
+    botDifficulty: state.botDifficulty,
+    status: row.status as GomokuStatus,
+    mySymbol,
+    opponentName,
+    isMyTurn: row.status === 'playing' && row.turnPlayer === myRole,
+    board: state.board,
+    moveCount: state.moveCount,
+    lastMove: state.lastMove,
+    winningLine: state.winningLine,
+    winnerId: resolveWinnerUserId(row),
+    winnerSymbol: state.winnerSymbol,
+    isDraw: state.isDraw,
+    createdAt: row.createdAt,
+    updatedAt: row.updatedAt,
+    finishedAt: row.finishedAt,
+  };
+}
+
+function getParticipantMatch(db: AppDb, matchId: string, userId: string): GameMatchRow {
+  const row = db
+    .select()
+    .from(gameMatches)
+    .where(and(eq(gameMatches.id, matchId), eq(gameMatches.gameId, GAME_ID)))
+    .get();
+  if (!row) {
+    throw new HttpError(404, 'Партия не найдена');
+  }
+  if (row.player1Id !== userId && row.player2Id !== userId) {
+    throw new HttpError(403, 'Нет доступа к этой партии');
+  }
+  return row;
+}
+
+export function registerGomokuRoutes(
+  app: FastifyInstance,
+  deps: { db: AppDb; env: AppEnv; hub?: RealtimeHub; now?: () => number },
+): void {
+  const { db, env, hub } = deps;
+  const now = deps.now ?? (() => Date.now());
+  const requireAuth = createRequireAuth(db, env, now);
+
+  app.get('/api/games/gomoku/matches', { preHandler: [requireAuth] }, async (request) => {
+    const userId = request.currentUser.id;
+    const usersMap = loadUsersMap(db);
+
+    const rows = db
+      .select()
+      .from(gameMatches)
+      .where(
+        and(
+          eq(gameMatches.gameId, GAME_ID),
+          or(eq(gameMatches.player1Id, userId), eq(gameMatches.player2Id, userId)),
+        ),
+      )
+      .orderBy(desc(gameMatches.updatedAt))
+      .all();
+
+    const activeMatches: GomokuMatchDto[] = [];
+    const recentMatches: GomokuMatchDto[] = [];
+    let played = 0;
+    let wins = 0;
+    let pvpWins = 0;
+
+    for (const row of rows) {
+      const dto = toGomokuDto(row, userId, usersMap);
+      if (row.status === 'playing') {
+        activeMatches.push(dto);
+      } else {
+        if (recentMatches.length < 12) {
+          recentMatches.push(dto);
+        }
+        if (row.status === 'finished') {
+          played += 1;
+          if (dto.winnerId === userId) {
+            wins += 1;
+            if (row.mode === 'pvp') pvpWins += 1;
+          }
+        }
+      }
+    }
+
+    const pendingCount = activeMatches.filter((m) => m.isMyTurn).length;
+
+    const response: GomokuListResponse = {
+      activeMatches,
+      recentMatches,
+      pendingCount,
+      stats: { played, wins, pvpWins },
+    };
+    return response;
+  });
+
+  app.get('/api/games/gomoku/matches/:id', { preHandler: [requireAuth] }, async (request) => {
+    const { id } = idParamSchema.parse(request.params);
+    const row = getParticipantMatch(db, id, request.currentUser.id);
+    const usersMap = loadUsersMap(db);
+    return { match: toGomokuDto(row, request.currentUser.id, usersMap) };
+  });
+
+  app.post('/api/games/gomoku/matches', { preHandler: [requireAuth] }, async (request, reply) => {
+    const input = createGomokuMatchSchema.parse(request.body);
+    const userId = request.currentUser.id;
+    const ts = now();
+    const usersMap = loadUsersMap(db);
+
+    let player2Id: string | null = null;
+    if (input.mode === 'pvp') {
+      const partner = db.select().from(users).where(ne(users.id, userId)).get();
+      if (!partner) {
+        throw new HttpError(400, 'Партнёр ещё не создан в приложении');
+      }
+      player2Id = partner.id;
+    }
+
+    const state: GomokuInternalState = {
+      board: createEmptyGomokuBoard(),
+      botDifficulty: input.mode === 'bot' ? input.botDifficulty : null,
+      moveCount: 0,
+      lastMove: null,
+      winningLine: null,
+      winnerSymbol: null,
+      isDraw: false,
+    };
+
+    const id = generateId('gm');
+    db.insert(gameMatches)
+      .values({
+        id,
+        gameId: GAME_ID,
+        mode: input.mode,
+        status: 'playing',
+        player1Id: userId,
+        player2Id,
+        turnPlayer: 'p1',
+        winnerRole: null,
+        stateJson: JSON.stringify(state),
+        createdAt: ts,
+        updatedAt: ts,
+        finishedAt: null,
+      })
+      .run();
+
+    hub?.broadcastSync({ entities: ['games'], actorId: userId });
+
+    const created = db.select().from(gameMatches).where(eq(gameMatches.id, id)).get()!;
+    return reply.code(201).send({ match: toGomokuDto(created, userId, usersMap) });
+  });
+
+  app.post('/api/games/gomoku/matches/:id/move', { preHandler: [requireAuth] }, async (request) => {
+    const { id } = idParamSchema.parse(request.params);
+    const input = gomokuMoveSchema.parse(request.body);
+    const userId = request.currentUser.id;
+    const row = getParticipantMatch(db, id, userId);
+
+    if (row.status !== 'playing') {
+      throw new HttpError(400, 'Партия уже завершена');
+    }
+    const myRole: 'p1' | 'p2' = row.player1Id === userId ? 'p1' : 'p2';
+    if (row.turnPlayer !== myRole) {
+      throw new HttpError(400, 'Сейчас ход соперника');
+    }
+
+    const state = parseState(row.stateJson);
+    if (state.board[input.y]?.[input.x] !== 0) {
+      throw new HttpError(400, 'Эта клетка уже занята');
+    }
+
+    const mySymbol: 1 | 2 = myRole === 'p1' ? 1 : 2;
+    state.board[input.y]![input.x] = mySymbol;
+    state.moveCount += 1;
+    state.lastMove = { x: input.x, y: input.y };
+
+    const ts = now();
+    let nextStatus: GomokuStatus = 'playing';
+    let winnerRole: 'p1' | 'p2' | null = null;
+    let finishedAt: number | null = null;
+    let nextTurn: 'p1' | 'p2' = myRole === 'p1' ? 'p2' : 'p1';
+
+    const myWin = checkGomokuWin(state.board, input.x, input.y, mySymbol);
+    if (myWin) {
+      nextStatus = 'finished';
+      state.winningLine = myWin;
+      state.winnerSymbol = mySymbol;
+      winnerRole = myRole;
+      finishedAt = ts;
+    } else if (isGomokuBoardFull(state.board)) {
+      nextStatus = 'finished';
+      state.isDraw = true;
+      finishedAt = ts;
+    } else if (row.mode === 'bot') {
+      const diff = state.botDifficulty ?? 'medium';
+      const botCoord = chooseGomokuBotMove(state.board, 2, diff);
+      state.board[botCoord.y]![botCoord.x] = 2;
+      state.moveCount += 1;
+      state.lastMove = botCoord;
+
+      const botWin = checkGomokuWin(state.board, botCoord.x, botCoord.y, 2);
+      if (botWin) {
+        nextStatus = 'finished';
+        state.winningLine = botWin;
+        state.winnerSymbol = 2;
+        winnerRole = 'p2'; // Bot
+        finishedAt = ts;
+      } else if (isGomokuBoardFull(state.board)) {
+        nextStatus = 'finished';
+        state.isDraw = true;
+        finishedAt = ts;
+      } else {
+        nextTurn = 'p1';
+      }
+    }
+
+    db.update(gameMatches)
+      .set({
+        status: nextStatus,
+        winnerRole,
+        turnPlayer: nextTurn,
+        stateJson: JSON.stringify(state),
+        updatedAt: ts,
+        finishedAt,
+      })
+      .where(eq(gameMatches.id, id))
+      .run();
+
+    hub?.broadcastSync({
+      entities: nextStatus === 'finished' ? ['games', 'analytics'] : ['games'],
+      actorId: userId,
+    });
+
+    const updated = db.select().from(gameMatches).where(eq(gameMatches.id, id)).get()!;
+    const usersMap = loadUsersMap(db);
+    return { match: toGomokuDto(updated, userId, usersMap) };
+  });
+
+  app.post(
+    '/api/games/gomoku/matches/:id/abandon',
+    { preHandler: [requireAuth] },
+    async (request) => {
+      const { id } = idParamSchema.parse(request.params);
+      const userId = request.currentUser.id;
+      const row = getParticipantMatch(db, id, userId);
+
+      if (row.status === 'finished' || row.status === 'abandoned') {
+        const usersMap = loadUsersMap(db);
+        return { match: toGomokuDto(row, userId, usersMap) };
+      }
+
+      const ts = now();
+      db.update(gameMatches)
+        .set({
+          status: 'abandoned',
+          updatedAt: ts,
+          finishedAt: ts,
+        })
+        .where(eq(gameMatches.id, id))
+        .run();
+
+      hub?.broadcastSync({ entities: ['games'], actorId: userId });
+
+      const updated = db.select().from(gameMatches).where(eq(gameMatches.id, id)).get()!;
+      const usersMap = loadUsersMap(db);
+      return { match: toGomokuDto(updated, userId, usersMap) };
+    },
+  );
+}
