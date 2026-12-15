@@ -23,6 +23,8 @@ import { ConfirmDialog } from './ConfirmDialog';
 export interface TransactionDraft {
   comment?: string;
   categoryHint?: string;
+  categoryId?: string | null;
+  amountKopecks?: number;
 }
 
 interface TransactionFormOverlayProps {
@@ -100,15 +102,22 @@ export function TransactionFormOverlay({
       setComment(transaction.comment);
     } else {
       setType(initialType);
-      setAmountRaw('');
+      setAmountRaw(
+        initialDraft?.amountKopecks ? kopecksToInputString(initialDraft.amountKopecks) : '',
+      );
       setDate(todayIso());
       setAccountId(accounts[0]?.id ?? '');
       setToAccountId('');
       const targetType = initialType === 'income' ? 'income' : 'expense';
-      const hint = initialDraft?.categoryHint?.toLowerCase();
-      const matchedCat = hint
-        ? allCategories.find((c) => c.type === targetType && c.name.toLowerCase().includes(hint))
+      const exactCat = initialDraft?.categoryId
+        ? allCategories.find((c) => c.id === initialDraft.categoryId && c.type === targetType)
         : undefined;
+      const hint = initialDraft?.categoryHint?.toLowerCase();
+      const matchedCat =
+        exactCat ??
+        (hint
+          ? allCategories.find((c) => c.type === targetType && c.name.toLowerCase().includes(hint))
+          : undefined);
       const defaultCat = matchedCat ?? allCategories.find((c) => c.type === targetType);
       setCategoryId(initialType === 'transfer' ? '' : (defaultCat?.id ?? ''));
       setUserId(me?.user.id ?? '');

@@ -163,13 +163,15 @@ test.describe('Tanya & Vanya PWA — End-to-End', () => {
     await page.getByRole('button', { name: 'Записать пополнение' }).click();
     await expect(goalCard.getByText('(15%)')).toBeVisible();
 
-    // 5. Lazy Chart.js Analytics renders canvas charts cleanly
+    // 5. Lazy Chart.js Analytics renders canvas charts & Monthly Wrapped cleanly
     await page.goto('/analytics');
+    await expect(page.getByText(/Итоги месяца/i)).toBeVisible();
     const firstCanvas = page.locator('canvas').first();
     await expect(firstCanvas).toBeVisible();
     const box = await firstCanvas.boundingBox();
     expect(box?.width ?? 0).toBeGreaterThan(100);
     expect(box?.height ?? 0).toBeGreaterThan(100);
+    await assertNoHorizontalOverflow(page);
 
     // 6. Battleship 2.0: edge preset, hard bot, fleet tiers, marks, shot with coords, zero overflow
     await page.goto('/games/battleship');
@@ -236,6 +238,26 @@ test.describe('Tanya & Vanya PWA — End-to-End', () => {
     await page.locator('#coupon-title').fill(couponTitle);
     await page.getByRole('button', { name: 'Подарить купон' }).click();
     await expect(page.getByText(couponTitle)).toBeVisible();
+    await assertNoHorizontalOverflow(page);
+
+    // 9. Finance Wave 3: Monthly Challenges & Planned Purchases ("Хочу купить") on /budget
+    const chalTitle = `Кофе_${suffix}`;
+    const buyTitle = `Пылесос_${suffix}`;
+    await page.goto('/budget');
+    await page.getByRole('tab', { name: /Челленджи/i }).click();
+    await page.getByRole('button', { name: 'Челлендж', exact: true }).click();
+    await page.locator('#chal-title').fill(chalTitle);
+    await page.locator('#chal-target').fill('5000');
+    await page.getByRole('button', { name: 'Запустить челлендж' }).click();
+    await expect(page.getByText(chalTitle)).toBeVisible();
+    await assertNoHorizontalOverflow(page);
+
+    await page.getByRole('tab', { name: /Хочу купить/i }).click();
+    await page.getByRole('button', { name: 'Хочу купить', exact: true }).click();
+    await page.locator('#buy-title').fill(buyTitle);
+    await page.locator('#buy-amount').fill('25000');
+    await page.getByRole('button', { name: 'Добавить в обсуждение' }).click();
+    await expect(page.getByText(buyTitle)).toBeVisible();
     await assertNoHorizontalOverflow(page);
   });
 });

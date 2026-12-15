@@ -7,7 +7,7 @@ import { AUTH_ME_KEY } from './useAuth';
 const ENTITY_TO_QUERY_KEYS: Record<SyncEntity, readonly (readonly string[])[]> = {
   accounts: [['accounts']],
   categories: [['categories']],
-  transactions: [['transactions']],
+  transactions: [['transactions'], ['challenges']],
   overview: [['overview']],
   budgets: [['budgets']],
   goals: [['goals']],
@@ -15,6 +15,8 @@ const ENTITY_TO_QUERY_KEYS: Record<SyncEntity, readonly (readonly string[])[]> =
   profile: [AUTH_ME_KEY],
   games: [['games']],
   together: [['together']],
+  challenges: [['challenges']],
+  purchases: [['purchases']],
 };
 
 /**
@@ -201,6 +203,8 @@ export function useRealtimeSync(enabled: boolean): void {
         void qc.invalidateQueries({ queryKey: ['analytics'] });
         void qc.invalidateQueries({ queryKey: ['games'] });
         void qc.invalidateQueries({ queryKey: ['together'] });
+        void qc.invalidateQueries({ queryKey: ['challenges'] });
+        void qc.invalidateQueries({ queryKey: ['purchases'] });
       }
     };
 

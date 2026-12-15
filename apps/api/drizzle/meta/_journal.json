@@ -36,6 +36,13 @@
       "when": 1797336785714,
       "tag": "0004_together_wave2",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "6",
+      "when": 1797337796074,
+      "tag": "0005_finance_wave3",
+      "breakpoints": true
     }
   ]
 }

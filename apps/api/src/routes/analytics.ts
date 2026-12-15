@@ -3,14 +3,23 @@ import {
   type AnalyticsCategoryItem,
   type AnalyticsMonthlyPoint,
   type AnalyticsResponse,
+  type MonthlyWrappedDto,
 } from '@budget/shared';
 import { and, desc, eq, gte, inArray, lte, or, sql } from 'drizzle-orm';
 import { type FastifyInstance } from 'fastify';
 import { type AppDb } from '../db/index.js';
-import { accounts, categories, transactions } from '../db/schema.js';
+import { accounts, categories, gameMatches, transactions, users } from '../db/schema.js';
 import { type AppEnv } from '../env.js';
-import { currentMoscowMonth, getMonthDateRange, lastNMonths, shiftMonth } from '../lib/date.js';
+import {
+  currentMoscowDate,
+  currentMoscowMonth,
+  getMonthDateRange,
+  getMonthTimestampRange,
+  lastNMonths,
+  shiftMonth,
+} from '../lib/date.js';
 import { createRequireAuth } from '../plugins/auth.js';
+import { loadMonthlyChallenges } from './finance-plus.js';
 
 export function registerAnalyticsRoutes(
   app: FastifyInstance,
@@ -181,6 +190,129 @@ export function registerAnalyticsRoutes(
       };
     });
 
+    // 4. Monthly Wrapped summary (respecting Decision 1A accountAccessCondition)
+    const activityRows = db
+      .select({
+        userId: transactions.userId,
+        userName: users.name,
+        avatarColor: users.avatarColor,
+        count: sql<number>`count(*)`,
+      })
+      .from(transactions)
+      .innerJoin(accounts, eq(transactions.accountId, accounts.id))
+      .innerJoin(users, eq(transactions.userId, users.id))
+      .where(
+        and(
+          inArray(transactions.type, ['income', 'expense']),
+          gte(transactions.date, from),
+          lte(transactions.date, to),
+          accountAccessCondition,
+        ),
+      )
+      .groupBy(transactions.userId, users.name, users.avatarColor)
+      .orderBy(desc(sql`count(*)`))
+      .all();
+
+    const activityByUser = activityRows.map((r) => ({
+      userId: r.userId,
+      userName: r.userName,
+      avatarColor: r.avatarColor,
+      transactionsCount: Number(r.count),
+    }));
+    const totalTransactions = activityByUser.reduce((sum, a) => sum + a.transactionsCount, 0);
+
+    const biggestRow = db
+      .select({
+        amount: transactions.amount,
+        date: transactions.date,
+        comment: transactions.comment,
+        categoryName: categories.name,
+      })
+      .from(transactions)
+      .innerJoin(accounts, eq(transactions.accountId, accounts.id))
+      .leftJoin(categories, eq(transactions.categoryId, categories.id))
+      .where(
+        and(
+          eq(transactions.type, 'expense'),
+          gte(transactions.date, from),
+          lte(transactions.date, to),
+          accountAccessCondition,
+        ),
+      )
+      .orderBy(desc(transactions.amount), desc(transactions.createdAt))
+      .limit(1)
+      .get();
+
+    const challengesRes = loadMonthlyChallenges(db, month, currentMoscowDate(now()));
+    const challengesSummary = {
+      total: challengesRes.items.length,
+      onTrack: challengesRes.items.filter((c) => c.status !== 'over').length,
+      exceeded: challengesRes.items.filter((c) => c.status === 'over').length,
+    };
+
+    const { startMs, endMs } = getMonthTimestampRange(month);
+    const finishedMatches = db
+      .select({
+        mode: gameMatches.mode,
+        player1Id: gameMatches.player1Id,
+        player2Id: gameMatches.player2Id,
+        winnerRole: gameMatches.winnerRole,
+      })
+      .from(gameMatches)
+      .where(
+        and(
+          eq(gameMatches.status, 'finished'),
+          gte(gameMatches.finishedAt, startMs),
+          lte(gameMatches.finishedAt, endMs),
+        ),
+      )
+      .all();
+
+    const allUsers = db.select({ id: users.id, name: users.name }).from(users).all();
+    const userWinsMap = new Map<string, number>();
+    for (const u of allUsers) userWinsMap.set(u.id, 0);
+
+    let pvpFinished = 0;
+    let botWins = 0;
+    for (const m of finishedMatches) {
+      if (m.mode === 'pvp') pvpFinished += 1;
+      if (m.winnerRole === 'p1') {
+        userWinsMap.set(m.player1Id, (userWinsMap.get(m.player1Id) ?? 0) + 1);
+      } else if (m.winnerRole === 'p2') {
+        if (m.player2Id) {
+          userWinsMap.set(m.player2Id, (userWinsMap.get(m.player2Id) ?? 0) + 1);
+        } else {
+          botWins += 1;
+        }
+      }
+    }
+
+    const winsByUser = allUsers
+      .map((u) => ({ userId: u.id, userName: u.name, wins: userWinsMap.get(u.id) ?? 0 }))
+      .sort((a, b) => b.wins - a.wins);
+
+    const wrapped: MonthlyWrappedDto = {
+      month,
+      totalTransactions,
+      topCategories: expensesByCategory.slice(0, 3),
+      activityByUser,
+      biggestExpense: biggestRow
+        ? {
+            categoryName: biggestRow.categoryName ?? 'Без категории',
+            amount: biggestRow.amount,
+            date: biggestRow.date,
+            comment: biggestRow.comment,
+          }
+        : null,
+      challenges: challengesSummary,
+      games: {
+        totalFinished: finishedMatches.length,
+        pvpFinished,
+        winsByUser,
+        botWins,
+      },
+    };
+
     const response: AnalyticsResponse = {
       month,
       scope,
@@ -193,6 +325,7 @@ export function registerAnalyticsRoutes(
       expensesByCategory,
       incomesByCategory,
       monthlyDynamics,
+      wrapped,
     };
 
     return response;

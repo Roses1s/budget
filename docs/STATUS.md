@@ -2,13 +2,13 @@
 
 ## Сейчас
 
-- **Статус:** стабильный релиз в продакшене (`v1.4.0`, `/api/health` → `{"status":"ok","version":"1.4.0","stage":"mvp"}`).
+- **Статус:** стабильный релиз в продакшене (`v1.5.0`, `/api/health` → `{"status":"ok","version":"1.5.0","stage":"mvp"}`).
 - **Актуальная рабочая ветка:** `arena/b3cf3be5-budget` (в `main` ничего не вливается; автодеплой работает с любой ветки `arena/**`).
 - **Домен:** `https://tanyavanya.ru` (оба пользователя созданы, приложение проверено и работает на Samsung Galaxy A55 и iPhone 11).
 - **Последняя проверенная сборка:**
   - Начальный JS-бандл: **162,25 КБ gzip** (`<= 200 КБ` лимит), CSS: **6,24 КБ gzip**.
-  - Ленивые чанки: `AnalyticsPage` (Chart.js) **63,86 КБ**, `GamesPage` **1,87 КБ**, `BattleshipGame` **7,99 КБ** gzip.
-  - Автотесты: **22/22 Vitest** (`@budget/shared` 6, `@budget/web` 2, `@budget/api` 14) + **6/6 Playwright E2E** (`iphone-11` WebKit `414×896`, `android-a55` Chromium `412×915` + `360/390/414 px`, `desktop` Chromium `1280×720`).
+  - Ленивые чанки: `AnalyticsPage` (Chart.js + мини-Wrapped) **64,98 КБ**, `TogetherPage` **13,29 КБ**, `GamesPage` **1,15 КБ**, `BattleshipGame` **14,35 КБ** gzip.
+  - Автотесты: **43/43 Vitest** (`@budget/shared` 17, `@budget/web` 2, `@budget/api` 24) + **6/6 Playwright E2E** (`iphone-11` WebKit `414×896`, `android-a55` Chromium `412×915` + `360/390/414 px`, `desktop` Chromium `1280×720`).
 
 ### Реализованные модули
 
@@ -19,20 +19,21 @@
 | Счета (общие и личные `1A`, архив, переводы)                                                                             | Готово | `apps/api/src/routes/accounts.ts`, `apps/web/src/pages/AccountsPage.tsx`                                                                                 |
 | Категории (дефолты РФ + кастомные с Lucide-иконкой и цветом)                                                             | Готово | `apps/api/src/routes/categories.ts`, `apps/web/src/pages/CategoriesPage.tsx`                                                                             |
 | Операции (расход/доход/перевод, пагинация 50, поиск с `ru_lower`, фильтры) и Обзор                                       | Готово | `apps/api/src/routes/transactions.ts`, `apps/web/src/pages/{OverviewPage,TransactionsPage}.tsx`                                                          |
-| Месячные бюджеты (прогресс `<80%` / `80–100%` / `>100%`)                                                                 | Готово | `apps/api/src/routes/budgets.ts`, `apps/web/src/pages/BudgetPage.tsx`                                                                                    |
+| Месячные бюджеты, Челленджи месяца и «Хочу купить» (согласование покупок, прогресс `<80%` / `80–100%` / `>100%`)         | Готово | `apps/api/src/routes/{budgets,finance-plus}.ts`, `apps/web/src/pages/BudgetPage.tsx`, `apps/web/src/components/budget/`                                  |
 | Цели накоплений (`2A`, взносы/снятия с автором, архив)                                                                   | Готово | `apps/api/src/routes/goals.ts`, `apps/web/src/pages/GoalsPage.tsx`                                                                                       |
-| Аналитика (ленивый Chart.js: доходы vs расходы, структура по категориям, динамика 6 мес.)                                | Готово | `apps/api/src/routes/analytics.ts`, `apps/web/src/pages/AnalyticsPage.tsx`                                                                               |
+| Аналитика + «Итоги месяца · Мини-Wrapped» (ленивый Chart.js, топ-3 категории, активность пары, челленджи, счёт игр)      | Готово | `apps/api/src/routes/analytics.ts`, `apps/web/src/pages/AnalyticsPage.tsx`                                                                               |
 | Realtime `/api/ws` (presence, авто-реконнект после сна iOS, `invalidateQueries`)                                         | Готово | `apps/api/src/realtime/hub.ts`, `apps/web/src/hooks/useRealtimeSync.ts`                                                                                  |
 | Каталог мини-игр (`GameModule`, `3A`) + «Морской бой 2.0» (бот easy/medium/hard, Залп, SVG-корабли, PvP)                 | Готово | `packages/shared/src/games/battleship.ts`, `apps/api/src/routes/battleship.ts`, `apps/web/src/games/`                                                    |
 | «Мы вдвоём» — Волны 1–2 (Записка, Покупки, Даты, Вишлист с тайной бронью, Идеи + Рулетка, Купоны, виджет на Обзоре)      | Готово | `packages/shared/src/schemas/together.ts`, `apps/api/src/routes/together.ts`, `apps/web/src/pages/TogetherPage.tsx`, `apps/web/src/components/together/` |
 
-### Миграции SQLite (Drizzle, 16 таблиц)
+### Миграции SQLite (Drizzle, 19 таблиц)
 
 - `apps/api/drizzle/0000_core.sql` — `users`, `sessions`, `accounts`, `categories`, `transactions`.
 - `apps/api/drizzle/0001_budgets_goals.sql` — `budgets`, `goals`, `goal_contributions`.
 - `apps/api/drizzle/0002_games.sql` — `game_matches`.
 - `apps/api/drizzle/0003_together.sql` — `fridge_notes`, `shopping_items`, `important_dates`.
 - `apps/api/drizzle/0004_together_wave2.sql` — `wishlist_items`, `idea_items`, `idea_votes`, `coupons`.
+- `apps/api/drizzle/0005_finance_wave3.sql` — `planned_purchases`, `planned_purchase_votes`, `monthly_challenges`.
 
 ## Сервер и команды для владельца
 

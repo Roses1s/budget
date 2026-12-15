@@ -322,6 +322,62 @@ export const coupons = sqliteTable(
   ],
 );
 
+export const plannedPurchases = sqliteTable(
+  'planned_purchases',
+  {
+    id: text('id').primaryKey(),
+    title: text('title').notNull(),
+    amountKopecks: integer('amount_kopecks').notNull(),
+    note: text('note').notNull().default(''),
+    categoryId: text('category_id').references(() => categories.id, { onDelete: 'set null' }),
+    status: text('status', { enum: ['discussing', 'approved', 'bought', 'declined'] })
+      .notNull()
+      .default('discussing'),
+    proposedById: text('proposed_by_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'restrict' }),
+    createdAt: integer('created_at').notNull(),
+    updatedAt: integer('updated_at').notNull(),
+  },
+  (table) => [index('idx_planned_purchases_status_created').on(table.status, table.createdAt)],
+);
+
+export const plannedPurchaseVotes = sqliteTable(
+  'planned_purchase_votes',
+  {
+    id: text('id').primaryKey(),
+    purchaseId: text('purchase_id')
+      .notNull()
+      .references(() => plannedPurchases.id, { onDelete: 'cascade' }),
+    userId: text('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'restrict' }),
+    vote: text('vote', { enum: ['yes', 'think'] }).notNull(),
+    updatedAt: integer('updated_at').notNull(),
+  },
+  (table) => [uniqueIndex('uq_planned_purchase_votes_user').on(table.purchaseId, table.userId)],
+);
+
+export const monthlyChallenges = sqliteTable(
+  'monthly_challenges',
+  {
+    id: text('id').primaryKey(),
+    month: text('month').notNull(), // YYYY-MM
+    title: text('title').notNull(),
+    kind: text('kind', {
+      enum: ['category_limit', 'total_expense_limit', 'savings_target'],
+    }).notNull(),
+    categoryId: text('category_id').references(() => categories.id, { onDelete: 'set null' }),
+    targetAmount: integer('target_amount').notNull(), // integer kopecks > 0
+    createdById: text('created_by_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'restrict' }),
+    createdAt: integer('created_at').notNull(),
+    updatedAt: integer('updated_at').notNull(),
+  },
+  (table) => [index('idx_monthly_challenges_month').on(table.month, table.createdAt)],
+);
+
 export type UserRow = typeof users.$inferSelect;
 export type SessionRow = typeof sessions.$inferSelect;
 export type AccountRow = typeof accounts.$inferSelect;
@@ -338,3 +394,6 @@ export type WishlistItemRow = typeof wishlistItems.$inferSelect;
 export type IdeaItemRow = typeof ideaItems.$inferSelect;
 export type IdeaVoteRow = typeof ideaVotes.$inferSelect;
 export type CouponRow = typeof coupons.$inferSelect;
+export type PlannedPurchaseRow = typeof plannedPurchases.$inferSelect;
+export type PlannedPurchaseVoteRow = typeof plannedPurchaseVotes.$inferSelect;
+export type MonthlyChallengeRow = typeof monthlyChallenges.$inferSelect;

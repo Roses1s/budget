@@ -8,7 +8,9 @@ export type SyncEntity =
   | 'analytics'
   | 'profile'
   | 'games'
-  | 'together';
+  | 'together'
+  | 'challenges'
+  | 'purchases';
 
 export type WsServerMessage =
   | {

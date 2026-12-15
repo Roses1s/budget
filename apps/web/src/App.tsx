@@ -235,7 +235,10 @@ export function App() {
       />
       <Route path="/accounts" element={<AccountsPage />} />
       <Route path="/categories" element={<CategoriesPage />} />
-      <Route path="/budget" element={<BudgetPage />} />
+      <Route
+        path="/budget"
+        element={<BudgetPage onRecordPurchaseExpense={openExpenseWithDraft} />}
+      />
       <Route path="/goals" element={<GoalsPage />} />
       <Route
         path="/analytics"

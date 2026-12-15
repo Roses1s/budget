@@ -11,12 +11,24 @@ import {
   Tooltip,
   type ChartConfiguration,
 } from 'chart.js';
-import { BarChart3, ChevronLeft, ChevronRight, TrendingDown, TrendingUp } from 'lucide-react';
+import {
+  BarChart3,
+  ChevronLeft,
+  ChevronRight,
+  Flame,
+  Gamepad2,
+  Sparkles,
+  TrendingDown,
+  TrendingUp,
+  Users,
+} from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { useAnalyticsQuery } from '../hooks/useStage4Data';
 import {
   currentMonthIso,
   formatRuMonthTitle,
+  formatRuShortDate,
   formatRuShortMonth,
   shiftMonthIso,
 } from '../lib/date';
@@ -395,6 +407,166 @@ export function AnalyticsPage() {
               </div>
             </div>
           </div>
+
+          {/* Monthly Wrapped Card (Итоги месяца для двоих) */}
+          <section className="rounded-2xl border border-accent/35 bg-surface p-4 sm:p-5">
+            <div className="mb-3.5 flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-accent-soft text-accent">
+                  <Sparkles className="h-4 w-4" />
+                </span>
+                <div>
+                  <h2 className="text-sm font-semibold text-text">
+                    Итоги месяца · {formatRuMonthTitle(month)}
+                  </h2>
+                  <p className="text-xs text-text-muted">
+                    Всего операций: {data.wrapped.totalTransactions}
+                    {data.netAmount > 0
+                      ? ` · сэкономили ${formatMoney(data.netAmount, { hideZeroKopecks: true })}`
+                      : ''}
+                  </p>
+                </div>
+              </div>
+              {data.monthIncome > 0 && data.netAmount > 0 ? (
+                <span className="rounded-full bg-income-soft px-2.5 py-1 text-xs font-semibold text-income tabular-nums">
+                  +{data.savingsRate}% в копилку
+                </span>
+              ) : null}
+            </div>
+
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              {/* Top-3 categories */}
+              <div className="rounded-xl border border-border bg-bg/60 p-3.5">
+                <div className="mb-2 text-xs font-semibold text-text-secondary">
+                  Топ-3 категории расходов
+                </div>
+                {data.wrapped.topCategories.length === 0 ? (
+                  <p className="text-xs text-text-muted">Расходов за этот месяц ещё нет</p>
+                ) : (
+                  <div className="space-y-2">
+                    {data.wrapped.topCategories.map((cat, idx) => (
+                      <div
+                        key={cat.categoryId ?? cat.name}
+                        className="flex items-center justify-between gap-2 text-xs"
+                      >
+                        <div className="flex min-w-0 items-center gap-2">
+                          <span className="w-4 shrink-0 font-semibold text-text-muted tabular-nums">
+                            {idx + 1}.
+                          </span>
+                          <span
+                            className="flex h-6 w-6 shrink-0 items-center justify-center rounded-lg text-white"
+                            style={{ backgroundColor: cat.color }}
+                          >
+                            <CategoryIcon name={cat.icon} className="h-3.5 w-3.5" />
+                          </span>
+                          <span className="truncate font-medium text-text">{cat.name}</span>
+                        </div>
+                        <span className="shrink-0 font-semibold text-text tabular-nums">
+                          {formatMoney(cat.totalAmount, { hideZeroKopecks: true })}{' '}
+                          <span className="font-normal text-text-muted">({cat.sharePercent}%)</span>
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              {/* Couple activity & biggest expense */}
+              <div className="rounded-xl border border-border bg-bg/60 p-3.5">
+                <div className="mb-2 flex items-center gap-1.5 text-xs font-semibold text-text-secondary">
+                  <Users className="h-3.5 w-3.5 text-accent" />
+                  <span>Активность и крупная трата</span>
+                </div>
+                {data.wrapped.activityByUser.length === 0 ? (
+                  <p className="text-xs text-text-muted">Операций за месяц пока нет</p>
+                ) : (
+                  <div className="space-y-2">
+                    <div className="flex flex-wrap gap-2">
+                      {data.wrapped.activityByUser.map((u) => (
+                        <span
+                          key={u.userId}
+                          className="inline-flex items-center gap-1.5 rounded-full border border-border bg-surface px-2.5 py-1 text-xs font-medium text-text"
+                        >
+                          <span
+                            className="h-2.5 w-2.5 rounded-full"
+                            style={{ backgroundColor: u.avatarColor }}
+                          />
+                          <span>{u.userName}:</span>
+                          <span className="font-semibold tabular-nums">{u.transactionsCount}</span>
+                        </span>
+                      ))}
+                    </div>
+                    {data.wrapped.biggestExpense ? (
+                      <div className="rounded-lg bg-surface px-2.5 py-1.5 text-xs text-text-secondary">
+                        Самая крупная трата:{' '}
+                        <span className="font-semibold text-text tabular-nums">
+                          {formatMoney(data.wrapped.biggestExpense.amount, {
+                            hideZeroKopecks: true,
+                          })}
+                        </span>{' '}
+                        ({data.wrapped.biggestExpense.categoryName}
+                        {data.wrapped.biggestExpense.comment
+                          ? ` · ${data.wrapped.biggestExpense.comment}`
+                          : ''}
+                        , {formatRuShortDate(data.wrapped.biggestExpense.date)})
+                      </div>
+                    ) : null}
+                  </div>
+                )}
+              </div>
+
+              {/* Challenges summary */}
+              <div className="flex items-center justify-between gap-3 rounded-xl border border-border bg-bg/60 p-3.5">
+                <div className="min-w-0">
+                  <div className="flex items-center gap-1.5 text-xs font-semibold text-text-secondary">
+                    <Flame className="h-3.5 w-3.5 text-warning" />
+                    <span>Челленджи месяца</span>
+                  </div>
+                  <p className="mt-1 text-xs text-text-muted">
+                    {data.wrapped.challenges.total === 0
+                      ? 'В этом месяце челленджи не запускались'
+                      : `В графике: ${data.wrapped.challenges.onTrack} из ${data.wrapped.challenges.total}${
+                          data.wrapped.challenges.exceeded > 0
+                            ? ` · превышено: ${data.wrapped.challenges.exceeded}`
+                            : ''
+                        }`}
+                  </p>
+                </div>
+                <Link
+                  to="/budget?tab=challenges"
+                  className="no-select shrink-0 rounded-lg border border-border bg-surface px-2.5 py-1.5 text-xs font-medium text-accent hover:bg-surface-subtle"
+                >
+                  Открыть
+                </Link>
+              </div>
+
+              {/* Mini-games score this month */}
+              <div className="flex items-center justify-between gap-3 rounded-xl border border-border bg-bg/60 p-3.5">
+                <div className="min-w-0">
+                  <div className="flex items-center gap-1.5 text-xs font-semibold text-text-secondary">
+                    <Gamepad2 className="h-3.5 w-3.5 text-accent" />
+                    <span>Игры за месяц</span>
+                  </div>
+                  <p className="mt-1 text-xs text-text-muted">
+                    {data.wrapped.games.totalFinished === 0
+                      ? 'Завершённых партий в этом месяце пока нет'
+                      : data.wrapped.games.winsByUser
+                          .map((u) => `${u.userName}: ${u.wins}`)
+                          .join(' · ') +
+                        (data.wrapped.games.botWins > 0
+                          ? ` · Бот: ${data.wrapped.games.botWins}`
+                          : '')}
+                  </p>
+                </div>
+                <Link
+                  to="/together?tab=games"
+                  className="no-select shrink-0 rounded-lg border border-border bg-surface px-2.5 py-1.5 text-xs font-medium text-accent hover:bg-surface-subtle"
+                >
+                  Играть
+                </Link>
+              </div>
+            </div>
+          </section>
 
           {/* Row: Breakdown + Income vs Expense */}
           <div className="grid grid-cols-1 gap-4 lg:grid-cols-5">

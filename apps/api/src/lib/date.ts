@@ -9,6 +9,29 @@ export function currentMoscowMonth(nowMs: number): string {
   return `${year}-${month}`;
 }
 
+export function currentMoscowDate(nowMs: number): string {
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Europe/Moscow',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).formatToParts(new Date(nowMs));
+  const year = parts.find((p) => p.type === 'year')?.value ?? '2026';
+  const month = parts.find((p) => p.type === 'month')?.value ?? '01';
+  const day = parts.find((p) => p.type === 'day')?.value ?? '01';
+  return `${year}-${month}-${day}`;
+}
+
+export function getMonthTimestampRange(month: string): { startMs: number; endMs: number } {
+  const [yStr, mStr] = month.split('-');
+  const y = Number(yStr);
+  const m = Number(mStr);
+  // Moscow UTC+3 month boundaries
+  const startMs = Date.UTC(y, m - 1, 1, 0, 0, 0) - 3 * 3600 * 1000;
+  const endMs = Date.UTC(y, m, 1, 0, 0, 0) - 3 * 3600 * 1000 - 1;
+  return { startMs, endMs };
+}
+
 export function getMonthDateRange(month: string): { from: string; to: string } {
   const [yStr, mStr] = month.split('-');
   const y = Number(yStr);

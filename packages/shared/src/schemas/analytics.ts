@@ -26,6 +26,43 @@ export interface AnalyticsMonthlyPoint {
   netAmount: number;
 }
 
+export interface WrappedUserActivity {
+  userId: string;
+  userName: string;
+  avatarColor: string;
+  transactionsCount: number;
+}
+
+export interface WrappedBiggestExpense {
+  categoryName: string;
+  amount: number;
+  date: string;
+  comment: string;
+}
+
+export interface WrappedGamesSummary {
+  totalFinished: number;
+  pvpFinished: number;
+  winsByUser: { userId: string; userName: string; wins: number }[];
+  botWins: number;
+}
+
+export interface WrappedChallengesSummary {
+  total: number;
+  onTrack: number;
+  exceeded: number;
+}
+
+export interface MonthlyWrappedDto {
+  month: string;
+  totalTransactions: number;
+  topCategories: AnalyticsCategoryItem[];
+  activityByUser: WrappedUserActivity[];
+  biggestExpense: WrappedBiggestExpense | null;
+  challenges: WrappedChallengesSummary;
+  games: WrappedGamesSummary;
+}
+
 export interface AnalyticsResponse {
   month: string;
   scope: AnalyticsScope;
@@ -38,4 +75,5 @@ export interface AnalyticsResponse {
   expensesByCategory: AnalyticsCategoryItem[];
   incomesByCategory: AnalyticsCategoryItem[];
   monthlyDynamics: AnalyticsMonthlyPoint[];
+  wrapped: MonthlyWrappedDto;
 }
