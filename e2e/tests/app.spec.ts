@@ -271,14 +271,14 @@ test.describe('Tanya & Vanya PWA — End-to-End', () => {
 
     // Wordle daily word
     await page.goto('/games/wordle');
-    await page.getByRole('button', { name: 'Слово дня' }).click();
+    await page.getByRole('button', { name: 'Слово дня', exact: true }).click();
     await expect(page.getByText(/Слово дня \(/i)).toBeVisible();
     await assertNoHorizontalOverflow(page);
 
     // Gomoku vs bot
     await page.goto('/games/gomoku');
-    await page.getByRole('button', { name: 'Против бота' }).click();
-    await expect(page.getByText('Ваш ход')).toBeVisible();
+    await page.getByRole('button', { name: 'Против бота', exact: true }).click();
+    await expect(page.getByText('Ваш ход').first()).toBeVisible();
     await assertNoHorizontalOverflow(page);
 
     // Couple Quiz builder
@@ -287,8 +287,8 @@ test.describe('Tanya & Vanya PWA — End-to-End', () => {
       .getByRole('button', { name: /Создать раунд|Собрать раунд/i })
       .first()
       .click();
-    await page.getByRole('button', { name: 'Отправить викторину партнёру' }).click();
-    await expect(page.getByText(/Ждём, пока/i)).toBeVisible();
+    await page.getByRole('button', { name: 'Отправить викторину партнёру', exact: true }).click();
+    await expect(page.getByText(/Ждём, пока/i).first()).toBeVisible();
     await assertNoHorizontalOverflow(page);
   });
 });
