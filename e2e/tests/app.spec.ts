@@ -58,8 +58,9 @@ test.describe('Tanya & Vanya PWA — End-to-End', () => {
     // Verify AMOLED theme sets true black background (#000000)
     await page.goto('/more');
     await page.getByRole('radio', { name: /AMOLED/i }).click();
-    const bgColor = await page.evaluate(() => getComputedStyle(document.body).backgroundColor);
-    expect(bgColor).toBe('rgb(0, 0, 0)');
+    await expect
+      .poll(() => page.evaluate(() => getComputedStyle(document.body).backgroundColor))
+      .toBe('rgb(0, 0, 0)');
 
     // Restore light theme
     await page.getByRole('radio', { name: /Светлая/i }).click();
