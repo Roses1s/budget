@@ -202,13 +202,6 @@ export function BattleshipGame() {
     }
   }, [match, soundEnabled]);
 
-  // On mobile, smoothly focus opponent board when it becomes our turn (after replay finishes)
-  useEffect(() => {
-    if (match?.status === 'playing' && match.isMyTurn && !botReplay) {
-      setMobileBoardTab('opponent');
-    }
-  }, [match?.status, match?.isMyTurn, botReplay]);
-
   const toggleSound = () => {
     setSoundEnabled((prev) => {
       const next = !prev;
@@ -650,7 +643,7 @@ export function BattleshipGame() {
               </div>
             ) : null}
 
-            {/* Mobile board switcher (<1024px) */}
+            {/* Mobile board switcher (<1024px) — never auto-jumps; shows subtle indicator when it's your turn */}
             <div className="grid grid-cols-2 gap-1 rounded-xl border border-border bg-surface p-1 lg:hidden">
               <button
                 type="button"
@@ -663,6 +656,12 @@ export function BattleshipGame() {
               >
                 <Crosshair className="h-3.5 w-3.5" />
                 <span>Соперник ({match.opponentBoard.shipsAlive})</span>
+                {match.status === 'playing' &&
+                match.isMyTurn &&
+                !botReplay &&
+                mobileBoardTab !== 'opponent' ? (
+                  <span aria-label="Ваш ход" className="h-2 w-2 rounded-full bg-accent" />
+                ) : null}
               </button>
               <button
                 type="button"
