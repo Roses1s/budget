@@ -198,13 +198,15 @@ install_nodejs() {
   local base_url="https://nodejs.org/dist/latest-v${NODE_MAJOR}.x"
   local tmp_dir
   tmp_dir="$(mktemp -d)"
-  trap 'rm -rf "$tmp_dir"' RETURN
 
   curl -fsSL "${base_url}/SHASUMS256.txt" -o "${tmp_dir}/SHASUMS256.txt"
 
   local line tarball expected_sha target_ver
   line="$(grep -E "node-v${NODE_MAJOR}\.[0-9]+\.[0-9]+-linux-${arch}\.tar\.xz$" "${tmp_dir}/SHASUMS256.txt" | head -n1)"
-  [[ -n "$line" ]] || die "Could not find Node.js v${NODE_MAJOR} (${arch}) tarball in SHASUMS256.txt"
+  if [[ -z "$line" ]]; then
+    rm -rf "$tmp_dir"
+    die "Could not find Node.js v${NODE_MAJOR} (${arch}) tarball in SHASUMS256.txt"
+  fi
 
   expected_sha="$(awk '{print $1}' <<< "$line")"
   tarball="$(awk '{print $2}' <<< "$line")"
@@ -233,6 +235,8 @@ install_nodejs() {
   else
     log "Node.js ${current_ver} is already installed."
   fi
+
+  rm -rf "$tmp_dir"
 
   log "Enabling corepack & pnpm..."
   /usr/local/bin/corepack enable --install-directory /usr/local/bin
@@ -280,7 +284,7 @@ setup_app_directories() {
   chmod 750 "${APP_DIR}/backups"
 
   # Bootstrap initial placeholder web & api releases (idempotent: never overwrites deployed releases)
-  if [[ ! -e "${APP_DIR}/web" ]]; then
+  if [[ ! -d "${APP_DIR}/releases/initial/web" ]]; then
     mkdir -p "${APP_DIR}/releases/initial/web"
     cat > "${APP_DIR}/releases/initial/web/index.html" <<'EOF'
 <!doctype html>
@@ -326,13 +330,9 @@ setup_app_directories() {
 </body>
 </html>
 EOF
-    chown -R "${DEPLOY_USER}:${DEPLOY_USER}" "${APP_DIR}/releases/initial/web"
-    chmod -R a+rX "${APP_DIR}/releases/initial"
-    ln -sfn "${APP_DIR}/releases/initial/web" "${APP_DIR}/web"
-    chown -h "${DEPLOY_USER}:${DEPLOY_USER}" "${APP_DIR}/web"
   fi
 
-  if [[ ! -e "${APP_DIR}/api" ]]; then
+  if [[ ! -d "${APP_DIR}/releases/initial/api/dist" ]]; then
     mkdir -p "${APP_DIR}/releases/initial/api/dist"
     cat > "${APP_DIR}/releases/initial/api/dist/index.js" <<'EOF'
 const http = require('node:http');
@@ -355,11 +355,40 @@ server.listen(port, host, () => {
   console.log(`[bootstrap-api] listening on http://${host}:${port}`);
 });
 EOF
-    chown -R "${DEPLOY_USER}:${DEPLOY_USER}" "${APP_DIR}/releases/initial/api"
-    chmod -R a+rX "${APP_DIR}/releases/initial"
-    ln -sfn "${APP_DIR}/releases/initial/api" "${APP_DIR}/api"
-    chown -h "${DEPLOY_USER}:${DEPLOY_USER}" "${APP_DIR}/api"
   fi
+
+  chown -R "${DEPLOY_USER}:${DEPLOY_USER}" "${APP_DIR}/releases/initial"
+  chmod -R a+rX "${APP_DIR}/releases/initial"
+
+  # Atomic release indirection:
+  #   /opt/tanyavanya/web -> /opt/tanyavanya/releases/current/web
+  #   /opt/tanyavanya/api -> /opt/tanyavanya/releases/current/api
+  # This lets 'deploy' flip /opt/tanyavanya/releases/current atomically without write access to /opt/tanyavanya.
+  if [[ ! -L "${APP_DIR}/releases/current" ]]; then
+    ln -sfn "${APP_DIR}/releases/initial" "${APP_DIR}/releases/current"
+    chown -h "${DEPLOY_USER}:${DEPLOY_USER}" "${APP_DIR}/releases/current"
+  fi
+  ln -sfn "${APP_DIR}/releases/current/web" "${APP_DIR}/web"
+  ln -sfn "${APP_DIR}/releases/current/api" "${APP_DIR}/api"
+  chown -h "${DEPLOY_USER}:${DEPLOY_USER}" "${APP_DIR}/web" "${APP_DIR}/api"
+
+  # Root-owned migration helper executed as 'budget' by deploy.sh (no sudoers wildcards)
+  cat > "${APP_DIR}/run-migrate.sh" <<'EOF'
+#!/usr/bin/env bash
+set -euo pipefail
+set -a
+# shellcheck disable=SC1091
+source /opt/tanyavanya/.env
+set +a
+MIGRATE_JS="/opt/tanyavanya/api/dist/db/migrate.js"
+if [[ -f "$MIGRATE_JS" ]]; then
+  exec /usr/local/bin/node "$MIGRATE_JS"
+else
+  echo "[migrate] No migrate.js found yet — skipping."
+fi
+EOF
+  chown root:"${APP_USER}" "${APP_DIR}/run-migrate.sh"
+  chmod 750 "${APP_DIR}/run-migrate.sh"
 
   if [[ ! -f "${APP_DIR}/.env" ]]; then
     cat > "${APP_DIR}/.env" <<'EOF'
@@ -407,6 +436,7 @@ setup_systemd_and_caddy() {
   sudoers_tmp="$(mktemp)"
   cat > "$sudoers_tmp" <<EOF
 ${DEPLOY_USER} ALL=(root) NOPASSWD: /usr/bin/systemctl restart tanyavanya, /usr/bin/systemctl status tanyavanya, /usr/bin/systemctl is-active tanyavanya, /usr/bin/systemctl reload caddy
+${DEPLOY_USER} ALL=(${APP_USER}) NOPASSWD: /opt/tanyavanya/run-migrate.sh
 EOF
   visudo -cf "$sudoers_tmp"
   install -o root -g root -m 440 "$sudoers_tmp" /etc/sudoers.d/deploy-tanyavanya

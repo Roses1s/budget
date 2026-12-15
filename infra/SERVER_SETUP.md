@@ -36,7 +36,7 @@ mkdir "$env:USERPROFILE\.ssh" -Force | Out-Null
 ssh-keygen -t ed25519 -C "tanyavanya-deploy" -f "$env:USERPROFILE\.ssh\tanyavanya_ed25519"
 ```
 
-*(Можно задать passphrase для дополнительной защиты или оставить пустым, нажав Enter.)*
+_(Можно задать passphrase для дополнительной защиты или оставить пустым, нажав Enter.)_
 
 Выведите публичный ключ и скопируйте его целиком (строку вида `ssh-ed25519 AAAA... tanyavanya-deploy`):
 
@@ -126,6 +126,7 @@ sudo bash ~/infra/setup.sh
 ```
 
 Скрипт идемпотентен (безопасно запускать повторно) и выполнит:
+
 1. `apt update && upgrade`, часовой пояс `Europe/Moscow`, установку `curl git ufw fail2ban sqlite3 rsync unattended-upgrades cron build-essential python3`.
 2. Создание системного пользователя `budget` (`nologin`) и добавление `deploy` в группу `budget` (для чтения бэкапов по `scp`).
 3. Swap 2 ГБ (`/swapfile`), `vm.swappiness=10`, лимит `journald` 100 МБ.
@@ -148,6 +149,7 @@ sudo bash ~/infra/setup.sh --harden-ssh
 Скрипт проверит наличие ключа в `/home/deploy/.ssh/authorized_keys`, создаст `/etc/ssh/sshd_config.d/00-hardening.conf` (`PermitRootLogin no`, `PasswordAuthentication no`, `MaxAuthTries 3`), проверит конфиг командой `sshd -t` и только затем перезагрузит `ssh`.
 
 **Не закрывая текущую сессию**, проверьте в новом окне PowerShell:
+
 1. `ssh tanyavanya` — должно пустить по ключу.
 2. `ssh root@193.232.90.237` — должно отказать (`Permission denied (publickey)`).
 
@@ -176,6 +178,7 @@ curl -s -i https://tanyavanya.ru/api/nonexistent
 ```
 
 Критерии успеха:
+
 - `https://tanyavanya.ru` возвращает `HTTP/2 200` (или `HTTP/3 200`) с заголовками `Strict-Transport-Security`, `Content-Security-Policy`, `X-Frame-Options: DENY`.
 - `https://www.tanyavanya.ru` возвращает `301` на `https://tanyavanya.ru/`.
 - `/api/health` возвращает `200` и JSON `{"status":"ok","stage":"bootstrap",...}`.

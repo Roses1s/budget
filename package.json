@@ -1,0 +1,37 @@
+{
+  "name": "tanyavanya-budget",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@10.34.10",
+  "engines": {
+    "node": ">=22.0.0"
+  },
+  "pnpm": {
+    "onlyBuiltDependencies": [
+      "esbuild",
+      "better-sqlite3",
+      "@node-rs/argon2"
+    ]
+  },
+  "scripts": {
+    "dev": "pnpm --parallel --filter @budget/api --filter @budget/web dev",
+    "dev:api": "pnpm --filter @budget/api dev",
+    "dev:web": "pnpm --filter @budget/web dev",
+    "build": "pnpm --filter @budget/shared build && pnpm --filter @budget/api build && pnpm --filter @budget/web build && node scripts/check-csp-hash.mjs",
+    "typecheck": "pnpm -r typecheck",
+    "lint": "eslint .",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "test": "pnpm -r test"
+  },
+  "devDependencies": {
+    "@eslint/js": "^9.22.0",
+    "eslint": "^9.22.0",
+    "eslint-config-prettier": "^10.1.1",
+    "eslint-plugin-react-hooks": "^5.2.0",
+    "globals": "^16.0.0",
+    "prettier": "^3.5.3",
+    "typescript": "^5.8.2",
+    "typescript-eslint": "^8.27.0"
+  }
+}
