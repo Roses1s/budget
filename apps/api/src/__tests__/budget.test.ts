@@ -1,0 +1,373 @@
+import {
+  type AccountDto,
+  type OverviewResponse,
+  type TransactionDto,
+  type TransactionsListResponse,
+} from '@budget/shared';
+import { describe, expect, it } from 'vitest';
+import { createTestHarness } from './test-helpers.js';
+
+describe('Accounts, Privacy (Personal/Shared), Categories, Transactions & Transfers', () => {
+  it('enforces strict privacy for personal accounts across accounts, transactions, and overview', async () => {
+    const h = await createTestHarness(true);
+    try {
+      const vanyaCookie = await h.loginAs('vanya@tanyavanya.ru', 'Password123!');
+      const tanyaCookie = await h.loginAs('tanya@tanyavanya.ru', 'Password456!');
+
+      // Vanya creates 1 shared account + 1 personal account
+      const sharedRes = await h.app.inject({
+        method: 'POST',
+        url: '/api/accounts',
+        headers: { cookie: vanyaCookie },
+        payload: { name: 'Общая карта', type: 'card', initialBalance: 1000000, isPersonal: false },
+      });
+      expect(sharedRes.statusCode).toBe(201);
+      const sharedAcc = sharedRes.json<{ account: AccountDto }>().account;
+
+      const personalRes = await h.app.inject({
+        method: 'POST',
+        url: '/api/accounts',
+        headers: { cookie: vanyaCookie },
+        payload: {
+          name: 'Личная заначка Вани',
+          type: 'savings',
+          initialBalance: 500000,
+          isPersonal: true,
+        },
+      });
+      expect(personalRes.statusCode).toBe(201);
+      const vanyaPersonal = personalRes.json<{ account: AccountDto }>().account;
+
+      // Vanya creates a transaction on his personal account
+      const secretTxRes = await h.app.inject({
+        method: 'POST',
+        url: '/api/transactions',
+        headers: { cookie: vanyaCookie },
+        payload: {
+          type: 'expense',
+          amount: 150000,
+          date: '2026-12-15',
+          accountId: vanyaPersonal.id,
+          categoryId: 'cat_exp_gifts',
+          comment: 'Сюрприз для Тани',
+        },
+      });
+      expect(secretTxRes.statusCode).toBe(201);
+      const secretTx = secretTxRes.json<{ transaction: TransactionDto }>().transaction;
+
+      // Tanya lists accounts: sees shared, does NOT see Vanya's personal account
+      const tanyaAccounts = await h.app.inject({
+        method: 'GET',
+        url: '/api/accounts',
+        headers: { cookie: tanyaCookie },
+      });
+      expect(tanyaAccounts.statusCode).toBe(200);
+      const accIds = tanyaAccounts.json<{ items: AccountDto[] }>().items.map((a) => a.id);
+      expect(accIds).toContain(sharedAcc.id);
+      expect(accIds).not.toContain(vanyaPersonal.id);
+
+      // Tanya CANNOT edit, delete, or add transactions to Vanya's personal account
+      expect(
+        (
+          await h.app.inject({
+            method: 'PATCH',
+            url: `/api/accounts/${vanyaPersonal.id}`,
+            headers: { cookie: tanyaCookie },
+            payload: { name: 'Взлом' },
+          })
+        ).statusCode,
+      ).toBe(404);
+
+      expect(
+        (
+          await h.app.inject({
+            method: 'POST',
+            url: '/api/transactions',
+            headers: { cookie: tanyaCookie },
+            payload: {
+              type: 'expense',
+              amount: 1000,
+              date: '2026-12-15',
+              accountId: vanyaPersonal.id,
+              categoryId: 'cat_exp_groceries',
+            },
+          })
+        ).statusCode,
+      ).toBe(404);
+
+      // Tanya CANNOT edit/delete or see Vanya's personal transaction
+      expect(
+        (
+          await h.app.inject({
+            method: 'DELETE',
+            url: `/api/transactions/${secretTx.id}`,
+            headers: { cookie: tanyaCookie },
+          })
+        ).statusCode,
+      ).toBe(404);
+
+      const tanyaTxs = await h.app.inject({
+        method: 'GET',
+        url: '/api/transactions',
+        headers: { cookie: tanyaCookie },
+      });
+      expect(tanyaTxs.json<TransactionsListResponse>().items).toHaveLength(0);
+
+      // Tanya's overview does NOT include Vanya's personal balance or expense
+      const tanyaOverview = (
+        await h.app.inject({
+          method: 'GET',
+          url: '/api/overview?month=2026-12',
+          headers: { cookie: tanyaCookie },
+        })
+      ).json<OverviewResponse>();
+      expect(tanyaOverview.totalBalance).toBe(1000000);
+      expect(tanyaOverview.personalBalance).toBe(0);
+      expect(tanyaOverview.monthExpense).toBe(0);
+    } finally {
+      await h.close();
+    }
+  });
+
+  it('maintains exact integer kopeck balances across create, edit, delete, and atomic transfers (Decision 1A)', async () => {
+    const h = await createTestHarness(true);
+    try {
+      const cookie = await h.loginAs('vanya@tanyavanya.ru', 'Password123!');
+
+      const createAcc = async (name: string, initialBalance: number, isPersonal = false) => {
+        const res = await h.app.inject({
+          method: 'POST',
+          url: '/api/accounts',
+          headers: { cookie },
+          payload: { name, type: 'card', initialBalance, isPersonal },
+        });
+        return res.json<{ account: AccountDto }>().account;
+      };
+
+      const card = await createAcc('Карта', 100000, false); // 1 000,00 ₽
+      const cash = await createAcc('Наличные', 50000, false); // 500,00 ₽
+      const personal1 = await createAcc('Личный 1', 20000, true);
+      const personal2 = await createAcc('Личный 2', 10000, true);
+
+      const getBalances = async () => {
+        const res = await h.app.inject({
+          method: 'GET',
+          url: '/api/accounts',
+          headers: { cookie },
+        });
+        const map = new Map<string, number>();
+        for (const a of res.json<{ items: AccountDto[] }>().items) {
+          map.set(a.id, a.balance);
+        }
+        return map;
+      };
+
+      // 1) Expense: -1999 kopecks (19,99 ₽) from card
+      const expRes = await h.app.inject({
+        method: 'POST',
+        url: '/api/transactions',
+        headers: { cookie },
+        payload: {
+          type: 'expense',
+          amount: 1999,
+          date: '2026-12-10',
+          accountId: card.id,
+          categoryId: 'cat_exp_groceries',
+          comment: 'Молоко',
+        },
+      });
+      expect(expRes.statusCode).toBe(201);
+      const expTx = expRes.json<{ transaction: TransactionDto }>().transaction;
+      expect((await getBalances()).get(card.id)).toBe(98001);
+
+      // 2) Edit expense: change amount to 2500 and move to cash
+      const editRes = await h.app.inject({
+        method: 'PATCH',
+        url: `/api/transactions/${expTx.id}`,
+        headers: { cookie },
+        payload: { amount: 2500, accountId: cash.id },
+      });
+      expect(editRes.statusCode).toBe(200);
+      let balances = await getBalances();
+      expect(balances.get(card.id)).toBe(100000); // restored!
+      expect(balances.get(cash.id)).toBe(47500); // 50000 - 2500
+
+      // 3) Atomic shared↔shared transfer: 30000 from card to cash
+      const trRes = await h.app.inject({
+        method: 'POST',
+        url: '/api/transactions',
+        headers: { cookie },
+        payload: {
+          type: 'transfer',
+          amount: 30000,
+          date: '2026-12-11',
+          accountId: card.id,
+          toAccountId: cash.id,
+          comment: 'Снятие наличных',
+        },
+      });
+      expect(trRes.statusCode).toBe(201);
+      const trTx = trRes.json<{ transaction: TransactionDto }>().transaction;
+      balances = await getBalances();
+      expect(balances.get(card.id)).toBe(70000);
+      expect(balances.get(cash.id)).toBe(77500);
+
+      // 4) Decision 1A: personal ↔ shared transfer MUST be rejected (400)
+      const forbiddenTransfer = await h.app.inject({
+        method: 'POST',
+        url: '/api/transactions',
+        headers: { cookie },
+        payload: {
+          type: 'transfer',
+          amount: 5000,
+          date: '2026-12-12',
+          accountId: personal1.id,
+          toAccountId: card.id,
+        },
+      });
+      expect(forbiddenTransfer.statusCode).toBe(400);
+
+      // 5) Own personal ↔ own personal transfer is allowed
+      const personalTransfer = await h.app.inject({
+        method: 'POST',
+        url: '/api/transactions',
+        headers: { cookie },
+        payload: {
+          type: 'transfer',
+          amount: 5000,
+          date: '2026-12-12',
+          accountId: personal1.id,
+          toAccountId: personal2.id,
+        },
+      });
+      expect(personalTransfer.statusCode).toBe(201);
+      balances = await getBalances();
+      expect(balances.get(personal1.id)).toBe(15000);
+      expect(balances.get(personal2.id)).toBe(15000);
+
+      // 6) Delete shared transfer -> restores both card and cash accurately
+      const delTr = await h.app.inject({
+        method: 'DELETE',
+        url: `/api/transactions/${trTx.id}`,
+        headers: { cookie },
+      });
+      expect(delTr.statusCode).toBe(204);
+      balances = await getBalances();
+      expect(balances.get(card.id)).toBe(100000);
+      expect(balances.get(cash.id)).toBe(47500);
+
+      // 7) Account with transactions cannot be deleted (409), must be archived
+      const delUsedAcc = await h.app.inject({
+        method: 'DELETE',
+        url: `/api/accounts/${cash.id}`,
+        headers: { cookie },
+      });
+      expect(delUsedAcc.statusCode).toBe(409);
+    } finally {
+      await h.close();
+    }
+  });
+
+  it('supports default RU categories, custom categories, Cyrillic search, filters, and 50-item pagination', async () => {
+    const h = await createTestHarness(true);
+    try {
+      const cookie = await h.loginAs('vanya@tanyavanya.ru', 'Password123!');
+
+      // Default Russian categories exist
+      const catsRes = await h.app.inject({
+        method: 'GET',
+        url: '/api/categories',
+        headers: { cookie },
+      });
+      expect(catsRes.statusCode).toBe(200);
+      const cats = catsRes.json<{ items: Array<{ id: string; name: string }> }>().items;
+      expect(cats.length).toBeGreaterThanOrEqual(15);
+      expect(cats.some((c) => c.name === 'Продукты')).toBe(true);
+      expect(cats.some((c) => c.name === 'Зарплата')).toBe(true);
+
+      // Create custom category
+      const customCatRes = await h.app.inject({
+        method: 'POST',
+        url: '/api/categories',
+        headers: { cookie },
+        payload: { name: 'Кофе', type: 'expense', icon: 'Coffee', color: '#92400e' },
+      });
+      expect(customCatRes.statusCode).toBe(201);
+      const customCatId = customCatRes.json<{ category: { id: string } }>().category.id;
+
+      // Create shared account
+      const acc = (
+        await h.app.inject({
+          method: 'POST',
+          url: '/api/accounts',
+          headers: { cookie },
+          payload: { name: 'Тинькофф', type: 'card', initialBalance: 5000000 },
+        })
+      ).json<{ account: AccountDto }>().account;
+
+      // Insert 55 transactions to test pagination by 50
+      for (let i = 1; i <= 55; i++) {
+        const res = await h.app.inject({
+          method: 'POST',
+          url: '/api/transactions',
+          headers: { cookie },
+          payload: {
+            type: 'expense',
+            amount: 1000 * i,
+            date: i <= 25 ? '2026-12-05' : '2026-12-14',
+            accountId: acc.id,
+            categoryId: i === 55 ? customCatId : 'cat_exp_groceries',
+            comment: i === 55 ? 'Пятёрочка и Капучино' : `Покупка #${i}`,
+          },
+        });
+        expect(res.statusCode).toBe(201);
+      }
+
+      // Page 1: 50 items, hasMore = true
+      const p1 = (
+        await h.app.inject({
+          method: 'GET',
+          url: '/api/transactions?limit=50&offset=0',
+          headers: { cookie },
+        })
+      ).json<TransactionsListResponse>();
+      expect(p1.total).toBe(55);
+      expect(p1.items).toHaveLength(50);
+      expect(p1.hasMore).toBe(true);
+
+      // Page 2: 5 items, hasMore = false
+      const p2 = (
+        await h.app.inject({
+          method: 'GET',
+          url: '/api/transactions?limit=50&offset=50',
+          headers: { cookie },
+        })
+      ).json<TransactionsListResponse>();
+      expect(p2.items).toHaveLength(5);
+      expect(p2.hasMore).toBe(false);
+
+      // Cyrillic case-insensitive search ("пятёрочка" matches "Пятёрочка и Капучино")
+      const searchRes = (
+        await h.app.inject({
+          method: 'GET',
+          url: `/api/transactions?q=${encodeURIComponent('пятёрочка')}`,
+          headers: { cookie },
+        })
+      ).json<TransactionsListResponse>();
+      expect(searchRes.total).toBe(1);
+      expect(searchRes.items[0]?.categoryId).toBe(customCatId);
+
+      // Filter by date range + category
+      const filtered = (
+        await h.app.inject({
+          method: 'GET',
+          url: `/api/transactions?from=2026-12-01&to=2026-12-10&categoryId=cat_exp_groceries`,
+          headers: { cookie },
+        })
+      ).json<TransactionsListResponse>();
+      expect(filtered.total).toBe(25);
+    } finally {
+      await h.close();
+    }
+  });
+});

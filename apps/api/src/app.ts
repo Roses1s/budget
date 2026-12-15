@@ -1,14 +1,29 @@
+import fastifyCookie from '@fastify/cookie';
 import Fastify, { type FastifyInstance } from 'fastify';
+import { ZodError } from 'zod';
+import { type AppDb } from './db/index.js';
 import { type AppEnv } from './env.js';
+import { HttpError } from './lib/errors.js';
+import { LoginRateLimiter } from './lib/rate-limit.js';
+import { registerAccountRoutes } from './routes/accounts.js';
+import { registerAuthRoutes } from './routes/auth.js';
+import { registerCategoryRoutes } from './routes/categories.js';
+import { registerTransactionRoutes } from './routes/transactions.js';
 
 export interface BuildAppOptions {
   env: AppEnv;
+  db: AppDb;
   logger?: boolean;
+  loginRateLimiter?: LoginRateLimiter;
+  now?: () => number;
 }
 
 export function buildApp({
   env,
+  db,
   logger = env.NODE_ENV !== 'test',
+  loginRateLimiter,
+  now = () => Date.now(),
 }: BuildAppOptions): FastifyInstance {
   const app = Fastify({
     logger: logger
@@ -20,14 +35,29 @@ export function buildApp({
     bodyLimit: 1024 * 1024, // 1 MiB
   });
 
+  app.register(fastifyCookie);
+
+  const limiter =
+    loginRateLimiter ??
+    new LoginRateLimiter({
+      maxAttempts: 5,
+      windowMs: 15 * 60 * 1000, // 5 attempts per 15 minutes
+      now,
+    });
+
   app.get('/api/health', async () => {
     return {
       status: 'ok',
-      version: '0.1.0',
-      stage: 'stage-1',
+      version: '0.2.0',
+      stage: 'stage-2',
       time: new Date().toISOString(),
     };
   });
+
+  registerAuthRoutes(app, { db, env, loginRateLimiter: limiter, now });
+  registerAccountRoutes(app, { db, env, now });
+  registerCategoryRoutes(app, { db, env, now });
+  registerTransactionRoutes(app, { db, env, now });
 
   app.setNotFoundHandler(async (_request, reply) => {
     return reply.code(404).send({
@@ -36,7 +66,25 @@ export function buildApp({
   });
 
   app.setErrorHandler(async (error, _request, reply) => {
+    if (error instanceof ZodError) {
+      const firstIssue = error.issues[0];
+      return reply.code(400).send({
+        error: firstIssue?.message ?? 'Некорректные данные запроса',
+        issues: error.issues.map((issue) => ({
+          path: issue.path.join('.'),
+          message: issue.message,
+        })),
+      });
+    }
+
+    if (error instanceof HttpError) {
+      return reply.code(error.statusCode).send({
+        error: error.message,
+      });
+    }
+
     app.log.error(error);
+
     const statusCode =
       typeof error === 'object' &&
       error !== null &&

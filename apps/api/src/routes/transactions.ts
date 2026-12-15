@@ -1,0 +1,603 @@
+import {
+  createTransactionSchema,
+  listTransactionsQuerySchema,
+  updateTransactionSchema,
+  type CreateTransactionInput,
+  type OverviewResponse,
+  type TransactionDto,
+  type TransactionsListResponse,
+} from '@budget/shared';
+import { and, asc, desc, eq, gte, lte, or, sql } from 'drizzle-orm';
+import { alias } from 'drizzle-orm/sqlite-core';
+import { type FastifyInstance } from 'fastify';
+import { z } from 'zod';
+import { type AppDb } from '../db/index.js';
+import {
+  accounts,
+  categories,
+  transactions,
+  users,
+  type AccountRow,
+  type TransactionRow,
+} from '../db/schema.js';
+import { type AppEnv } from '../env.js';
+import { generateId } from '../lib/crypto.js';
+import { HttpError } from '../lib/errors.js';
+import { createRequireAuth } from '../plugins/auth.js';
+import { canAccessAccount, toAccountDto } from './accounts.js';
+
+const idParamSchema = z.object({
+  id: z.string().min(1),
+});
+
+const overviewQuerySchema = z.object({
+  month: z
+    .string()
+    .regex(/^\d{4}-\d{2}$/, 'Формат месяца: YYYY-MM')
+    .optional(),
+});
+
+function currentMoscowMonth(nowMs: number): string {
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Europe/Moscow',
+    year: 'numeric',
+    month: '2-digit',
+  }).formatToParts(new Date(nowMs));
+  const year = parts.find((p) => p.type === 'year')?.value ?? '2026';
+  const month = parts.find((p) => p.type === 'month')?.value ?? '01';
+  return `${year}-${month}`;
+}
+
+function getMonthDateRange(month: string): { from: string; to: string } {
+  const [yStr, mStr] = month.split('-');
+  const y = Number(yStr);
+  const m = Number(mStr);
+  const lastDay = new Date(Date.UTC(y, m, 0)).getUTCDate();
+  return {
+    from: `${month}-01`,
+    to: `${month}-${String(lastDay).padStart(2, '0')}`,
+  };
+}
+
+type DbLike = Pick<AppDb, 'select' | 'insert' | 'update' | 'delete'>;
+
+function assertAccountAccessible(db: DbLike, accountId: string, userId: string): AccountRow {
+  const acc = db.select().from(accounts).where(eq(accounts.id, accountId)).get();
+  if (!acc || !canAccessAccount(acc, userId)) {
+    throw new HttpError(404, 'Счёт не найден');
+  }
+  return acc;
+}
+
+function applyBalanceDelta(db: DbLike, accountId: string, delta: number, timestamp: number): void {
+  db.update(accounts)
+    .set({
+      balance: sql`${accounts.balance} + ${delta}`,
+      updatedAt: timestamp,
+    })
+    .where(eq(accounts.id, accountId))
+    .run();
+}
+
+function applyTransactionEffect(
+  db: DbLike,
+  tx: {
+    type: 'expense' | 'income' | 'transfer';
+    amount: number;
+    accountId: string;
+    toAccountId: string | null;
+  },
+  direction: 1 | -1,
+  timestamp: number,
+): void {
+  const signed = tx.amount * direction;
+  if (tx.type === 'expense') {
+    applyBalanceDelta(db, tx.accountId, -signed, timestamp);
+  } else if (tx.type === 'income') {
+    applyBalanceDelta(db, tx.accountId, signed, timestamp);
+  } else {
+    if (!tx.toAccountId) {
+      throw new HttpError(400, 'Для перевода требуется счёт зачисления');
+    }
+    applyBalanceDelta(db, tx.accountId, -signed, timestamp);
+    applyBalanceDelta(db, tx.toAccountId, signed, timestamp);
+  }
+}
+
+function validateSemantics(
+  db: DbLike,
+  input: CreateTransactionInput,
+  currentUserId: string,
+): { resolvedUserId: string } {
+  const fromAccount = assertAccountAccessible(db, input.accountId, currentUserId);
+
+  const resolvedUserId = input.userId ?? currentUserId;
+  const actor = db.select({ id: users.id }).from(users).where(eq(users.id, resolvedUserId)).get();
+  if (!actor) {
+    throw new HttpError(400, 'Указанный пользователь не найден');
+  }
+
+  if (input.type === 'transfer') {
+    if (!input.toAccountId) {
+      throw new HttpError(400, 'Выберите счёт зачисления');
+    }
+    const toAccount = assertAccountAccessible(db, input.toAccountId, currentUserId);
+
+    // Confirmed Decision 1A: transfers only allowed between shared↔shared or own personal↔own personal
+    if (fromAccount.isPersonal !== toAccount.isPersonal) {
+      throw new HttpError(
+        400,
+        'Прямой перевод между личным и общим счётом запрещён. Оформите его как расход и доход.',
+      );
+    }
+  } else {
+    if (!input.categoryId) {
+      throw new HttpError(400, 'Выберите категорию');
+    }
+    const cat = db.select().from(categories).where(eq(categories.id, input.categoryId)).get();
+    if (!cat) {
+      throw new HttpError(404, 'Категория не найдена');
+    }
+    if (cat.type !== input.type) {
+      throw new HttpError(400, 'Тип категории не соответствует типу операции');
+    }
+  }
+
+  return { resolvedUserId };
+}
+
+function fetchTransactionDto(db: DbLike, id: string, currentUserId: string): TransactionDto | null {
+  const fromAcc = alias(accounts, 'from_acc');
+  const toAcc = alias(accounts, 'to_acc');
+
+  const row = db
+    .select({
+      tx: transactions,
+      fromName: fromAcc.name,
+      fromIsPersonal: fromAcc.isPersonal,
+      fromOwnerId: fromAcc.ownerId,
+      toName: toAcc.name,
+      toIsPersonal: toAcc.isPersonal,
+      toOwnerId: toAcc.ownerId,
+      catName: categories.name,
+      catIcon: categories.icon,
+      catColor: categories.color,
+      userName: users.name,
+      userAvatarColor: users.avatarColor,
+    })
+    .from(transactions)
+    .innerJoin(fromAcc, eq(transactions.accountId, fromAcc.id))
+    .leftJoin(toAcc, eq(transactions.toAccountId, toAcc.id))
+    .leftJoin(categories, eq(transactions.categoryId, categories.id))
+    .innerJoin(users, eq(transactions.userId, users.id))
+    .where(eq(transactions.id, id))
+    .get();
+
+  if (!row) return null;
+
+  if (row.fromIsPersonal && row.fromOwnerId !== currentUserId) return null;
+  if (row.toIsPersonal && row.toOwnerId !== currentUserId) return null;
+
+  return {
+    id: row.tx.id,
+    type: row.tx.type,
+    amount: row.tx.amount,
+    date: row.tx.date,
+    accountId: row.tx.accountId,
+    accountName: row.fromName,
+    accountIsPersonal: row.fromIsPersonal,
+    toAccountId: row.tx.toAccountId,
+    toAccountName: row.toName ?? null,
+    categoryId: row.tx.categoryId,
+    categoryName: row.catName ?? null,
+    categoryIcon: row.catIcon ?? null,
+    categoryColor: row.catColor ?? null,
+    userId: row.tx.userId,
+    userName: row.userName,
+    userAvatarColor: row.userAvatarColor,
+    comment: row.tx.comment,
+    createdAt: row.tx.createdAt,
+    updatedAt: row.tx.updatedAt,
+  };
+}
+
+function canAccessExistingTransaction(
+  db: DbLike,
+  existing: TransactionRow,
+  userId: string,
+): boolean {
+  const fromAcc = db.select().from(accounts).where(eq(accounts.id, existing.accountId)).get();
+  if (!fromAcc || !canAccessAccount(fromAcc, userId)) return false;
+
+  if (existing.toAccountId) {
+    const toAcc = db.select().from(accounts).where(eq(accounts.id, existing.toAccountId)).get();
+    if (!toAcc || !canAccessAccount(toAcc, userId)) return false;
+  }
+
+  return true;
+}
+
+export function registerTransactionRoutes(
+  app: FastifyInstance,
+  deps: { db: AppDb; env: AppEnv; now?: () => number },
+): void {
+  const { db, env } = deps;
+  const now = deps.now ?? (() => Date.now());
+  const requireAuth = createRequireAuth(db, env, now);
+
+  app.get('/api/transactions', { preHandler: [requireAuth] }, async (request) => {
+    const query = listTransactionsQuerySchema.parse(request.query);
+    const userId = request.currentUser.id;
+
+    const fromAcc = alias(accounts, 'from_acc');
+    const toAcc = alias(accounts, 'to_acc');
+
+    const conditions = [
+      // Strict privacy boundary: never leak partner's personal accounts
+      or(eq(fromAcc.isPersonal, false), eq(fromAcc.ownerId, userId)),
+      or(
+        sql`${transactions.toAccountId} IS NULL`,
+        eq(toAcc.isPersonal, false),
+        eq(toAcc.ownerId, userId),
+      ),
+    ];
+
+    if (query.from) conditions.push(gte(transactions.date, query.from));
+    if (query.to) conditions.push(lte(transactions.date, query.to));
+    if (query.type) conditions.push(eq(transactions.type, query.type));
+    if (query.categoryId) conditions.push(eq(transactions.categoryId, query.categoryId));
+    if (query.userId) conditions.push(eq(transactions.userId, query.userId));
+    if (query.accountId) {
+      conditions.push(
+        or(
+          eq(transactions.accountId, query.accountId),
+          eq(transactions.toAccountId, query.accountId),
+        ),
+      );
+    }
+    if (query.q && query.q.length > 0) {
+      const needle = `%${query.q.toLocaleLowerCase('ru-RU')}%`;
+      conditions.push(
+        or(
+          sql`ru_lower(${transactions.comment}) LIKE ${needle}`,
+          sql`ru_lower(COALESCE(${categories.name}, '')) LIKE ${needle}`,
+          sql`ru_lower(${fromAcc.name}) LIKE ${needle}`,
+          sql`ru_lower(COALESCE(${toAcc.name}, '')) LIKE ${needle}`,
+        ),
+      );
+    }
+
+    const whereClause = and(...conditions);
+
+    const totalRow = db
+      .select({ total: sql<number>`COUNT(*)` })
+      .from(transactions)
+      .innerJoin(fromAcc, eq(transactions.accountId, fromAcc.id))
+      .leftJoin(toAcc, eq(transactions.toAccountId, toAcc.id))
+      .leftJoin(categories, eq(transactions.categoryId, categories.id))
+      .where(whereClause)
+      .get();
+
+    const total = Number(totalRow?.total ?? 0);
+
+    const rows = db
+      .select({
+        tx: transactions,
+        fromName: fromAcc.name,
+        fromIsPersonal: fromAcc.isPersonal,
+        toName: toAcc.name,
+        catName: categories.name,
+        catIcon: categories.icon,
+        catColor: categories.color,
+        userName: users.name,
+        userAvatarColor: users.avatarColor,
+      })
+      .from(transactions)
+      .innerJoin(fromAcc, eq(transactions.accountId, fromAcc.id))
+      .leftJoin(toAcc, eq(transactions.toAccountId, toAcc.id))
+      .leftJoin(categories, eq(transactions.categoryId, categories.id))
+      .innerJoin(users, eq(transactions.userId, users.id))
+      .where(whereClause)
+      .orderBy(desc(transactions.date), desc(transactions.createdAt), desc(transactions.id))
+      .limit(query.limit)
+      .offset(query.offset)
+      .all();
+
+    const items: TransactionDto[] = rows.map((row) => ({
+      id: row.tx.id,
+      type: row.tx.type,
+      amount: row.tx.amount,
+      date: row.tx.date,
+      accountId: row.tx.accountId,
+      accountName: row.fromName,
+      accountIsPersonal: row.fromIsPersonal,
+      toAccountId: row.tx.toAccountId,
+      toAccountName: row.toName ?? null,
+      categoryId: row.tx.categoryId,
+      categoryName: row.catName ?? null,
+      categoryIcon: row.catIcon ?? null,
+      categoryColor: row.catColor ?? null,
+      userId: row.tx.userId,
+      userName: row.userName,
+      userAvatarColor: row.userAvatarColor,
+      comment: row.tx.comment,
+      createdAt: row.tx.createdAt,
+      updatedAt: row.tx.updatedAt,
+    }));
+
+    const response: TransactionsListResponse = {
+      items,
+      total,
+      limit: query.limit,
+      offset: query.offset,
+      hasMore: query.offset + items.length < total,
+    };
+    return response;
+  });
+
+  app.post('/api/transactions', { preHandler: [requireAuth] }, async (request, reply) => {
+    const input = createTransactionSchema.parse(request.body);
+    const userId = request.currentUser.id;
+    const timestamp = now();
+    const id = generateId('tx');
+
+    const created = db.transaction((tx) => {
+      const { resolvedUserId } = validateSemantics(tx, input, userId);
+
+      const toAccountId = input.type === 'transfer' ? (input.toAccountId ?? null) : null;
+      const categoryId = input.type === 'transfer' ? null : (input.categoryId ?? null);
+
+      tx.insert(transactions)
+        .values({
+          id,
+          type: input.type,
+          amount: input.amount,
+          date: input.date,
+          accountId: input.accountId,
+          toAccountId,
+          categoryId,
+          userId: resolvedUserId,
+          comment: input.comment,
+          createdAt: timestamp,
+          updatedAt: timestamp,
+        })
+        .run();
+
+      applyTransactionEffect(
+        tx,
+        { type: input.type, amount: input.amount, accountId: input.accountId, toAccountId },
+        1,
+        timestamp,
+      );
+
+      const dto = fetchTransactionDto(tx, id, userId);
+      if (!dto) throw new HttpError(500, 'Не удалось прочитать созданную операцию');
+      return dto;
+    });
+
+    return reply.code(201).send({ transaction: created });
+  });
+
+  app.patch('/api/transactions/:id', { preHandler: [requireAuth] }, async (request) => {
+    const { id } = idParamSchema.parse(request.params);
+    const patch = updateTransactionSchema.parse(request.body);
+    const userId = request.currentUser.id;
+    const timestamp = now();
+
+    const updated = db.transaction((tx) => {
+      const existing = tx.select().from(transactions).where(eq(transactions.id, id)).get();
+      if (!existing || !canAccessExistingTransaction(tx, existing, userId)) {
+        throw new HttpError(404, 'Операция не найдена');
+      }
+
+      const nextType = patch.type ?? existing.type;
+      const mergedRaw = {
+        type: nextType,
+        amount: patch.amount ?? existing.amount,
+        date: patch.date ?? existing.date,
+        accountId: patch.accountId ?? existing.accountId,
+        toAccountId:
+          nextType === 'transfer'
+            ? patch.toAccountId !== undefined
+              ? patch.toAccountId
+              : existing.toAccountId
+            : null,
+        categoryId:
+          nextType === 'transfer'
+            ? null
+            : patch.categoryId !== undefined
+              ? patch.categoryId
+              : existing.categoryId,
+        userId: patch.userId ?? existing.userId,
+        comment: patch.comment ?? existing.comment,
+      };
+
+      const validated = createTransactionSchema.parse(mergedRaw);
+      const { resolvedUserId } = validateSemantics(tx, validated, userId);
+
+      // Atomically reverse old balance delta and apply new balance delta
+      applyTransactionEffect(tx, existing, -1, timestamp);
+
+      const nextToAccountId =
+        validated.type === 'transfer' ? (validated.toAccountId ?? null) : null;
+      const nextCategoryId = validated.type === 'transfer' ? null : (validated.categoryId ?? null);
+
+      tx.update(transactions)
+        .set({
+          type: validated.type,
+          amount: validated.amount,
+          date: validated.date,
+          accountId: validated.accountId,
+          toAccountId: nextToAccountId,
+          categoryId: nextCategoryId,
+          userId: resolvedUserId,
+          comment: validated.comment,
+          updatedAt: timestamp,
+        })
+        .where(eq(transactions.id, id))
+        .run();
+
+      applyTransactionEffect(
+        tx,
+        {
+          type: validated.type,
+          amount: validated.amount,
+          accountId: validated.accountId,
+          toAccountId: nextToAccountId,
+        },
+        1,
+        timestamp,
+      );
+
+      const dto = fetchTransactionDto(tx, id, userId);
+      if (!dto) throw new HttpError(500, 'Не удалось обновить операцию');
+      return dto;
+    });
+
+    return { transaction: updated };
+  });
+
+  app.delete('/api/transactions/:id', { preHandler: [requireAuth] }, async (request, reply) => {
+    const { id } = idParamSchema.parse(request.params);
+    const userId = request.currentUser.id;
+    const timestamp = now();
+
+    db.transaction((tx) => {
+      const existing = tx.select().from(transactions).where(eq(transactions.id, id)).get();
+      if (!existing || !canAccessExistingTransaction(tx, existing, userId)) {
+        throw new HttpError(404, 'Операция не найдена');
+      }
+
+      applyTransactionEffect(tx, existing, -1, timestamp);
+      tx.delete(transactions).where(eq(transactions.id, id)).run();
+    });
+
+    return reply.code(204).send();
+  });
+
+  app.get('/api/overview', { preHandler: [requireAuth] }, async (request) => {
+    const query = overviewQuerySchema.parse(request.query);
+    const userId = request.currentUser.id;
+    const month = query.month ?? currentMoscowMonth(now());
+    const { from, to } = getMonthDateRange(month);
+
+    const visibleAccounts = db
+      .select()
+      .from(accounts)
+      .where(
+        and(
+          eq(accounts.isArchived, false),
+          or(
+            eq(accounts.isPersonal, false),
+            and(eq(accounts.isPersonal, true), eq(accounts.ownerId, userId)),
+          ),
+        ),
+      )
+      .orderBy(asc(accounts.sortOrder), asc(accounts.createdAt))
+      .all();
+
+    let sharedBalance = 0;
+    let personalBalance = 0;
+    for (const acc of visibleAccounts) {
+      if (acc.isPersonal) {
+        personalBalance += acc.balance;
+      } else {
+        sharedBalance += acc.balance;
+      }
+    }
+
+    const fromAcc = alias(accounts, 'from_acc');
+    const toAcc = alias(accounts, 'to_acc');
+
+    const monthTotals = db
+      .select({
+        type: transactions.type,
+        total: sql<number>`COALESCE(SUM(${transactions.amount}), 0)`,
+      })
+      .from(transactions)
+      .innerJoin(fromAcc, eq(transactions.accountId, fromAcc.id))
+      .where(
+        and(
+          gte(transactions.date, from),
+          lte(transactions.date, to),
+          or(eq(fromAcc.isPersonal, false), eq(fromAcc.ownerId, userId)),
+          or(eq(transactions.type, 'income'), eq(transactions.type, 'expense')),
+        ),
+      )
+      .groupBy(transactions.type)
+      .all();
+
+    let monthIncome = 0;
+    let monthExpense = 0;
+    for (const row of monthTotals) {
+      if (row.type === 'income') monthIncome = Number(row.total);
+      if (row.type === 'expense') monthExpense = Number(row.total);
+    }
+
+    const recentRows = db
+      .select({
+        tx: transactions,
+        fromName: fromAcc.name,
+        fromIsPersonal: fromAcc.isPersonal,
+        toName: toAcc.name,
+        catName: categories.name,
+        catIcon: categories.icon,
+        catColor: categories.color,
+        userName: users.name,
+        userAvatarColor: users.avatarColor,
+      })
+      .from(transactions)
+      .innerJoin(fromAcc, eq(transactions.accountId, fromAcc.id))
+      .leftJoin(toAcc, eq(transactions.toAccountId, toAcc.id))
+      .leftJoin(categories, eq(transactions.categoryId, categories.id))
+      .innerJoin(users, eq(transactions.userId, users.id))
+      .where(
+        and(
+          or(eq(fromAcc.isPersonal, false), eq(fromAcc.ownerId, userId)),
+          or(
+            sql`${transactions.toAccountId} IS NULL`,
+            eq(toAcc.isPersonal, false),
+            eq(toAcc.ownerId, userId),
+          ),
+        ),
+      )
+      .orderBy(desc(transactions.date), desc(transactions.createdAt), desc(transactions.id))
+      .limit(10)
+      .all();
+
+    const recentTransactions: TransactionDto[] = recentRows.map((row) => ({
+      id: row.tx.id,
+      type: row.tx.type,
+      amount: row.tx.amount,
+      date: row.tx.date,
+      accountId: row.tx.accountId,
+      accountName: row.fromName,
+      accountIsPersonal: row.fromIsPersonal,
+      toAccountId: row.tx.toAccountId,
+      toAccountName: row.toName ?? null,
+      categoryId: row.tx.categoryId,
+      categoryName: row.catName ?? null,
+      categoryIcon: row.catIcon ?? null,
+      categoryColor: row.catColor ?? null,
+      userId: row.tx.userId,
+      userName: row.userName,
+      userAvatarColor: row.userAvatarColor,
+      comment: row.tx.comment,
+      createdAt: row.tx.createdAt,
+      updatedAt: row.tx.updatedAt,
+    }));
+
+    const response: OverviewResponse = {
+      month,
+      totalBalance: sharedBalance + personalBalance,
+      sharedBalance,
+      personalBalance,
+      monthIncome,
+      monthExpense,
+      accounts: visibleAccounts.map(toAccountDto),
+      recentTransactions,
+    };
+
+    return response;
+  });
+}

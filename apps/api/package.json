@@ -1,6 +1,6 @@
 {
   "name": "@budget/api",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "type": "module",
   "scripts": {
@@ -8,16 +8,24 @@
     "build": "tsc -p tsconfig.json",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "start": "node dist/index.js",
-    "db:migrate": "node -e \"console.log('[migrate] No migrations yet (Stage 1)')\"",
+    "db:generate": "drizzle-kit generate",
+    "db:migrate": "tsx src/db/migrate.ts",
+    "user:create": "tsx src/cli/create-user.ts",
     "test": "vitest run"
   },
   "dependencies": {
     "@budget/shared": "workspace:*",
+    "@fastify/cookie": "^11.0.2",
+    "@node-rs/argon2": "^2.0.2",
+    "better-sqlite3": "^11.9.1",
+    "drizzle-orm": "^0.40.0",
     "fastify": "^5.2.2",
     "zod": "^3.24.2"
   },
   "devDependencies": {
+    "@types/better-sqlite3": "^7.6.13",
     "@types/node": "^22.13.10",
+    "drizzle-kit": "^0.30.5",
     "tsx": "^4.19.3",
     "vitest": "^3.0.9"
   }

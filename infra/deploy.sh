@@ -102,7 +102,11 @@ rollback() {
 
 echo "[remote] Installing production dependencies (native build for server OS)..."
 cd "${RELEASE_DIR}/workspace"
-/usr/local/bin/pnpm --filter @budget/api... install --prod --frozen-lockfile
+if [[ -d /usr/local/lib/nodejs/current/include/node ]]; then
+  npm_config_nodedir=/usr/local/lib/nodejs/current /usr/local/bin/pnpm --filter @budget/api... install --prod --frozen-lockfile
+else
+  /usr/local/bin/pnpm --filter @budget/api... install --prod --frozen-lockfile
+fi
 
 ln -sfn "${RELEASE_DIR}/workspace/apps/api" "${RELEASE_DIR}/api"
 chmod -R a+rX "${RELEASE_DIR}"
