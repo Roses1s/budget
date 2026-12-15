@@ -1,0 +1,36 @@
+[Unit]
+Description=TanyaVanya Budget & Mini-Games API
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=budget
+Group=budget
+WorkingDirectory=/opt/tanyavanya/api
+EnvironmentFile=/opt/tanyavanya/.env
+ExecStart=/usr/local/bin/node /opt/tanyavanya/api/dist/index.js
+Restart=always
+RestartSec=3
+
+# Resource limits
+MemoryMax=600M
+
+# Hardening
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+LockPersonality=true
+ReadWritePaths=/opt/tanyavanya/data /opt/tanyavanya/backups
+
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=tanyavanya
+
+[Install]
+WantedBy=multi-user.target
