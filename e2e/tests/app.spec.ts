@@ -71,7 +71,7 @@ test.describe('Tanya & Vanya PWA — End-to-End', () => {
     page,
     isMobile,
   }, testInfo) => {
-    const suffix = testInfo.project.name;
+    const suffix = `${testInfo.project.name}_r${testInfo.retry}`;
     const sharedAccName = `Общая_${suffix}`;
     const personalAccName = `Личная_${suffix}`;
     const goalName = `Отпуск_${suffix}`;
@@ -164,7 +164,7 @@ test.describe('Tanya & Vanya PWA — End-to-End', () => {
 
     // 6. Battleship 10x10 vs medium bot — auto-placement, ready, fire shot, zero overflow
     await page.goto('/games/battleship');
-    await page.getByRole('button', { name: /Бот · средний/i }).click();
+    await page.getByRole('button', { name: /Ищет корабли по шахматной сетке/i }).click();
     await expect(page.getByText('Расставьте свой флот')).toBeVisible();
     await assertNoHorizontalOverflow(page);
 
