@@ -41,7 +41,7 @@ test.describe('Tanya & Vanya PWA — End-to-End', () => {
       '/more',
     ]) {
       await page.goto(route);
-      await page.waitForLoadState('networkidle');
+      await expect(page.locator('main')).toBeVisible();
       await assertNoHorizontalOverflow(page);
     }
 
@@ -50,7 +50,7 @@ test.describe('Tanya & Vanya PWA — End-to-End', () => {
       for (const width of [360, 390, 414]) {
         await page.setViewportSize({ width, height: 844 });
         await page.goto('/');
-        await page.waitForLoadState('networkidle');
+        await expect(page.getByText('Общий баланс')).toBeVisible();
         await assertNoHorizontalOverflow(page);
       }
     }
