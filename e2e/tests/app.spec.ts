@@ -57,12 +57,12 @@ test.describe('Tanya & Vanya PWA — End-to-End', () => {
 
     // Verify AMOLED theme sets true black background (#000000)
     await page.goto('/more');
-    await page.getByRole('button', { name: /AMOLED/i }).click();
+    await page.getByRole('radio', { name: /AMOLED/i }).click();
     const bgColor = await page.evaluate(() => getComputedStyle(document.body).backgroundColor);
     expect(bgColor).toBe('rgb(0, 0, 0)');
 
     // Restore light theme
-    await page.getByRole('button', { name: /Светлая/i }).click();
+    await page.getByRole('radio', { name: /Светлая/i }).click();
   });
 
   test('accounts, personal privacy between partners, quick-add expense with comma, budgets, goals (2A), analytics, and Battleship', async ({
@@ -121,10 +121,12 @@ test.describe('Tanya & Vanya PWA — End-to-End', () => {
     await page.getByRole('button', { name: /Сохранить/i }).click();
 
     await page.goto('/transactions');
-    await expect(page.getByText('1\u00A0234,50\u00A0₽').first()).toBeVisible();
+    await expect(page.getByText(/1[\s\u00A0\u202F]234,50[\s\u00A0\u202F]₽/).first()).toBeVisible();
 
     // 3. Verify Tanya sees Vanya's shared account, and NEVER sees Vanya's personal account
     const tanyaContext = await browser.newContext({
+      baseURL: 'http://127.0.0.1:4173',
+      serviceWorkers: 'block',
       viewport: page.viewportSize() ?? { width: 414, height: 896 },
     });
     const tanyaPage = await tanyaContext.newPage();
