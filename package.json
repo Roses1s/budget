@@ -18,11 +18,11 @@
     "dev:api": "pnpm --filter @budget/api dev",
     "dev:web": "pnpm --filter @budget/web dev",
     "build": "pnpm --filter @budget/shared build && pnpm --filter @budget/api build && pnpm --filter @budget/web build && node scripts/check-csp-hash.mjs",
-    "typecheck": "pnpm -r typecheck",
+    "typecheck": "pnpm --filter @budget/shared build && pnpm -r typecheck",
     "lint": "eslint .",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
-    "test": "pnpm -r test"
+    "test": "pnpm --filter @budget/shared build && pnpm -r test"
   },
   "devDependencies": {
     "@eslint/js": "^9.22.0",

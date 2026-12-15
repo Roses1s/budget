@@ -34,12 +34,12 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
-      - name: Lint, typecheck, test, and build (incl. CSP hash check)
+      - name: Build, lint, typecheck, and test (incl. CSP hash check)
         run: |
+          pnpm build
           pnpm lint
           pnpm typecheck
           pnpm test
-          pnpm build
 
       - name: Deploy to VPS (tanyavanya.ru)
         env:
