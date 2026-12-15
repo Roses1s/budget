@@ -2,7 +2,7 @@
 
 ## Сейчас
 
-- **Статус:** стабильный релиз в продакшене (`v1.7.0`, `/api/health` → `{"status":"ok","version":"1.7.0","stage":"mvp"}`).
+- **Статус:** стабильный релиз в продакшене (`v1.7.1`, `/api/health` → `{"status":"ok","version":"1.7.1","stage":"mvp"}`).
 - **Актуальная рабочая ветка:** `arena/b3cf3be5-budget` (в `main` ничего не вливается; автодеплой работает с любой ветки `arena/**`).
 - **Домен:** `https://tanyavanya.ru` (оба пользователя созданы, приложение проверено и работает на Samsung Galaxy A55 и iPhone 11).
 - **Последняя проверенная сборка:**
@@ -24,7 +24,7 @@
 | Аналитика + «Итоги месяца · Мини-Wrapped» (ленивый Chart.js, топ-3 категории, активность пары, челленджи, счёт игр)                        | Готово | `apps/api/src/routes/analytics.ts`, `apps/web/src/pages/AnalyticsPage.tsx`                                                                               |
 | Realtime `/api/ws` (presence, авто-реконнект после сна iOS, `invalidateQueries`)                                                           | Готово | `apps/api/src/realtime/hub.ts`, `apps/web/src/hooks/useRealtimeSync.ts`                                                                                  |
 | Каталог мини-игр (`GameModule`, `3A`, единый `/api/games/attention`) — «Морской бой 2.0», «5 букв», «5 в ряд», «Как хорошо ты меня знаешь» | Готово | `packages/shared/src/games/`, `apps/api/src/routes/{battleship,wordle,gomoku,quiz,games-attention}.ts`, `apps/web/src/games/`                            |
-| «Мы вдвоём» — Волны 1–2 (Записка, Покупки, Даты, Вишлист с тайной бронью, Идеи + Рулетка, Купоны, виджет на Обзоре)                        | Готово | `packages/shared/src/schemas/together.ts`, `apps/api/src/routes/together.ts`, `apps/web/src/pages/TogetherPage.tsx`, `apps/web/src/components/together/` |
+| «Мы вдвоём» — Волны 1–2 (Записка-плашка, Покупки, Даты, Вишлист с тайной бронью, Идеи + Рулетка, Купоны)                                   | Готово | `packages/shared/src/schemas/together.ts`, `apps/api/src/routes/together.ts`, `apps/web/src/pages/TogetherPage.tsx`, `apps/web/src/components/together/` |
 
 ### Миграции SQLite (Drizzle, 19 таблиц)
 

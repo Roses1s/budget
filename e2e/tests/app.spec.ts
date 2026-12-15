@@ -206,9 +206,10 @@ test.describe('Tanya & Vanya PWA — End-to-End', () => {
     await noteBanner.click();
     await expect(noteBanner).toBeHidden();
 
-    // Overview screen no longer renders the fridge note
+    // Overview screen renders neither the fridge note nor the «Вдвоём» card
     await page.goto('/');
     await expect(page.getByText(noteText)).toHaveCount(0);
+    await expect(page.locator('main').getByText('Вдвоём')).toHaveCount(0);
 
     // Shopping list tab
     await page.goto('/together?tab=shopping');

@@ -8,7 +8,6 @@ import {
   Plus,
 } from 'lucide-react';
 import { Link } from 'react-router-dom';
-import { TogetherOverviewWidget } from '../components/TogetherOverviewWidget';
 import { useOverviewQuery } from '../hooks/useBudgetData';
 import { useLayoutMode } from '../hooks/useLayoutMode';
 import { formatRuMonthTitle, formatRuShortDate } from '../lib/date';
@@ -89,9 +88,6 @@ export function OverviewPage({ onEditTransaction, onQuickAdd }: OverviewPageProp
           </section>
         </div>
       </div>
-
-      {/* Compact "Together" widget: fridge note + nearest date + shopping badge */}
-      <TogetherOverviewWidget />
 
       {/* Recent transactions card */}
       <section className="rounded-card border border-border bg-surface p-4">
