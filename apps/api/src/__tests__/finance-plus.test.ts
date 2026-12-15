@@ -166,5 +166,31 @@ describe('Wave 3 API (Planned purchases, Monthly challenges with 1A privacy, Mon
     expect(wrapped.challenges.total).toBe(1);
     expect(wrapped.challenges.onTrack).toBe(1);
     expect(tanyaAnalytics.body).not.toContain('Секретный подарок');
+
+    // PATCH challenge & purchase with non-existent categoryId must return 400 (never 500 FK error)
+    const badChalPatch = await harness.app.inject({
+      method: 'PATCH',
+      url: `/api/challenges/${chal.id}`,
+      headers: { cookie: tanyaCookie },
+      payload: { categoryId: 'cat_does_not_exist' },
+    });
+    expect(badChalPatch.statusCode).toBe(400);
+
+    const buyRes = await harness.app.inject({
+      method: 'POST',
+      url: '/api/purchases',
+      headers: { cookie: tanyaCookie },
+      payload: { title: 'Кофемолка', amountKopecks: 150_000 },
+    });
+    expect(buyRes.statusCode).toBe(201);
+    const buyId = buyRes.json<{ items: { id: string }[] }>().items[0]!.id;
+
+    const badBuyPatch = await harness.app.inject({
+      method: 'PATCH',
+      url: `/api/purchases/${buyId}`,
+      headers: { cookie: tanyaCookie },
+      payload: { categoryId: 'cat_does_not_exist' },
+    });
+    expect(badBuyPatch.statusCode).toBe(400);
   });
 });

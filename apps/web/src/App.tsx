@@ -1,6 +1,6 @@
 import { type TransactionDto, type TransactionType } from '@budget/shared';
 import { Gamepad2, Ticket, X } from 'lucide-react';
-import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Navigate,
   Route,
@@ -81,34 +81,43 @@ export function App() {
   // Together badge & live toast when partner redeems a gifted coupon
   const togetherQuery = useTogetherQuery(Boolean(meQuery.data));
   const myUserId = meQuery.data?.user.id ?? '';
-  const pendingCoupons = (togetherQuery.data?.coupons ?? []).filter(
-    (c) => c.fromUserId === myUserId && c.status === 'redeemed',
+  const pendingCoupons = useMemo(
+    () =>
+      (togetherQuery.data?.coupons ?? []).filter(
+        (c) => c.fromUserId === myUserId && c.status === 'redeemed',
+      ),
+    [togetherQuery.data?.coupons, myUserId],
   );
   const togetherBadgeCount = pendingCoupons.length;
+  const latestPendingCoupon = pendingCoupons[0] ?? null;
+  const latestCouponKey = latestPendingCoupon
+    ? `${latestPendingCoupon.id}:${latestPendingCoupon.redeemedAt ?? latestPendingCoupon.updatedAt}`
+    : '';
+  const latestCouponId = latestPendingCoupon?.id ?? '';
+  const latestCouponLabel = latestPendingCoupon
+    ? `${latestPendingCoupon.toUserName} активировал(а) купон: ${latestPendingCoupon.title}`
+    : '';
 
   useEffect(() => {
-    const latest = pendingCoupons[0] ?? null;
-    const key = latest ? `${latest.id}:${latest.redeemedAt ?? latest.updatedAt}` : '';
-
     if (prevCouponKeyRef.current === null) {
       if (togetherQuery.isSuccess) {
-        prevCouponKeyRef.current = key;
+        prevCouponKeyRef.current = latestCouponKey;
       }
       return;
     }
 
-    if (key && key !== prevCouponKeyRef.current) {
-      prevCouponKeyRef.current = key;
-      if (pathname !== '/together' && latest) {
+    if (latestCouponKey && latestCouponKey !== prevCouponKeyRef.current) {
+      prevCouponKeyRef.current = latestCouponKey;
+      if (pathname !== '/together' && latestCouponId) {
         setCouponToast({
-          id: latest.id,
-          label: `${latest.toUserName} активировал(а) купон: ${latest.title}`,
+          id: latestCouponId,
+          label: latestCouponLabel,
         });
       }
-    } else if (!key) {
+    } else if (!latestCouponKey) {
       prevCouponKeyRef.current = '';
     }
-  }, [pendingCoupons, togetherQuery.isSuccess, pathname]);
+  }, [latestCouponKey, latestCouponId, latestCouponLabel, togetherQuery.isSuccess, pathname]);
 
   useEffect(() => {
     if (!couponToast) return;
@@ -308,81 +317,84 @@ export function App() {
           {routes}
         </DesktopShell>
       )}
-      <FridgeNoteBanner note={togetherQuery.data?.currentNote ?? null} />
-      {couponToast ? (
-        <div
-          role="status"
-          className="animate-fade-in fixed left-1/2 top-3 z-50 flex w-[calc(100%-24px)] max-w-md -translate-x-1/2 items-center justify-between gap-2 rounded-2xl border border-expense/45 bg-surface-elevated px-3.5 py-2.5 shadow-lg"
-          style={{ marginTop: 'env(safe-area-inset-top, 0px)' }}
-        >
-          <button
-            type="button"
-            onClick={() => {
-              setCouponToast(null);
-              navigate('/together?tab=coupons');
-            }}
-            className="no-select flex min-w-0 flex-1 items-center gap-2.5 text-left"
+      <div
+        className="pointer-events-none fixed left-1/2 top-3 z-50 flex w-[calc(100%-24px)] max-w-md -translate-x-1/2 flex-col gap-2"
+        style={{ marginTop: 'env(safe-area-inset-top, 0px)' }}
+      >
+        <FridgeNoteBanner note={togetherQuery.data?.currentNote ?? null} />
+        {couponToast ? (
+          <div
+            role="status"
+            className="animate-fade-in pointer-events-auto flex w-full items-center justify-between gap-2 rounded-2xl border border-expense/45 bg-surface-elevated px-3.5 py-2.5 shadow-lg"
           >
-            <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-expense-soft text-expense">
-              <Ticket className="h-4 w-4" />
-            </span>
-            <span className="min-w-0">
-              <span className="block truncate text-xs font-semibold text-text">
-                {couponToast.label}
+            <button
+              type="button"
+              onClick={() => {
+                setCouponToast(null);
+                navigate('/together?tab=coupons');
+              }}
+              className="no-select flex min-w-0 flex-1 items-center gap-2.5 text-left"
+            >
+              <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-expense-soft text-expense">
+                <Ticket className="h-4 w-4" />
               </span>
-              <span className="block text-[11px] text-expense">Открыть купоны</span>
-            </span>
-          </button>
-          <button
-            type="button"
-            aria-label="Скрыть уведомление"
-            onClick={() => setCouponToast(null)}
-            className="no-select flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-text-muted hover:bg-surface-subtle hover:text-text"
-          >
-            <X className="h-4 w-4" />
-          </button>
-        </div>
-      ) : null}
-      {!couponToast && turnToast ? (
-        <div
-          role="status"
-          className="animate-fade-in fixed left-1/2 top-3 z-50 flex w-[calc(100%-24px)] max-w-md -translate-x-1/2 items-center justify-between gap-2 rounded-2xl border border-accent/40 bg-surface-elevated px-3.5 py-2.5 shadow-lg"
-          style={{ marginTop: 'env(safe-area-inset-top, 0px)' }}
-        >
-          <button
-            type="button"
-            onClick={() => {
-              const targetGameId = turnToast.gameId;
-              const targetMatchId = turnToast.matchId;
-              setTurnToast(null);
-              navigate(
-                targetGameId === 'battleship'
-                  ? `/games/battleship?match=${targetMatchId}`
-                  : `/games/${targetGameId}`,
-              );
-            }}
-            className="no-select flex min-w-0 flex-1 items-center gap-2.5 text-left"
-          >
-            <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-accent-soft text-accent">
-              <Gamepad2 className="h-4 w-4" />
-            </span>
-            <span className="min-w-0">
-              <span className="block truncate text-xs font-semibold text-text">
-                {turnToast.label}
+              <span className="min-w-0">
+                <span className="block truncate text-xs font-semibold text-text">
+                  {couponToast.label}
+                </span>
+                <span className="block text-[11px] text-expense">Открыть купоны</span>
               </span>
-              <span className="block text-[11px] text-accent">Перейти к партии</span>
-            </span>
-          </button>
-          <button
-            type="button"
-            aria-label="Скрыть уведомление"
-            onClick={() => setTurnToast(null)}
-            className="no-select flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-text-muted hover:bg-surface-subtle hover:text-text"
+            </button>
+            <button
+              type="button"
+              aria-label="Скрыть уведомление"
+              onClick={() => setCouponToast(null)}
+              className="no-select flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-text-muted hover:bg-surface-subtle hover:text-text"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
+        ) : null}
+        {!couponToast && turnToast ? (
+          <div
+            role="status"
+            className="animate-fade-in pointer-events-auto flex w-full items-center justify-between gap-2 rounded-2xl border border-accent/40 bg-surface-elevated px-3.5 py-2.5 shadow-lg"
           >
-            <X className="h-4 w-4" />
-          </button>
-        </div>
-      ) : null}
+            <button
+              type="button"
+              onClick={() => {
+                const targetGameId = turnToast.gameId;
+                const targetMatchId = turnToast.matchId;
+                setTurnToast(null);
+                navigate(
+                  targetGameId === 'battleship'
+                    ? `/games/battleship?match=${targetMatchId}`
+                    : `/games/${targetGameId}`,
+                );
+              }}
+              className="no-select flex min-w-0 flex-1 items-center gap-2.5 text-left"
+            >
+              <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-accent-soft text-accent">
+                <Gamepad2 className="h-4 w-4" />
+              </span>
+              <span className="min-w-0">
+                <span className="block truncate text-xs font-semibold text-text">
+                  {turnToast.label}
+                </span>
+                <span className="block text-[11px] text-accent">Перейти к партии</span>
+              </span>
+            </button>
+            <button
+              type="button"
+              aria-label="Скрыть уведомление"
+              onClick={() => setTurnToast(null)}
+              className="no-select flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-text-muted hover:bg-surface-subtle hover:text-text"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
+        ) : null}
+      </div>
       <TransactionFormOverlay
         open={txOverlayOpen}
         onOpenChange={setTxOverlayOpen}

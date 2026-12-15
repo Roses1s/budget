@@ -2,13 +2,13 @@
 
 ## Сейчас
 
-- **Статус:** стабильный релиз в продакшене (`v1.8.1`, `/api/health` → `{"status":"ok","version":"1.8.1","stage":"mvp"}`).
+- **Статус:** стабильный релиз в продакшене (`v1.8.2`, `/api/health` → `{"status":"ok","version":"1.8.2","stage":"mvp"}`).
 - **Актуальная рабочая ветка:** `arena/b3cf3be5-budget` (в `main` ничего не вливается; автодеплой работает с любой ветки `arena/**`).
 - **Домен:** `https://tanyavanya.ru` (оба пользователя созданы, приложение проверено и работает на Samsung Galaxy A55 и iPhone 11).
 - **Последняя проверенная сборка:**
-  - Начальный JS-бандл: **162,25 КБ gzip** (`<= 200 КБ` лимит), CSS: **6,24 КБ gzip**.
-  - Ленивые чанки: `AnalyticsPage` (Chart.js + мини-Wrapped) **64,98 КБ**, `TogetherPage` **13,29 КБ**, `GamesPage` **1,13 КБ**, `BattleshipGame` **14,12 КБ**, `WordleGame` **4,71 КБ**, `GomokuGame` **3,36 КБ**, `QuizGame` **4,77 КБ** gzip.
-  - Автотесты: **49/49 Vitest** (`@budget/shared` 20, `@budget/web` 2, `@budget/api` 27) + **6/6 Playwright E2E** (`iphone-11` WebKit `414×896`, `android-a55` Chromium `412×915` + `360/390/414 px`, `desktop` Chromium `1280×720`).
+  - Начальный JS-бандл: **186,39 КБ gzip** (`index` 156,30 + `react` 15,67 + `query` 14,42; `<= 200 КБ` лимит), CSS: **7,42 КБ gzip**.
+  - Ленивые чанки: `AnalyticsPage` (Chart.js + мини-Wrapped) **65,00 КБ**, `TogetherPage` **15,93 КБ**, `FaqPage` **4,29 КБ**, `GamesPage` **1,13 КБ**, `BattleshipGame` **15,85 КБ**, `WordleGame` **7,69 КБ**, `GomokuGame` **3,91 КБ**, `QuizGame` **7,63 КБ** gzip.
+  - Автотесты: **56/56 Vitest** (`@budget/shared` 20, `@budget/web` 2, `@budget/api` 34) + **6/6 Playwright E2E** (`iphone-11` WebKit `414×896`, `android-a55` Chromium `412×915` + `360/390/414 px`, `desktop` Chromium `1280×720`) + **0 уязвимостей** в `pnpm audit --prod`.
 
 ### Реализованные модули
 

@@ -43,7 +43,7 @@ export function buildApp({
           level: env.NODE_ENV === 'production' ? 'info' : 'debug',
         }
       : false,
-    trustProxy: true,
+    trustProxy: 'loopback',
     bodyLimit: 1024 * 1024, // 1 MiB
   });
 
@@ -82,7 +82,7 @@ export function buildApp({
   app.get('/api/health', async () => {
     return {
       status: 'ok',
-      version: '1.8.1',
+      version: '1.8.2',
       stage: 'mvp',
       time: new Date().toISOString(),
     };

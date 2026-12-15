@@ -1,6 +1,6 @@
 {
   "name": "@budget/api",
-  "version": "1.8.1",
+  "version": "1.8.2",
   "private": true,
   "type": "module",
   "scripts": {
@@ -18,10 +18,10 @@
     "@fastify/cookie": "^11.0.2",
     "@node-rs/argon2": "^2.0.2",
     "better-sqlite3": "^11.9.1",
-    "drizzle-orm": "^0.40.0",
+    "drizzle-orm": "^0.45.4",
     "fastify": "^5.2.2",
     "ws": "^8.18.1",
-    "zod": "^3.24.2"
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "@types/better-sqlite3": "^7.6.13",

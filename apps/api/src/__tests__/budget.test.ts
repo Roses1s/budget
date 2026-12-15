@@ -370,4 +370,98 @@ describe('Accounts, Privacy (Personal/Shared), Categories, Transactions & Transf
       await h.close();
     }
   });
+
+  it('rejects assigning partner userId on personal account transactions and protects categories used by budgets/challenges', async () => {
+    const h = await createTestHarness(true);
+    try {
+      const vanyaCookie = await h.loginAs('vanya@tanyavanya.ru', 'Password123!');
+      const tanyaMe = await h.app.inject({
+        method: 'GET',
+        url: '/api/auth/me',
+        headers: { cookie: await h.loginAs('tanya@tanyavanya.ru', 'Password456!') },
+      });
+      const tanyaId = tanyaMe.json<{ user: { id: string } }>().user.id;
+
+      // Vanya creates a personal account
+      const accRes = await h.app.inject({
+        method: 'POST',
+        url: '/api/accounts',
+        headers: { cookie: vanyaCookie },
+        payload: { name: 'Личная карта Вани', type: 'card', isPersonal: true, balance: 50000 },
+      });
+      expect(accRes.statusCode).toBe(201);
+      const personalAccId = accRes.json<{ account: { id: string } }>().account.id;
+
+      // Attempting to attribute a personal account transaction to partner MUST fail with 400
+      const badOwnerTx = await h.app.inject({
+        method: 'POST',
+        url: '/api/transactions',
+        headers: { cookie: vanyaCookie },
+        payload: {
+          type: 'expense',
+          amount: 1000,
+          date: '2026-12-10',
+          accountId: personalAccId,
+          categoryId: 'cat_exp_groceries',
+          userId: tanyaId,
+        },
+      });
+      expect(badOwnerTx.statusCode).toBe(400);
+
+      // Create a custom category, attach a budget limit (no transactions), try deleting -> MUST return 409
+      const catRes = await h.app.inject({
+        method: 'POST',
+        url: '/api/categories',
+        headers: { cookie: vanyaCookie },
+        payload: { name: 'Цветы', type: 'expense', icon: 'Gift', color: '#db2777' },
+      });
+      expect(catRes.statusCode).toBe(201);
+      const catId = catRes.json<{ category: { id: string } }>().category.id;
+
+      const budgetRes = await h.app.inject({
+        method: 'PUT',
+        url: '/api/budgets',
+        headers: { cookie: vanyaCookie },
+        payload: { month: '2026-12', categoryId: catId, limitAmount: 500000 },
+      });
+      expect(budgetRes.statusCode).toBe(200);
+
+      const delWithBudget = await h.app.inject({
+        method: 'DELETE',
+        url: `/api/categories/${catId}`,
+        headers: { cookie: vanyaCookie },
+      });
+      expect(delWithBudget.statusCode).toBe(409);
+
+      // Remove budget, attach a monthly challenge instead -> MUST still return 409
+      await h.app.inject({
+        method: 'DELETE',
+        url: `/api/budgets?month=2026-12&categoryId=${catId}`,
+        headers: { cookie: vanyaCookie },
+      });
+
+      const chalRes = await h.app.inject({
+        method: 'POST',
+        url: '/api/challenges',
+        headers: { cookie: vanyaCookie },
+        payload: {
+          month: '2026-12',
+          title: 'Лимит на цветы',
+          kind: 'category_limit',
+          categoryId: catId,
+          targetAmount: 300000,
+        },
+      });
+      expect(chalRes.statusCode).toBe(201);
+
+      const delWithChallenge = await h.app.inject({
+        method: 'DELETE',
+        url: `/api/categories/${catId}`,
+        headers: { cookie: vanyaCookie },
+      });
+      expect(delWithChallenge.statusCode).toBe(409);
+    } finally {
+      await h.close();
+    }
+  });
 });

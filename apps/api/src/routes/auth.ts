@@ -132,12 +132,14 @@ export function registerAuthRoutes(app: FastifyInstance, deps: AuthRoutesDeps): 
 
   app.post('/api/auth/logout', { preHandler: [requireAuth] }, async (request, reply) => {
     db.delete(sessions).where(eq(sessions.id, request.sessionId)).run();
+    hub?.disconnectSession(request.sessionId);
     clearSessionCookie(reply, env);
     return reply.code(204).send();
   });
 
   app.post('/api/auth/logout-all', { preHandler: [requireAuth] }, async (request, reply) => {
     db.delete(sessions).where(eq(sessions.userId, request.currentUser.id)).run();
+    hub?.disconnectUserSessions(request.currentUser.id);
     clearSessionCookie(reply, env);
     return reply.code(204).send();
   });
@@ -192,6 +194,8 @@ export function registerAuthRoutes(app: FastifyInstance, deps: AuthRoutesDeps): 
     db.delete(sessions)
       .where(and(eq(sessions.id, id), eq(sessions.userId, request.currentUser.id)))
       .run();
+
+    hub?.disconnectSession(id);
 
     if (id === request.sessionId) {
       clearSessionCookie(reply, env);
@@ -264,6 +268,8 @@ export function registerAuthRoutes(app: FastifyInstance, deps: AuthRoutesDeps): 
         .run();
     });
 
+    hub?.disconnectUserSessions(request.currentUser.id, request.sessionId);
+
     return { ok: true };
   });
 
@@ -317,6 +323,8 @@ export function registerAuthRoutes(app: FastifyInstance, deps: AuthRoutesDeps): 
         .where(and(eq(sessions.userId, request.currentUser.id), ne(sessions.id, request.sessionId)))
         .run();
     });
+
+    hub?.disconnectUserSessions(request.currentUser.id, request.sessionId);
 
     const updated = db.select().from(users).where(eq(users.id, request.currentUser.id)).get();
     if (!updated) {

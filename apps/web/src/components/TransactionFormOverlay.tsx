@@ -5,7 +5,7 @@ import {
   type TransactionType,
 } from '@budget/shared';
 import { Lock, Trash2 } from 'lucide-react';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useMeQuery } from '../hooks/useAuth';
 import {
   useAccountsQuery,
@@ -50,8 +50,31 @@ export function TransactionFormOverlay({
 }: TransactionFormOverlayProps) {
   const isEdit = Boolean(transaction);
   const { data: me } = useMeQuery();
-  const { data: accounts = [] } = useAccountsQuery(false);
-  const { data: allCategories = [] } = useCategoriesQuery({ includeArchived: false });
+  const { data: fetchedAccounts = [] } = useAccountsQuery(isEdit);
+  const { data: fetchedCategories = [] } = useCategoriesQuery({ includeArchived: isEdit });
+
+  // Keep active accounts/categories plus the archived account/category referenced by an existing transaction being edited
+  const accounts = useMemo(
+    () =>
+      fetchedAccounts.filter(
+        (a) =>
+          !a.isArchived ||
+          (transaction !== null &&
+            transaction !== undefined &&
+            (a.id === transaction.accountId || a.id === transaction.toAccountId)),
+      ),
+    [fetchedAccounts, transaction],
+  );
+
+  const allCategories = useMemo(
+    () =>
+      fetchedCategories.filter(
+        (c) =>
+          !c.isArchived ||
+          (transaction !== null && transaction !== undefined && c.id === transaction.categoryId),
+      ),
+    [fetchedCategories, transaction],
+  );
 
   const [type, setType] = useState<TransactionType>(initialType);
   const [amountRaw, setAmountRaw] = useState('');
@@ -63,6 +86,13 @@ export function TransactionFormOverlay({
   const [comment, setComment] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
+
+  const accountsRef = useRef(accounts);
+  const categoriesRef = useRef(allCategories);
+  accountsRef.current = accounts;
+  categoriesRef.current = allCategories;
+  const wasOpenRef = useRef(false);
+  const lastTxIdRef = useRef<string | null>(null);
 
   const createMut = useCreateTransactionMutation();
   const updateMut = useUpdateTransactionMutation();
@@ -86,8 +116,21 @@ export function TransactionFormOverlay({
     );
   }, [accounts, selectedFromAccount]);
 
+  // Initialize form ONLY when opening or switching the edited transaction (never wipe user input on background refetches)
   useEffect(() => {
-    if (!open) return;
+    if (!open) {
+      wasOpenRef.current = false;
+      lastTxIdRef.current = null;
+      return;
+    }
+
+    const txId = transaction?.id ?? null;
+    if (wasOpenRef.current && lastTxIdRef.current === txId) {
+      return;
+    }
+    wasOpenRef.current = true;
+    lastTxIdRef.current = txId;
+
     setError(null);
     setConfirmDeleteOpen(false);
 
@@ -101,33 +144,43 @@ export function TransactionFormOverlay({
       setUserId(transaction.userId);
       setComment(transaction.comment);
     } else {
+      const currentAccounts = accountsRef.current;
+      const currentCategories = categoriesRef.current;
       setType(initialType);
       setAmountRaw(
         initialDraft?.amountKopecks ? kopecksToInputString(initialDraft.amountKopecks) : '',
       );
       setDate(todayIso());
-      setAccountId(accounts[0]?.id ?? '');
+      setAccountId(currentAccounts[0]?.id ?? '');
       setToAccountId('');
       const targetType = initialType === 'income' ? 'income' : 'expense';
       const exactCat = initialDraft?.categoryId
-        ? allCategories.find((c) => c.id === initialDraft.categoryId && c.type === targetType)
+        ? currentCategories.find((c) => c.id === initialDraft.categoryId && c.type === targetType)
         : undefined;
       const hint = initialDraft?.categoryHint?.toLowerCase();
       const matchedCat =
         exactCat ??
         (hint
-          ? allCategories.find((c) => c.type === targetType && c.name.toLowerCase().includes(hint))
+          ? currentCategories.find(
+              (c) => c.type === targetType && c.name.toLowerCase().includes(hint),
+            )
           : undefined);
-      const defaultCat = matchedCat ?? allCategories.find((c) => c.type === targetType);
+      const defaultCat = matchedCat ?? currentCategories.find((c) => c.type === targetType);
       setCategoryId(initialType === 'transfer' ? '' : (defaultCat?.id ?? ''));
       setUserId(me?.user.id ?? '');
       setComment(initialDraft?.comment ?? '');
     }
-  }, [open, transaction, initialType, initialDraft, accounts, allCategories, me?.user.id]);
+  }, [open, transaction, initialType, initialDraft, me?.user.id]);
+
+  // Backfill default account if form opened before accounts query finished loading
+  useEffect(() => {
+    if (!open || accountId || accounts.length === 0) return;
+    setAccountId(accounts[0]?.id ?? '');
+  }, [open, accountId, accounts]);
 
   // Keep category valid when switching between expense <-> income
   useEffect(() => {
-    if (!open || type === 'transfer') return;
+    if (!open || type === 'transfer' || filteredCategories.length === 0) return;
     const stillValid = filteredCategories.some((c) => c.id === categoryId);
     if (!stillValid) {
       setCategoryId(filteredCategories[0]?.id ?? '');
@@ -174,7 +227,7 @@ export function TransactionFormOverlay({
       accountId,
       toAccountId: type === 'transfer' ? toAccountId : null,
       categoryId: type === 'transfer' ? null : categoryId,
-      userId: userId || me?.user.id,
+      userId: selectedFromAccount?.isPersonal ? me?.user.id : userId || me?.user.id,
       comment: comment.trim(),
     };
 
@@ -294,7 +347,8 @@ export function TransactionFormOverlay({
                 {accounts.map((acc) => (
                   <option key={acc.id} value={acc.id}>
                     {acc.name}
-                    {acc.isPersonal ? ' (личный)' : ''} —{' '}
+                    {acc.isPersonal ? ' (личный)' : ''}
+                    {acc.isArchived ? ' (архив)' : ''} —{' '}
                     {formatMoney(acc.balance, { hideZeroKopecks: true })}
                   </option>
                 ))}
@@ -328,7 +382,8 @@ export function TransactionFormOverlay({
                     {compatibleTargetAccounts.map((acc) => (
                       <option key={acc.id} value={acc.id}>
                         {acc.name}
-                        {acc.isPersonal ? ' (личный)' : ''} —{' '}
+                        {acc.isPersonal ? ' (личный)' : ''}
+                        {acc.isArchived ? ' (архив)' : ''} —{' '}
                         {formatMoney(acc.balance, { hideZeroKopecks: true })}
                       </option>
                     ))}
@@ -361,7 +416,10 @@ export function TransactionFormOverlay({
                         >
                           <CategoryIcon name={cat.icon} className="h-3.5 w-3.5" />
                         </span>
-                        <span className="truncate">{cat.name}</span>
+                        <span className="truncate">
+                          {cat.name}
+                          {cat.isArchived ? ' (архив)' : ''}
+                        </span>
                       </button>
                     );
                   })}

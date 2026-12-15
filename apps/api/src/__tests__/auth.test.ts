@@ -4,6 +4,7 @@ import { buildApp } from '../app.js';
 import { openDatabase } from '../db/index.js';
 import { runMigrations } from '../db/migrate.js';
 import { loadEnv } from '../env.js';
+import { LoginRateLimiter } from '../lib/rate-limit.js';
 import {
   createUserAccount,
   DuplicateEmailError,
@@ -474,5 +475,73 @@ describe('Health, 2-user limit, Auth & Rate Limiting', () => {
       await app.close();
       dbCtx.close();
     }
+  });
+
+  it('disconnects active WebSocket connections with 4401 when their session is revoked', async () => {
+    const h = await createTestHarness(true);
+    try {
+      const address = await h.app.listen({ host: '127.0.0.1', port: 0 });
+      const wsUrl = address.replace(/^http/, 'ws') + '/api/ws';
+
+      const cookie1 = await h.loginAs('vanya@tanyavanya.ru', 'Password123!');
+      const cookie2 = await h.loginAs('vanya@tanyavanya.ru', 'Password123!');
+
+      const openWs = (cookie: string) =>
+        new Promise<WebSocket>((resolve, reject) => {
+          const ws = new WebSocket(wsUrl, { headers: { cookie } });
+          ws.once('open', () => resolve(ws));
+          ws.once('error', reject);
+        });
+
+      const ws1 = await openWs(cookie1);
+      const ws2 = await openWs(cookie2);
+
+      const ws2Closed = new Promise<number>((resolve) => {
+        ws2.once('close', (code) => resolve(code));
+      });
+
+      // Find session 2 from session 1's device list and revoke it
+      const listRes = await h.app.inject({
+        method: 'GET',
+        url: '/api/auth/sessions',
+        headers: { cookie: cookie1 },
+      });
+      const list = listRes.json<{ sessions: { id: string; isCurrent: boolean }[] }>().sessions;
+      const otherSession = list.find((s) => !s.isCurrent);
+      expect(otherSession).toBeDefined();
+
+      const revokeRes = await h.app.inject({
+        method: 'DELETE',
+        url: `/api/auth/sessions/${otherSession!.id}`,
+        headers: { cookie: cookie1 },
+      });
+      expect(revokeRes.statusCode).toBe(204);
+
+      expect(await ws2Closed).toBe(4401);
+      expect(ws1.readyState).toBe(WebSocket.OPEN);
+
+      ws1.close();
+    } finally {
+      await h.close();
+    }
+  });
+
+  it('caps tracked keys in LoginRateLimiter under distributed floods', () => {
+    let clock = 1_000_000;
+    const limiter = new LoginRateLimiter({
+      maxAttempts: 3,
+      windowMs: 60_000,
+      maxKeys: 5,
+      now: () => clock,
+    });
+
+    for (let i = 0; i < 12; i++) {
+      limiter.recordAttempt(`ip:10.0.0.${i}`);
+      clock += 10;
+    }
+
+    // Oldest key (ip:10.0.0.0) was evicted; newest keys remain tracked
+    expect(limiter.check('ip:10.0.0.0').remaining).toBe(3);
+    expect(limiter.check('ip:10.0.0.11').remaining).toBe(2);
   });
 });

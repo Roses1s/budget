@@ -8,7 +8,13 @@ import { and, asc, count, eq } from 'drizzle-orm';
 import { type FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { type AppDb } from '../db/index.js';
-import { categories, transactions, type CategoryRow } from '../db/schema.js';
+import {
+  budgets,
+  categories,
+  monthlyChallenges,
+  transactions,
+  type CategoryRow,
+} from '../db/schema.js';
 import { type AppEnv } from '../env.js';
 import { generateId } from '../lib/crypto.js';
 import { HttpError } from '../lib/errors.js';
@@ -148,6 +154,32 @@ export function registerCategoryRoutes(
       throw new HttpError(
         409,
         'Категория используется в операциях. Вместо удаления перенесите её в архив.',
+      );
+    }
+
+    const budgetUsage = db
+      .select({ total: count() })
+      .from(budgets)
+      .where(eq(budgets.categoryId, id))
+      .get();
+
+    if ((budgetUsage?.total ?? 0) > 0) {
+      throw new HttpError(
+        409,
+        'Для категории заданы лимиты бюджета. Вместо удаления перенесите её в архив или удалите лимиты.',
+      );
+    }
+
+    const challengeUsage = db
+      .select({ total: count() })
+      .from(monthlyChallenges)
+      .where(eq(monthlyChallenges.categoryId, id))
+      .get();
+
+    if ((challengeUsage?.total ?? 0) > 0) {
+      throw new HttpError(
+        409,
+        'Категория используется в челленджах месяца. Вместо удаления перенесите её в архив.',
       );
     }
 

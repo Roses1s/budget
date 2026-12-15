@@ -23,7 +23,7 @@ import {
   type TogetherSummaryDto,
   type WishlistItemDto,
 } from '@budget/shared';
-import { and, asc, desc, eq, ne } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray, ne } from 'drizzle-orm';
 import { type FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { type AppDb } from '../db/index.js';
@@ -102,11 +102,12 @@ function loadTogetherSummary(db: AppDb, currentUserId: string): TogetherSummaryD
     };
   });
 
-  // 2. Realtime shopping list
+  // 2. Realtime shopping list (all unchecked first, bounded history of checked items)
   const shoppingRows = db
     .select()
     .from(shoppingItems)
     .orderBy(asc(shoppingItems.isChecked), desc(shoppingItems.createdAt))
+    .limit(200)
     .all();
 
   const shoppingDtos: ShoppingItemDto[] = shoppingRows.map((row) => {
@@ -132,6 +133,7 @@ function loadTogetherSummary(db: AppDb, currentUserId: string): TogetherSummaryD
     .select()
     .from(importantDates)
     .orderBy(asc(importantDates.date), asc(importantDates.createdAt))
+    .limit(100)
     .all();
 
   const dateDtos: ImportantDateDto[] = dateRows.map((row) => ({
@@ -146,11 +148,12 @@ function loadTogetherSummary(db: AppDb, currentUserId: string): TogetherSummaryD
     updatedAt: row.updatedAt,
   }));
 
-  // 4. Wishlist (Zero-Spoiler Guarantee: owner NEVER sees reservation status)
+  // 4. Wishlist (Zero-Spoiler Guarantee: owner NEVER sees reservation status; active items first)
   const wishlistRows = db
     .select()
     .from(wishlistItems)
     .orderBy(asc(wishlistItems.isReceived), desc(wishlistItems.createdAt))
+    .limit(200)
     .all();
 
   const wishlistDtos: WishlistItemDto[] = wishlistRows.map((row) => {
@@ -172,14 +175,19 @@ function loadTogetherSummary(db: AppDb, currentUserId: string): TogetherSummaryD
     };
   });
 
-  // 5. Ideas + votes
+  // 5. Ideas + votes (active ideas first, votes loaded only for returned ideas)
   const ideaRows = db
     .select()
     .from(ideaItems)
     .orderBy(asc(ideaItems.isDone), desc(ideaItems.createdAt))
+    .limit(200)
     .all();
 
-  const voteRows = db.select().from(ideaVotes).all();
+  const ideaIds = ideaRows.map((r) => r.id);
+  const voteRows =
+    ideaIds.length > 0
+      ? db.select().from(ideaVotes).where(inArray(ideaVotes.ideaId, ideaIds)).all()
+      : [];
   const votesByIdea = new Map<string, Map<string, IdeaVoteValue>>();
   for (const v of voteRows) {
     let perIdea = votesByIdea.get(v.ideaId);
@@ -212,8 +220,21 @@ function loadTogetherSummary(db: AppDb, currentUserId: string): TogetherSummaryD
     };
   });
 
-  // 6. Coupons
-  const couponRows = db.select().from(coupons).orderBy(desc(coupons.updatedAt)).all();
+  // 6. Coupons (always include all active/redeemed + latest 50 fulfilled history)
+  const openCoupons = db
+    .select()
+    .from(coupons)
+    .where(ne(coupons.status, 'fulfilled'))
+    .orderBy(desc(coupons.updatedAt))
+    .all();
+  const fulfilledCoupons = db
+    .select()
+    .from(coupons)
+    .where(eq(coupons.status, 'fulfilled'))
+    .orderBy(desc(coupons.updatedAt))
+    .limit(50)
+    .all();
+  const couponRows = [...openCoupons, ...fulfilledCoupons];
   const couponDtos: CouponDto[] = couponRows.map((row) => {
     const fromUser = userMap.get(row.fromUserId);
     const toUser = userMap.get(row.toUserId);

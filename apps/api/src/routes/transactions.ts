@@ -91,7 +91,11 @@ function validateSemantics(
 ): { resolvedUserId: string } {
   const fromAccount = assertAccountAccessible(db, input.accountId, currentUserId);
 
-  const resolvedUserId = input.userId ?? currentUserId;
+  if (fromAccount.isPersonal && input.userId && input.userId !== currentUserId) {
+    throw new HttpError(400, 'Операция по личному счёту может принадлежать только владельцу счёта');
+  }
+
+  const resolvedUserId = fromAccount.isPersonal ? currentUserId : (input.userId ?? currentUserId);
   const actor = db.select({ id: users.id }).from(users).where(eq(users.id, resolvedUserId)).get();
   if (!actor) {
     throw new HttpError(400, 'Указанный пользователь не найден');

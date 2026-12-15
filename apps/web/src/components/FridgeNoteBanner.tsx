@@ -112,12 +112,7 @@ export function FridgeNoteBanner({ note }: FridgeNoteBannerProps) {
   );
 
   return (
-    <div
-      role="status"
-      aria-live="polite"
-      className="fixed left-1/2 top-3 z-50 w-[calc(100%-24px)] max-w-md -translate-x-1/2"
-      style={{ marginTop: 'env(safe-area-inset-top, 0px)' }}
-    >
+    <div role="status" aria-live="polite" className="pointer-events-auto w-full">
       <div
         role="button"
         tabIndex={0}

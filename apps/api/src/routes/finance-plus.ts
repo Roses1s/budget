@@ -302,6 +302,13 @@ export function registerFinancePlusRoutes(app: FastifyInstance, deps: FinancePlu
       throw new HttpError(400, 'Для лимита по категории требуется категория расходов');
     }
 
+    if (existing.kind === 'category_limit' && body.categoryId !== undefined && nextCategoryId) {
+      const cat = db.select().from(categories).where(eq(categories.id, nextCategoryId)).get();
+      if (!cat || cat.type !== 'expense') {
+        throw new HttpError(400, 'Выберите существующую категорию расходов');
+      }
+    }
+
     db.update(monthlyChallenges)
       .set({
         title: body.title ?? existing.title,
@@ -396,6 +403,13 @@ export function registerFinancePlusRoutes(app: FastifyInstance, deps: FinancePlu
     const existing = db.select().from(plannedPurchases).where(eq(plannedPurchases.id, id)).get();
     if (!existing) {
       throw new HttpError(404, 'Покупка не найдена');
+    }
+
+    if (body.categoryId) {
+      const cat = db.select().from(categories).where(eq(categories.id, body.categoryId)).get();
+      if (!cat) {
+        throw new HttpError(400, 'Указанная категория не найдена');
+      }
     }
 
     db.update(plannedPurchases)

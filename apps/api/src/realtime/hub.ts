@@ -11,6 +11,7 @@ import { SESSION_COOKIE_NAME, verifySessionToken } from '../plugins/auth.js';
 interface TrackedSocket {
   ws: WebSocket;
   userId: string;
+  sessionId: string;
   isAlive: boolean;
 }
 
@@ -92,7 +93,7 @@ export class RealtimeHub {
       }
 
       this.wss.handleUpgrade(request, socket, head, (ws) => {
-        this.handleConnection(ws, verified.user.id);
+        this.handleConnection(ws, verified.user.id, verified.sessionId);
       });
     };
 
@@ -153,8 +154,8 @@ export class RealtimeHub {
     }
   }
 
-  private handleConnection(ws: WebSocket, userId: string): void {
-    const tracked: TrackedSocket = { ws, userId, isAlive: true };
+  private handleConnection(ws: WebSocket, userId: string, sessionId: string): void {
+    const tracked: TrackedSocket = { ws, userId, sessionId, isAlive: true };
     this.clients.add(tracked);
 
     this.send(ws, {
@@ -209,6 +210,43 @@ export class RealtimeHub {
       if (client.ws.readyState !== WebSocket.OPEN) continue;
       if (onlyUserId && client.userId !== onlyUserId) continue;
       client.ws.send(serialized);
+    }
+  }
+
+  /** Immediately close WebSocket connections belonging to a revoked session. */
+  disconnectSession(sessionId: string): void {
+    let removed = false;
+    for (const client of Array.from(this.clients)) {
+      if (client.sessionId !== sessionId) continue;
+      this.clients.delete(client);
+      removed = true;
+      if (client.ws.readyState === WebSocket.OPEN) {
+        client.ws.close(4401, 'Session revoked');
+      } else {
+        client.ws.terminate();
+      }
+    }
+    if (removed) {
+      this.broadcastPresence();
+    }
+  }
+
+  /** Immediately close WebSocket connections for a user (optionally keeping the current session). */
+  disconnectUserSessions(userId: string, exceptSessionId?: string): void {
+    let removed = false;
+    for (const client of Array.from(this.clients)) {
+      if (client.userId !== userId) continue;
+      if (exceptSessionId && client.sessionId === exceptSessionId) continue;
+      this.clients.delete(client);
+      removed = true;
+      if (client.ws.readyState === WebSocket.OPEN) {
+        client.ws.close(4401, 'Session revoked');
+      } else {
+        client.ws.terminate();
+      }
+    }
+    if (removed) {
+      this.broadcastPresence();
     }
   }
 

@@ -180,15 +180,21 @@ export function useRealtimeSync(enabled: boolean): void {
         }
       };
 
-      socket.onclose = () => {
+      socket.onclose = (event) => {
         if (ws === socket) {
           ws = null;
         }
         clearTimers();
         setPartnerOnline(false);
-        if (!disposed) {
-          scheduleReconnect();
+        if (disposed) return;
+
+        // 4401: server explicitly revoked this session — refresh auth state immediately instead of reconnecting
+        if (event.code === 4401) {
+          void qc.invalidateQueries({ queryKey: AUTH_ME_KEY });
+          return;
         }
+
+        scheduleReconnect();
       };
 
       socket.onerror = () => {
