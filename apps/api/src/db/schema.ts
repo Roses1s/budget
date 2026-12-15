@@ -182,6 +182,60 @@ export const gameMatches = sqliteTable(
   ],
 );
 
+export const fridgeNotes = sqliteTable(
+  'fridge_notes',
+  {
+    id: text('id').primaryKey(),
+    text: text('text').notNull(),
+    authorId: text('author_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'restrict' }),
+    heartedById: text('hearted_by_id').references(() => users.id, { onDelete: 'set null' }),
+    heartedAt: integer('hearted_at'),
+    createdAt: integer('created_at').notNull(),
+    updatedAt: integer('updated_at').notNull(),
+  },
+  (table) => [index('idx_fridge_notes_created').on(table.createdAt)],
+);
+
+export const shoppingItems = sqliteTable(
+  'shopping_items',
+  {
+    id: text('id').primaryKey(),
+    title: text('title').notNull(),
+    quantity: text('quantity').notNull().default(''),
+    isChecked: integer('is_checked', { mode: 'boolean' }).notNull().default(false),
+    addedById: text('added_by_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'restrict' }),
+    checkedById: text('checked_by_id').references(() => users.id, { onDelete: 'set null' }),
+    checkedAt: integer('checked_at'),
+    createdAt: integer('created_at').notNull(),
+    updatedAt: integer('updated_at').notNull(),
+  },
+  (table) => [index('idx_shopping_items_checked_created').on(table.isChecked, table.createdAt)],
+);
+
+export const importantDates = sqliteTable(
+  'important_dates',
+  {
+    id: text('id').primaryKey(),
+    title: text('title').notNull(),
+    date: text('date').notNull(), // YYYY-MM-DD
+    kind: text('kind', { enum: ['since', 'countdown'] })
+      .notNull()
+      .default('countdown'),
+    repeatYearly: integer('repeat_yearly', { mode: 'boolean' }).notNull().default(false),
+    icon: text('icon').notNull().default('Heart'),
+    createdById: text('created_by_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'restrict' }),
+    createdAt: integer('created_at').notNull(),
+    updatedAt: integer('updated_at').notNull(),
+  },
+  (table) => [index('idx_important_dates_date').on(table.date, table.createdAt)],
+);
+
 export type UserRow = typeof users.$inferSelect;
 export type SessionRow = typeof sessions.$inferSelect;
 export type AccountRow = typeof accounts.$inferSelect;
@@ -191,3 +245,6 @@ export type BudgetRow = typeof budgets.$inferSelect;
 export type GoalRow = typeof goals.$inferSelect;
 export type GoalContributionRow = typeof goalContributions.$inferSelect;
 export type GameMatchRow = typeof gameMatches.$inferSelect;
+export type FridgeNoteRow = typeof fridgeNotes.$inferSelect;
+export type ShoppingItemRow = typeof shoppingItems.$inferSelect;
+export type ImportantDateRow = typeof importantDates.$inferSelect;

@@ -20,10 +20,16 @@ import { CategoryIcon } from '../lib/icons';
 import { AdaptiveOverlay } from './AdaptiveOverlay';
 import { ConfirmDialog } from './ConfirmDialog';
 
+export interface TransactionDraft {
+  comment?: string;
+  categoryHint?: string;
+}
+
 interface TransactionFormOverlayProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   initialType?: TransactionType;
+  initialDraft?: TransactionDraft | null;
   transaction?: TransactionDto | null;
 }
 
@@ -37,6 +43,7 @@ export function TransactionFormOverlay({
   open,
   onOpenChange,
   initialType = 'expense',
+  initialDraft = null,
   transaction,
 }: TransactionFormOverlayProps) {
   const isEdit = Boolean(transaction);
@@ -97,14 +104,17 @@ export function TransactionFormOverlay({
       setDate(todayIso());
       setAccountId(accounts[0]?.id ?? '');
       setToAccountId('');
-      const defaultCat = allCategories.find(
-        (c) => c.type === (initialType === 'income' ? 'income' : 'expense'),
-      );
+      const targetType = initialType === 'income' ? 'income' : 'expense';
+      const hint = initialDraft?.categoryHint?.toLowerCase();
+      const matchedCat = hint
+        ? allCategories.find((c) => c.type === targetType && c.name.toLowerCase().includes(hint))
+        : undefined;
+      const defaultCat = matchedCat ?? allCategories.find((c) => c.type === targetType);
       setCategoryId(initialType === 'transfer' ? '' : (defaultCat?.id ?? ''));
       setUserId(me?.user.id ?? '');
-      setComment('');
+      setComment(initialDraft?.comment ?? '');
     }
-  }, [open, transaction, initialType, accounts, allCategories, me?.user.id]);
+  }, [open, transaction, initialType, initialDraft, accounts, allCategories, me?.user.id]);
 
   // Keep category valid when switching between expense <-> income
   useEffect(() => {

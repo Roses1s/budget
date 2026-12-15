@@ -9,7 +9,7 @@ import {
   useNavigate,
   useSearchParams,
 } from 'react-router-dom';
-import { TransactionFormOverlay } from './components/TransactionFormOverlay';
+import { TransactionFormOverlay, type TransactionDraft } from './components/TransactionFormOverlay';
 import { useMeQuery } from './hooks/useAuth';
 import { useGamesAttentionQuery } from './hooks/useGamesAttention';
 import { useLayoutMode } from './hooks/useLayoutMode';
@@ -26,9 +26,10 @@ import { OverviewPage } from './pages/OverviewPage';
 import { TransactionsPage } from './pages/TransactionsPage';
 import { applyThemeToDom, usePreferencesStore } from './store/preferences';
 
-// Lazy-load AnalyticsPage (Chart.js) and GamesPage so initial JS stays well under 200 KB gzip
+// Lazy-load AnalyticsPage (Chart.js), GamesPage, and TogetherPage so initial JS stays well under 200 KB gzip
 const AnalyticsPage = lazy(() => import('./pages/AnalyticsPage'));
 const GamesPage = lazy(() => import('./pages/GamesPage'));
+const TogetherPage = lazy(() => import('./pages/TogetherPage'));
 
 function LazyFallback() {
   return (
@@ -47,6 +48,7 @@ export function App() {
   const [searchParams, setSearchParams] = useSearchParams();
   const [txOverlayOpen, setTxOverlayOpen] = useState(false);
   const [txInitialType, setTxInitialType] = useState<TransactionType>('expense');
+  const [txInitialDraft, setTxInitialDraft] = useState<TransactionDraft | null>(null);
   const [editingTx, setEditingTx] = useState<TransactionDto | null>(null);
   const [turnToast, setTurnToast] = useState<{
     matchId: string;
@@ -142,12 +144,21 @@ export function App() {
     const safeType: TransactionType =
       type === 'income' || type === 'transfer' || type === 'expense' ? type : 'expense';
     setEditingTx(null);
+    setTxInitialDraft(null);
     setTxInitialType(safeType);
+    setTxOverlayOpen(true);
+  }, []);
+
+  const openExpenseWithDraft = useCallback((draft: TransactionDraft) => {
+    setEditingTx(null);
+    setTxInitialDraft(draft);
+    setTxInitialType('expense');
     setTxOverlayOpen(true);
   }, []);
 
   const openEditTransaction = useCallback((tx: TransactionDto) => {
     setEditingTx(tx);
+    setTxInitialDraft(null);
     setTxInitialType(tx.type);
     setTxOverlayOpen(true);
   }, []);
@@ -183,6 +194,17 @@ export function App() {
         element={
           <Suspense fallback={<LazyFallback />}>
             <AnalyticsPage />
+          </Suspense>
+        }
+      />
+      <Route
+        path="/together"
+        element={
+          <Suspense fallback={<LazyFallback />}>
+            <TogetherPage
+              onRecordShoppingExpense={openExpenseWithDraft}
+              gamesBadgeCount={gamesBadgeCount}
+            />
           </Suspense>
         }
       />
@@ -261,6 +283,7 @@ export function App() {
         open={txOverlayOpen}
         onOpenChange={setTxOverlayOpen}
         initialType={txInitialType}
+        initialDraft={txInitialDraft}
         transaction={editingTx}
       />
     </>

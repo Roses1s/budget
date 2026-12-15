@@ -14,6 +14,7 @@ const ENTITY_TO_QUERY_KEYS: Record<SyncEntity, readonly (readonly string[])[]> =
   analytics: [['analytics']],
   profile: [AUTH_ME_KEY],
   games: [['games']],
+  together: [['together']],
 };
 
 /**
@@ -199,6 +200,7 @@ export function useRealtimeSync(enabled: boolean): void {
         void qc.invalidateQueries({ queryKey: ['goals'] });
         void qc.invalidateQueries({ queryKey: ['analytics'] });
         void qc.invalidateQueries({ queryKey: ['games'] });
+        void qc.invalidateQueries({ queryKey: ['together'] });
       }
     };
 

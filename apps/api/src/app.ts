@@ -13,6 +13,7 @@ import { registerBattleshipRoutes } from './routes/battleship.js';
 import { registerBudgetRoutes } from './routes/budgets.js';
 import { registerCategoryRoutes } from './routes/categories.js';
 import { registerGoalRoutes } from './routes/goals.js';
+import { registerTogetherRoutes } from './routes/together.js';
 import { registerTransactionRoutes } from './routes/transactions.js';
 
 export interface BuildAppOptions {
@@ -56,7 +57,7 @@ export function buildApp({
   app.get('/api/health', async () => {
     return {
       status: 'ok',
-      version: '1.2.2',
+      version: '1.3.0',
       stage: 'mvp',
       time: new Date().toISOString(),
     };
@@ -70,6 +71,7 @@ export function buildApp({
   registerGoalRoutes(app, { db, env, hub, now });
   registerAnalyticsRoutes(app, { db, env, now });
   registerBattleshipRoutes(app, { db, env, hub, now });
+  registerTogetherRoutes(app, { db, env, hub, now });
 
   app.setNotFoundHandler(async (_request, reply) => {
     return reply.code(404).send({

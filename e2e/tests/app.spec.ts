@@ -37,6 +37,7 @@ test.describe('Tanya & Vanya PWA — End-to-End', () => {
       '/budget',
       '/goals',
       '/analytics',
+      '/together',
       '/games',
       '/more',
     ]) {
@@ -51,6 +52,9 @@ test.describe('Tanya & Vanya PWA — End-to-End', () => {
         await page.setViewportSize({ width, height: 844 });
         await page.goto('/');
         await expect(page.getByText('Общий баланс')).toBeVisible();
+        await assertNoHorizontalOverflow(page);
+        await page.goto('/together');
+        await expect(page.getByRole('tablist', { name: /Мы вдвоём/i })).toBeVisible();
         await assertNoHorizontalOverflow(page);
       }
     }
@@ -183,5 +187,30 @@ test.describe('Tanya & Vanya PWA — End-to-End', () => {
     const opponentGrid = page.getByRole('grid', { name: 'Поле соперника' });
     await opponentGrid.getByRole('gridcell').first().click();
     await expect(page.getByText(/Последний выстрел/i)).toBeVisible();
+
+    // 7. Together Wave 1: fridge note -> visible on Overview widget, realtime shopping list -> record as expense, dates & games tabs
+    const noteText = `Люблю тебя_${suffix}`;
+    const itemTitle = `Молоко_${suffix}`;
+    await page.goto('/together');
+    await page.locator('#together-note-input').fill(noteText);
+    await page.getByRole('button', { name: 'Повесить на холодильник' }).click();
+    await expect(page.getByText(noteText).first()).toBeVisible();
+
+    // Check compact widget on Overview shows the note
+    await page.goto('/');
+    await expect(page.getByText(noteText).first()).toBeVisible();
+
+    // Shopping list tab
+    await page.goto('/together?tab=shopping');
+    await page.getByLabel('Название товара').fill(itemTitle);
+    await page.getByRole('button', { name: 'Добавить в список' }).click();
+    await expect(page.getByText(itemTitle)).toBeVisible();
+    await page.getByText(itemTitle).click();
+    await expect(page.getByRole('button', { name: 'Записать в расходы' })).toBeVisible();
+
+    // Games hub inside Together tab
+    await page.getByRole('tab', { name: /Игры/i }).click();
+    await expect(page.getByText('Морской бой')).toBeVisible();
+    await assertNoHorizontalOverflow(page);
   });
 });

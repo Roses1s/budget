@@ -8,4 +8,5 @@ export * from './schemas/budgets.js';
 export * from './schemas/goals.js';
 export * from './schemas/analytics.js';
 export * from './schemas/realtime.js';
+export * from './schemas/together.js';
 export * from './games/battleship.js';

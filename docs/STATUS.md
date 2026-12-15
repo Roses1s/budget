@@ -2,7 +2,7 @@
 
 ## Сейчас
 
-- **Статус:** стабильный релиз в продакшене (`v1.2.2`, `/api/health` → `{"status":"ok","version":"1.2.2","stage":"mvp"}`).
+- **Статус:** стабильный релиз в продакшене (`v1.3.0`, `/api/health` → `{"status":"ok","version":"1.3.0","stage":"mvp"}`).
 - **Актуальная рабочая ветка:** `arena/b3cf3be5-budget` (в `main` ничего не вливается; автодеплой работает с любой ветки `arena/**`).
 - **Домен:** `https://tanyavanya.ru` (оба пользователя созданы, приложение проверено и работает на Samsung Galaxy A55 и iPhone 11).
 - **Последняя проверенная сборка:**
@@ -12,24 +12,26 @@
 
 ### Реализованные модули
 
-| Модуль                                                                                                                   | Статус | Ключевые файлы                                                                                        |
-| ------------------------------------------------------------------------------------------------------------------------ | ------ | ----------------------------------------------------------------------------------------------------- |
-| Аутентификация (Argon2id, 30д cookie-сессия, rate limit 5/15м, смена пароля, выход со всех устройств, CLI лимит 2 юзера) | Готово | `apps/api/src/routes/auth.ts`, `apps/api/src/plugins/auth.ts`, `apps/api/src/cli/create-user.ts`      |
-| Профиль и темы (`light`/`dark`/`system`/`amoled` без FOUC, haptics toggle)                                               | Готово | `apps/web/index.html`, `apps/web/src/store/preferences.ts`, `apps/web/src/pages/MorePage.tsx`         |
-| Счета (общие и личные `1A`, архив, переводы)                                                                             | Готово | `apps/api/src/routes/accounts.ts`, `apps/web/src/pages/AccountsPage.tsx`                              |
-| Категории (дефолты РФ + кастомные с Lucide-иконкой и цветом)                                                             | Готово | `apps/api/src/routes/categories.ts`, `apps/web/src/pages/CategoriesPage.tsx`                          |
-| Операции (расход/доход/перевод, пагинация 50, поиск с `ru_lower`, фильтры) и Обзор                                       | Готово | `apps/api/src/routes/transactions.ts`, `apps/web/src/pages/{OverviewPage,TransactionsPage}.tsx`       |
-| Месячные бюджеты (прогресс `<80%` / `80–100%` / `>100%`)                                                                 | Готово | `apps/api/src/routes/budgets.ts`, `apps/web/src/pages/BudgetPage.tsx`                                 |
-| Цели накоплений (`2A`, взносы/снятия с автором, архив)                                                                   | Готово | `apps/api/src/routes/goals.ts`, `apps/web/src/pages/GoalsPage.tsx`                                    |
-| Аналитика (ленивый Chart.js: доходы vs расходы, структура по категориям, динамика 6 мес.)                                | Готово | `apps/api/src/routes/analytics.ts`, `apps/web/src/pages/AnalyticsPage.tsx`                            |
-| Realtime `/api/ws` (presence, авто-реконнект после сна iOS, `invalidateQueries`)                                         | Готово | `apps/api/src/realtime/hub.ts`, `apps/web/src/hooks/useRealtimeSync.ts`                               |
-| Каталог мини-игр (`GameModule`, `3A`) + «Морской бой» 10×10 (бот easy/medium + PvP, 0 утечки кораблей)                   | Готово | `packages/shared/src/games/battleship.ts`, `apps/api/src/routes/battleship.ts`, `apps/web/src/games/` |
+| Модуль                                                                                                                       | Статус | Ключевые файлы                                                                                                      |
+| ---------------------------------------------------------------------------------------------------------------------------- | ------ | ------------------------------------------------------------------------------------------------------------------- |
+| Аутентификация (Argon2id, 30д cookie-сессия, rate limit 5/15м, смена пароля, выход со всех устройств, CLI лимит 2 юзера)     | Готово | `apps/api/src/routes/auth.ts`, `apps/api/src/plugins/auth.ts`, `apps/api/src/cli/create-user.ts`                    |
+| Профиль и темы (`light`/`dark`/`system`/`amoled` без FOUC, haptics toggle)                                                   | Готово | `apps/web/index.html`, `apps/web/src/store/preferences.ts`, `apps/web/src/pages/MorePage.tsx`                       |
+| Счета (общие и личные `1A`, архив, переводы)                                                                                 | Готово | `apps/api/src/routes/accounts.ts`, `apps/web/src/pages/AccountsPage.tsx`                                            |
+| Категории (дефолты РФ + кастомные с Lucide-иконкой и цветом)                                                                 | Готово | `apps/api/src/routes/categories.ts`, `apps/web/src/pages/CategoriesPage.tsx`                                        |
+| Операции (расход/доход/перевод, пагинация 50, поиск с `ru_lower`, фильтры) и Обзор                                           | Готово | `apps/api/src/routes/transactions.ts`, `apps/web/src/pages/{OverviewPage,TransactionsPage}.tsx`                     |
+| Месячные бюджеты (прогресс `<80%` / `80–100%` / `>100%`)                                                                     | Готово | `apps/api/src/routes/budgets.ts`, `apps/web/src/pages/BudgetPage.tsx`                                               |
+| Цели накоплений (`2A`, взносы/снятия с автором, архив)                                                                       | Готово | `apps/api/src/routes/goals.ts`, `apps/web/src/pages/GoalsPage.tsx`                                                  |
+| Аналитика (ленивый Chart.js: доходы vs расходы, структура по категориям, динамика 6 мес.)                                    | Готово | `apps/api/src/routes/analytics.ts`, `apps/web/src/pages/AnalyticsPage.tsx`                                          |
+| Realtime `/api/ws` (presence, авто-реконнект после сна iOS, `invalidateQueries`)                                             | Готово | `apps/api/src/realtime/hub.ts`, `apps/web/src/hooks/useRealtimeSync.ts`                                             |
+| Каталог мини-игр (`GameModule`, `3A`) + «Морской бой 2.0» (бот easy/medium/hard, Залп, SVG-корабли, PvP)                     | Готово | `packages/shared/src/games/battleship.ts`, `apps/api/src/routes/battleship.ts`, `apps/web/src/games/`               |
+| «Мы вдвоём» — Волна 1 (Записка на холодильник, Список покупок в реальном времени + в расходы, Важные даты, виджет на Обзоре) | Готово | `packages/shared/src/schemas/together.ts`, `apps/api/src/routes/together.ts`, `apps/web/src/pages/TogetherPage.tsx` |
 
-### Миграции SQLite (Drizzle, 9 таблиц)
+### Миграции SQLite (Drizzle, 12 таблиц)
 
 - `apps/api/drizzle/0000_core.sql` — `users`, `sessions`, `accounts`, `categories`, `transactions`.
 - `apps/api/drizzle/0001_budgets_goals.sql` — `budgets`, `goals`, `goal_contributions`.
 - `apps/api/drizzle/0002_games.sql` — `game_matches`.
+- `apps/api/drizzle/0003_together.sql` — `fridge_notes`, `shopping_items`, `important_dates`.
 
 ## Сервер и команды для владельца
 

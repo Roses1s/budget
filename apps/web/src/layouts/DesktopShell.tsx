@@ -4,6 +4,7 @@ import {
   BarChart3,
   Contrast,
   Gamepad2,
+  Heart,
   LayoutGrid,
   Monitor,
   Moon,
@@ -39,6 +40,7 @@ const SIDEBAR_NAV = [
   { to: '/budget', label: 'Бюджет', icon: PieChart, end: false },
   { to: '/goals', label: 'Цели', icon: Target, end: false },
   { to: '/analytics', label: 'Аналитика', icon: BarChart3, end: false },
+  { to: '/together', label: 'Вдвоём', icon: Heart, end: false },
   { to: '/games', label: 'Игры', icon: Gamepad2, end: false },
   { to: '/more', label: 'Профиль', icon: Settings, end: false },
 ];

@@ -1,12 +1,5 @@
 import { type TransactionType } from '@budget/shared';
-import {
-  ArrowLeftRight,
-  Gamepad2,
-  LayoutGrid,
-  MoreHorizontal,
-  PieChart,
-  WifiOff,
-} from 'lucide-react';
+import { ArrowLeftRight, Heart, LayoutGrid, MoreHorizontal, PieChart, WifiOff } from 'lucide-react';
 import { type ReactNode } from 'react';
 import { NavLink, useLocation } from 'react-router-dom';
 import { QuickAddFab } from '../components/QuickAddFab';
@@ -27,6 +20,7 @@ const ROUTE_TITLES: Record<string, string> = {
   '/budget': 'Бюджет',
   '/goals': 'Цели',
   '/analytics': 'Аналитика',
+  '/together': 'Мы вдвоём',
   '/games': 'Игры',
   '/games/battleship': 'Морской бой',
   '/more': 'Ещё',
@@ -36,7 +30,7 @@ const NAV_ITEMS = [
   { to: '/', label: 'Обзор', icon: LayoutGrid, end: true },
   { to: '/transactions', label: 'Операции', icon: ArrowLeftRight, end: false },
   { to: '/budget', label: 'Бюджет', icon: PieChart, end: false },
-  { to: '/games', label: 'Игры', icon: Gamepad2, end: false },
+  { to: '/together', label: 'Вдвоём', icon: Heart, end: false },
   { to: '/more', label: 'Ещё', icon: MoreHorizontal, end: false },
 ];
 
@@ -45,6 +39,8 @@ export function MobileShell({ children, onQuickAdd, gamesBadgeCount = 0 }: Mobil
   const title = ROUTE_TITLES[pathname] ?? 'Бюджет';
   const health = useHealthQuery();
   const isGamesRoute = pathname === '/games' || pathname.startsWith('/games/');
+  const isTogetherRoute = pathname === '/together' || pathname.startsWith('/together/');
+  const hideFab = isGamesRoute || isTogetherRoute;
 
   return (
     <div className="flex h-[100dvh] w-full flex-col bg-bg text-text">
@@ -73,13 +69,13 @@ export function MobileShell({ children, onQuickAdd, gamesBadgeCount = 0 }: Mobil
 
       {/* Scrollable page content (extra bottom clearance for floating '+' FAB) */}
       <main className="scroll-pane safe-px flex-1">
-        <div className={`mx-auto max-w-lg px-3.5 py-4 ${isGamesRoute ? 'pb-6' : 'pb-24'}`}>
+        <div className={`mx-auto max-w-lg px-3.5 py-4 ${hideFab ? 'pb-6' : 'pb-24'}`}>
           {children}
         </div>
       </main>
 
-      {/* Floating '+' speed-dial button (hidden on mini-games routes) */}
-      <QuickAddFab onSelect={(type) => onQuickAdd(type)} hidden={isGamesRoute} />
+      {/* Floating '+' speed-dial button (hidden on Together & mini-games routes) */}
+      <QuickAddFab onSelect={(type) => onQuickAdd(type)} hidden={hideFab} />
 
       {/* Bottom navigation bar (5 evenly spaced tabs) */}
       <nav
@@ -95,15 +91,16 @@ export function MobileShell({ children, onQuickAdd, gamesBadgeCount = 0 }: Mobil
                 to={item.to}
                 end={item.end}
                 onClick={() => triggerHaptic(8)}
-                className={({ isActive }) =>
-                  `no-select flex min-h-[48px] flex-col items-center justify-center gap-0.5 rounded-xl px-1 text-[11px] font-medium leading-none active:bg-surface-subtle ${
-                    isActive ? 'text-accent' : 'text-text-muted'
-                  }`
-                }
+                className={({ isActive }) => {
+                  const active = isActive || (item.to === '/together' && isGamesRoute);
+                  return `no-select flex min-h-[48px] flex-col items-center justify-center gap-0.5 rounded-xl px-1 text-[11px] font-medium leading-none active:bg-surface-subtle ${
+                    active ? 'text-accent' : 'text-text-muted'
+                  }`;
+                }}
               >
                 <span className="relative flex items-center justify-center">
                   <Icon className="h-5 w-5 shrink-0" strokeWidth={1.9} />
-                  {item.to === '/games' && gamesBadgeCount > 0 ? (
+                  {item.to === '/together' && gamesBadgeCount > 0 ? (
                     <span
                       aria-label={`Активных ходов в играх: ${gamesBadgeCount}`}
                       className="absolute -right-2 -top-1 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-expense px-1 text-[10px] font-semibold leading-none text-white tabular-nums"

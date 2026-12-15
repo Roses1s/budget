@@ -22,7 +22,7 @@ export function GamesPage() {
       <div className="space-y-4">
         <div className="flex items-center">
           <Link
-            to="/games"
+            to="/together?tab=games"
             className="no-select inline-flex items-center gap-1.5 text-xs font-medium text-text-muted transition-colors hover:text-text"
           >
             <ArrowLeft className="h-3.5 w-3.5" />
