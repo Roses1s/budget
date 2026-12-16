@@ -2,13 +2,13 @@
 
 ## Сейчас
 
-- **Статус:** стабильный релиз в продакшене (`v1.21.0`, `/api/health` → `{"status":"ok","version":"1.21.0","stage":"mvp"}`).
+- **Статус:** стабильный релиз в продакшене (`v1.21.1`, `/api/health` → `{"status":"ok","version":"1.21.1","stage":"mvp"}`).
 - **Актуальная рабочая ветка:** `arena/b3cf3be5-budget` (в `main` ничего не вливается; автодеплой работает с любой ветки `arena/**`).
 - **Домен:** `https://tanyavanya.ru` (оба пользователя созданы, приложение проверено и работает на Samsung Galaxy A55 и iPhone 11).
-- **Последняя проверенная сборка (`v1.20.0`):**
-  - Начальный JS-бандл: **173,10 КБ gzip** (`index` 143,00 + `react` 15,67 + `query` 14,43; `<= 200 КБ` лимит), CSS: **9,21 КБ gzip**, Service Worker (`sw.js`): **6,16 КБ gzip**.
-  - Ленивые чанки: `AnalyticsPage` (Chart.js + мини-Wrapped) **65,22 КБ**, `TogetherPage` (включая «Идеи для свиданий», свайпы и 47 пресетов) **22,90 КБ**, `MorePage` **10,87 КБ**, `BudgetPage` **10,28 КБ**, `GoalsPage` **5,95 КБ**, `FaqPage` **4,68 КБ**, `AccountsPage` **3,07 КБ**, `CategoriesPage` **2,60 КБ**, `GamesLobby` **3,67 КБ**, `GamesPage` **0,57 КБ**, `BattleshipGame` **19,41 КБ**, `UnoGame` **15,90 КБ**, `QuizGame` **14,07 КБ**, `WordleGame` **10,25 КБ**, `GomokuGame` **5,97 КБ** gzip.
-  - Автотесты: **85/85 Vitest** (`@budget/shared` 29, `@budget/web` 6, `@budget/api` 50) + **6/6 Playwright E2E** (`iphone-11` WebKit `414×896`, `android-a55` Chromium `412×915` + `360/390/414 px` вкл. УНО 2.0, `desktop` Chromium `1280×720`) + **0 уязвимостей** в `pnpm audit --prod`.
+- **Последняя проверенная сборка (`v1.21.1`):**
+  - Начальный JS-бандл: **178,24 КБ gzip** (`index` 148,14 + `react` 15,67 + `query` 14,43; `<= 200 КБ` лимит), CSS: **9,33 КБ gzip**, Service Worker (`sw.js`): **6,16 КБ gzip**.
+  - Ленивые чанки: `AnalyticsPage` (Chart.js + мини-Wrapped) **65,21 КБ**, `TogetherPage` (включая «Идеи для свиданий», свайпы и 47 пресетов) **22,91 КБ**, `MorePage` **13,45 КБ**, `BudgetPage` **10,14 КБ**, `GoalsPage` **5,94 КБ**, `FaqPage` **4,68 КБ**, `AccountsPage` **3,07 КБ**, `CategoriesPage` **2,60 КБ**, `GamesLobby` **3,74 КБ**, `GamesPage` **0,57 КБ**, `BattleshipGame` **19,29 КБ**, `UnoGame` **15,80 КБ**, `QuizGame` **14,07 КБ**, `WordleGame` **10,11 КБ**, `GomokuGame` **5,93 КБ** gzip.
+  - Автотесты: **96/96 Vitest** (`@budget/shared` 29, `@budget/web` 11, `@budget/api` 56) + **6/6 Playwright E2E** (`iphone-11` WebKit `414×896`, `android-a55` Chromium `412×915` + `360/390/414 px`, `desktop` Chromium `1280×720`) + **0 уязвимостей** в `pnpm audit --prod`.
 
 ### Реализованные модули
 

@@ -13,7 +13,6 @@ import {
   UNO_COLOR_LABELS,
   unoCallSchema,
   unoReactionSchema,
-  type CouponIcon,
   type UnoBotStep,
   type UnoCard,
   type UnoColor,
@@ -33,6 +32,7 @@ import { type AppDb } from '../db/index.js';
 import { coupons, gameMatches, users, type GameMatchRow, type UserRow } from '../db/schema.js';
 import { type AppEnv } from '../env.js';
 import { HttpError } from '../lib/errors.js';
+import { parseGameStateJson, pickCouponIconForWager } from '../lib/game-wager.js';
 import { createRequireAuth } from '../plugins/auth.js';
 import { type PushService } from '../push/service.js';
 import { type RealtimeHub } from '../realtime/hub.js';
@@ -110,24 +110,6 @@ function pushEvent(state: InternalUnoState, entry: InternalEvent): void {
   state.recentEvents = [...state.recentEvents, entry].slice(-12);
 }
 
-function pickCouponIconForWager(wager: string): CouponIcon {
-  const lower = wager.toLowerCase();
-  if (lower.includes('кофе') || lower.includes('чай') || lower.includes('завтрак')) return 'Coffee';
-  if (lower.includes('фильм') || lower.includes('кино') || lower.includes('сериал')) return 'Film';
-  if (
-    lower.includes('ужин') ||
-    lower.includes('еда') ||
-    lower.includes('десерт') ||
-    lower.includes('пицц')
-  ) {
-    return 'Utensils';
-  }
-  if (lower.includes('массаж') || lower.includes('объя') || lower.includes('поцел')) return 'Heart';
-  if (lower.includes('билет') || lower.includes('поход') || lower.includes('свидан'))
-    return 'Ticket';
-  return 'Gift';
-}
-
 function createInitialUnoState(rules: UnoRuleSet, wager: string | null): InternalUnoState {
   const dealt = dealInitialUnoHands();
   return {
@@ -157,7 +139,7 @@ function createInitialUnoState(rules: UnoRuleSet, wager: string | null): Interna
 }
 
 function parseState(row: GameMatchRow): InternalUnoState {
-  return JSON.parse(row.stateJson) as InternalUnoState;
+  return parseGameStateJson<InternalUnoState>(row.stateJson, 'uno');
 }
 
 function getUserRole(row: GameMatchRow, userId: string): PlayerRole | null {
@@ -739,8 +721,8 @@ export function registerUnoRoutes(
     return map;
   };
 
-  const loadUnoMatch = (matchId: string): GameMatchRow => {
-    const row = db
+  const loadUnoMatch = (matchId: string, conn: Pick<AppDb, 'select'> = db): GameMatchRow => {
+    const row = conn
       .select()
       .from(gameMatches)
       .where(and(eq(gameMatches.id, matchId), eq(gameMatches.gameId, 'uno')))
@@ -934,75 +916,87 @@ export function registerUnoRoutes(
       const body = playUnoCardSchema.parse(request.body);
       const userId = request.currentUser.id;
       const usersMap = loadUsersMap();
-      const row = loadUnoMatch(request.params.id);
 
-      const role = getUserRole(row, userId);
-      if (!role) throw new HttpError(403, 'Вы не участвуете в этом матче');
-      if (row.status !== 'playing') throw new HttpError(409, 'Матч уже завершён');
-      if (row.turnPlayer !== role) throw new HttpError(409, 'Сейчас ход соперника');
+      const { updated, state, role, nextTurn, status, botSteps } = db.transaction((tx) => {
+        const row = loadUnoMatch(request.params.id, tx);
 
-      const state = parseState(row);
-      const ts = now();
-      const res = applyPlayCards(
-        state,
-        role,
-        request.currentUser.name,
-        body.cardIds,
-        body.chosenColor,
-        body.callUno,
-        ts,
-      );
+        const r = getUserRole(row, userId);
+        if (!r) throw new HttpError(403, 'Вы не участвуете в этом матче');
+        if (row.status !== 'playing') throw new HttpError(409, 'Матч уже завершён');
+        if (row.turnPlayer !== r) throw new HttpError(409, 'Сейчас ход соперника');
 
-      let nextTurn = res.nextTurn;
-      let status: UnoMatchStatus = res.finished ? 'finished' : 'playing';
-      let winnerRole: PlayerRole | null = res.finished ? role : null;
-      let finishedAt: number | null = res.finished ? ts : null;
-      let botSteps: UnoBotStep[] = [];
+        const st = parseState(row);
+        const ts = now();
+        const res = applyPlayCards(
+          st,
+          r,
+          request.currentUser.name,
+          body.cardIds,
+          body.chosenColor,
+          body.callUno,
+          ts,
+        );
 
-      if (status === 'playing' && row.mode !== 'pvp' && nextTurn === 'p2') {
-        const botRes = executeBotTurns(state, row.mode as Exclude<UnoMode, 'pvp'>, ts + 10);
-        botSteps = botRes.botSteps;
-        nextTurn = botRes.nextTurn;
-        if (botRes.finished) {
-          status = 'finished';
-          winnerRole = 'p2';
-          finishedAt = ts + 20;
+        let nTurn = res.nextTurn;
+        let stStatus: UnoMatchStatus = res.finished ? 'finished' : 'playing';
+        let winnerRole: PlayerRole | null = res.finished ? r : null;
+        let finishedAt: number | null = res.finished ? ts : null;
+        let bSteps: UnoBotStep[] = [];
+
+        if (stStatus === 'playing' && row.mode !== 'pvp' && nTurn === 'p2') {
+          const botRes = executeBotTurns(st, row.mode as Exclude<UnoMode, 'pvp'>, ts + 10);
+          bSteps = botRes.botSteps;
+          nTurn = botRes.nextTurn;
+          if (botRes.finished) {
+            stStatus = 'finished';
+            winnerRole = 'p2';
+            finishedAt = ts + 20;
+          }
         }
-      }
 
-      const updated: GameMatchRow = {
-        ...row,
-        status,
-        turnPlayer: nextTurn,
-        winnerRole,
-        stateJson: JSON.stringify(state),
-        updatedAt: ts,
-        finishedAt,
-      };
+        const nextRow: GameMatchRow = {
+          ...row,
+          status: stStatus,
+          turnPlayer: nTurn,
+          winnerRole,
+          stateJson: JSON.stringify(st),
+          updatedAt: ts,
+          finishedAt,
+        };
 
-      db.update(gameMatches)
-        .set({
-          status: updated.status,
-          turnPlayer: updated.turnPlayer,
-          winnerRole: updated.winnerRole,
-          stateJson: updated.stateJson,
-          updatedAt: updated.updatedAt,
-          finishedAt: updated.finishedAt,
-        })
-        .where(eq(gameMatches.id, row.id))
-        .run();
+        tx.update(gameMatches)
+          .set({
+            status: nextRow.status,
+            turnPlayer: nextRow.turnPlayer,
+            winnerRole: nextRow.winnerRole,
+            stateJson: nextRow.stateJson,
+            updatedAt: nextRow.updatedAt,
+            finishedAt: nextRow.finishedAt,
+          })
+          .where(eq(gameMatches.id, row.id))
+          .run();
+
+        return {
+          updated: nextRow,
+          state: st,
+          role: r,
+          nextTurn: nTurn,
+          status: stStatus,
+          botSteps: bSteps,
+        };
+      });
 
       notifyUnoUpdate(userId);
 
-      if (row.mode === 'pvp') {
+      if (updated.mode === 'pvp') {
         if (status === 'finished') {
           push.notifyPartner({
             actorId: userId,
             category: 'games',
             title: 'УНО — партия завершена',
             body: `${request.currentUser.name} выиграл(а) партию в УНО!`,
-            url: `/games/uno?match=${row.id}`,
-            tag: `game:uno:${row.id}`,
+            url: `/games/uno?match=${updated.id}`,
+            tag: `game:uno:${updated.id}`,
           });
         } else if (nextTurn !== role) {
           const myLeft = getHand(state, role).length;
@@ -1012,8 +1006,8 @@ export function registerUnoRoutes(
             category: 'games',
             title: 'Ваш ход в УНО',
             body: `${request.currentUser.name} сделал(а) ход${unoHint} — активный цвет: ${UNO_COLOR_LABELS[state.activeColor]}`,
-            url: `/games/uno?match=${row.id}`,
-            tag: `game:uno:${row.id}`,
+            url: `/games/uno?match=${updated.id}`,
+            tag: `game:uno:${updated.id}`,
           });
         }
       }
@@ -1032,144 +1026,151 @@ export function registerUnoRoutes(
     async (request) => {
       const userId = request.currentUser.id;
       const usersMap = loadUsersMap();
-      const row = loadUnoMatch(request.params.id);
 
-      const role = getUserRole(row, userId);
-      if (!role) throw new HttpError(403, 'Вы не участвуете в этом матче');
-      if (row.status !== 'playing') throw new HttpError(409, 'Матч уже завершён');
-      if (row.turnPlayer !== role) throw new HttpError(409, 'Сейчас ход соперника');
+      const { updated, role, nextTurn, drawnCard, canPlayDrawn, botSteps } = db.transaction(
+        (tx) => {
+          const row = loadUnoMatch(request.params.id, tx);
 
-      const state = parseState(row);
-      if (state.drawnCardId) {
-        throw new HttpError(409, 'Вы уже добрали карту — сыграйте её или нажмите «Пас»');
-      }
+          const r = getUserRole(row, userId);
+          if (!r) throw new HttpError(403, 'Вы не участвуете в этом матче');
+          if (row.status !== 'playing') throw new HttpError(409, 'Матч уже завершён');
+          if (row.turnPlayer !== r) throw new HttpError(409, 'Сейчас ход соперника');
 
-      const ts = now();
-      const oppRole = otherRole(role);
-      if (state.unoVulnerable === oppRole) {
-        state.unoVulnerable = null;
-      }
+          const st = parseState(row);
+          if (st.drawnCardId) {
+            throw new HttpError(409, 'Вы уже добрали карту — сыграйте её или нажмите «Пас»');
+          }
 
-      let nextTurn: PlayerRole = role;
-      let drawnCard: UnoCard | null = null;
-      let canPlayDrawn = false;
-      let status: UnoMatchStatus = 'playing';
-      let winnerRole: PlayerRole | null = null;
-      let finishedAt: number | null = null;
-      let botSteps: UnoBotStep[] = [];
+          const ts = now();
+          const oppRole = otherRole(r);
+          if (st.unoVulnerable === oppRole) {
+            st.unoVulnerable = null;
+          }
 
-      if (state.pendingDraw > 0) {
-        // Accept stacked +2 / +4 penalty and pass turn
-        const penalty = state.pendingDraw;
-        const drawRes = drawFromUnoDeck(state.deck, state.discardPile, penalty);
-        state.deck = drawRes.deck;
-        state.discardPile = drawRes.discardPile;
-        setHand(state, role, [...getHand(state, role), ...drawRes.drawn]);
-        state.stats[role].cardsDrawn += drawRes.drawn.length;
-        state.pendingDraw = 0;
-        state.pendingDrawType = null;
-        state.unoDeclared[role] = false;
-        state.unoVulnerable = null;
-        state.moveCount += 1;
-        nextTurn = oppRole;
+          let nTurn: PlayerRole = r;
+          let dCard: UnoCard | null = null;
+          let canPlay = false;
+          let stStatus: UnoMatchStatus = 'playing';
+          let winnerRole: PlayerRole | null = null;
+          let finishedAt: number | null = null;
+          let bSteps: UnoBotStep[] = [];
 
-        pushEvent(state, {
-          by: role,
-          type: 'penalty',
-          count: drawRes.drawn.length,
-          text: `${request.currentUser.name} взял(а) штраф +${drawRes.drawn.length}`,
-          at: ts,
-        });
-      } else {
-        const drawRes = drawFromUnoDeck(state.deck, state.discardPile, 1);
-        state.deck = drawRes.deck;
-        state.discardPile = drawRes.discardPile;
+          if (st.pendingDraw > 0) {
+            // Accept stacked +2 / +4 penalty and pass turn
+            const penalty = st.pendingDraw;
+            const drawRes = drawFromUnoDeck(st.deck, st.discardPile, penalty);
+            st.deck = drawRes.deck;
+            st.discardPile = drawRes.discardPile;
+            setHand(st, r, [...getHand(st, r), ...drawRes.drawn]);
+            st.stats[r].cardsDrawn += drawRes.drawn.length;
+            st.pendingDraw = 0;
+            st.pendingDrawType = null;
+            st.unoDeclared[r] = false;
+            st.unoVulnerable = null;
+            st.moveCount += 1;
+            nTurn = oppRole;
 
-        if (drawRes.drawn.length === 0) {
-          state.moveCount += 1;
-          nextTurn = oppRole;
-          pushEvent(state, {
-            by: role,
-            type: 'pass',
-            text: `Колода пуста — ход переходит дальше`,
-            at: ts,
-          });
-        } else {
-          drawnCard = drawRes.drawn[0]!;
-          setHand(state, role, [...getHand(state, role), drawnCard]);
-          state.stats[role].cardsDrawn += 1;
-          state.unoDeclared[role] = false;
-          state.unoVulnerable = null;
-
-          canPlayDrawn = canPlayUnoCard(
-            drawnCard,
-            getTopCard(state),
-            state.activeColor,
-            0,
-            null,
-            state.rules,
-          );
-
-          if (canPlayDrawn) {
-            state.drawnCardId = drawnCard.id;
-            nextTurn = role;
-          } else {
-            state.moveCount += 1;
-            nextTurn = oppRole;
-            pushEvent(state, {
-              by: role,
-              type: 'draw',
-              count: 1,
-              text: `${request.currentUser.name} взял(а) 1 карту`,
+            pushEvent(st, {
+              by: r,
+              type: 'penalty',
+              count: drawRes.drawn.length,
+              text: `${request.currentUser.name} взял(а) штраф +${drawRes.drawn.length}`,
               at: ts,
             });
+          } else {
+            const drawRes = drawFromUnoDeck(st.deck, st.discardPile, 1);
+            st.deck = drawRes.deck;
+            st.discardPile = drawRes.discardPile;
+
+            if (drawRes.drawn.length === 0) {
+              st.moveCount += 1;
+              nTurn = oppRole;
+              pushEvent(st, {
+                by: r,
+                type: 'pass',
+                text: `Колода пуста — ход переходит дальше`,
+                at: ts,
+              });
+            } else {
+              dCard = drawRes.drawn[0]!;
+              setHand(st, r, [...getHand(st, r), dCard]);
+              st.stats[r].cardsDrawn += 1;
+              st.unoDeclared[r] = false;
+              st.unoVulnerable = null;
+
+              canPlay = canPlayUnoCard(dCard, getTopCard(st), st.activeColor, 0, null, st.rules);
+
+              if (canPlay) {
+                st.drawnCardId = dCard.id;
+                nTurn = r;
+              } else {
+                st.moveCount += 1;
+                nTurn = oppRole;
+                pushEvent(st, {
+                  by: r,
+                  type: 'draw',
+                  count: 1,
+                  text: `${request.currentUser.name} взял(а) 1 карту`,
+                  at: ts,
+                });
+              }
+            }
           }
-        }
-      }
 
-      if (status === 'playing' && row.mode !== 'pvp' && nextTurn === 'p2') {
-        const botRes = executeBotTurns(state, row.mode as Exclude<UnoMode, 'pvp'>, ts + 10);
-        botSteps = botRes.botSteps;
-        nextTurn = botRes.nextTurn;
-        if (botRes.finished) {
-          status = 'finished';
-          winnerRole = 'p2';
-          finishedAt = ts + 20;
-        }
-      }
+          if (stStatus === 'playing' && row.mode !== 'pvp' && nTurn === 'p2') {
+            const botRes = executeBotTurns(st, row.mode as Exclude<UnoMode, 'pvp'>, ts + 10);
+            bSteps = botRes.botSteps;
+            nTurn = botRes.nextTurn;
+            if (botRes.finished) {
+              stStatus = 'finished';
+              winnerRole = 'p2';
+              finishedAt = ts + 20;
+            }
+          }
 
-      const updated: GameMatchRow = {
-        ...row,
-        status,
-        turnPlayer: nextTurn,
-        winnerRole,
-        stateJson: JSON.stringify(state),
-        updatedAt: ts,
-        finishedAt,
-      };
+          const nextRow: GameMatchRow = {
+            ...row,
+            status: stStatus,
+            turnPlayer: nTurn,
+            winnerRole,
+            stateJson: JSON.stringify(st),
+            updatedAt: ts,
+            finishedAt,
+          };
 
-      db.update(gameMatches)
-        .set({
-          status: updated.status,
-          turnPlayer: updated.turnPlayer,
-          winnerRole: updated.winnerRole,
-          stateJson: updated.stateJson,
-          updatedAt: updated.updatedAt,
-          finishedAt: updated.finishedAt,
-        })
-        .where(eq(gameMatches.id, row.id))
-        .run();
+          tx.update(gameMatches)
+            .set({
+              status: nextRow.status,
+              turnPlayer: nextRow.turnPlayer,
+              winnerRole: nextRow.winnerRole,
+              stateJson: nextRow.stateJson,
+              updatedAt: nextRow.updatedAt,
+              finishedAt: nextRow.finishedAt,
+            })
+            .where(eq(gameMatches.id, row.id))
+            .run();
+
+          return {
+            updated: nextRow,
+            role: r,
+            nextTurn: nTurn,
+            drawnCard: dCard,
+            canPlayDrawn: canPlay,
+            botSteps: bSteps,
+          };
+        },
+      );
 
       notifyUnoUpdate(userId);
 
-      if (row.mode === 'pvp' && nextTurn !== role) {
+      if (updated.mode === 'pvp' && nextTurn !== role) {
         push.notifyPartner({
           actorId: userId,
           category: 'games',
           title: 'Ваш ход в УНО',
           body: `${request.currentUser.name} добрал(а) карты — теперь ваш ход!`,
-          url: `/games/uno?match=${row.id}`,
-          tag: `game:uno:${row.id}`,
+          url: `/games/uno?match=${updated.id}`,
+          tag: `game:uno:${updated.id}`,
         });
       }
 
@@ -1189,77 +1190,82 @@ export function registerUnoRoutes(
     async (request) => {
       const userId = request.currentUser.id;
       const usersMap = loadUsersMap();
-      const row = loadUnoMatch(request.params.id);
 
-      const role = getUserRole(row, userId);
-      if (!role) throw new HttpError(403, 'Вы не участвуете в этом матче');
-      if (row.status !== 'playing') throw new HttpError(409, 'Матч уже завершён');
-      if (row.turnPlayer !== role) throw new HttpError(409, 'Сейчас ход соперника');
+      const { updated, botSteps } = db.transaction((tx) => {
+        const row = loadUnoMatch(request.params.id, tx);
 
-      const state = parseState(row);
-      if (!state.drawnCardId) {
-        throw new HttpError(409, 'Спасовать можно только после добора карты');
-      }
+        const role = getUserRole(row, userId);
+        if (!role) throw new HttpError(403, 'Вы не участвуете в этом матче');
+        if (row.status !== 'playing') throw new HttpError(409, 'Матч уже завершён');
+        if (row.turnPlayer !== role) throw new HttpError(409, 'Сейчас ход соперника');
 
-      const ts = now();
-      state.drawnCardId = null;
-      state.moveCount += 1;
-      let nextTurn = otherRole(role);
-      let status: UnoMatchStatus = 'playing';
-      let winnerRole: PlayerRole | null = null;
-      let finishedAt: number | null = null;
-      let botSteps: UnoBotStep[] = [];
-
-      pushEvent(state, {
-        by: role,
-        type: 'pass',
-        text: `${request.currentUser.name} взял(а) карту и спасовал(а)`,
-        at: ts,
-      });
-
-      if (row.mode !== 'pvp' && nextTurn === 'p2') {
-        const botRes = executeBotTurns(state, row.mode as Exclude<UnoMode, 'pvp'>, ts + 10);
-        botSteps = botRes.botSteps;
-        nextTurn = botRes.nextTurn;
-        if (botRes.finished) {
-          status = 'finished';
-          winnerRole = 'p2';
-          finishedAt = ts + 20;
+        const state = parseState(row);
+        if (!state.drawnCardId) {
+          throw new HttpError(409, 'Спасовать можно только после добора карты');
         }
-      }
 
-      const updated: GameMatchRow = {
-        ...row,
-        status,
-        turnPlayer: nextTurn,
-        winnerRole,
-        stateJson: JSON.stringify(state),
-        updatedAt: ts,
-        finishedAt,
-      };
+        const ts = now();
+        state.drawnCardId = null;
+        state.moveCount += 1;
+        let nextTurn = otherRole(role);
+        let status: UnoMatchStatus = 'playing';
+        let winnerRole: PlayerRole | null = null;
+        let finishedAt: number | null = null;
+        let bSteps: UnoBotStep[] = [];
 
-      db.update(gameMatches)
-        .set({
-          status: updated.status,
-          turnPlayer: updated.turnPlayer,
-          winnerRole: updated.winnerRole,
-          stateJson: updated.stateJson,
-          updatedAt: updated.updatedAt,
-          finishedAt: updated.finishedAt,
-        })
-        .where(eq(gameMatches.id, row.id))
-        .run();
+        pushEvent(state, {
+          by: role,
+          type: 'pass',
+          text: `${request.currentUser.name} взял(а) карту и спасовал(а)`,
+          at: ts,
+        });
+
+        if (row.mode !== 'pvp' && nextTurn === 'p2') {
+          const botRes = executeBotTurns(state, row.mode as Exclude<UnoMode, 'pvp'>, ts + 10);
+          bSteps = botRes.botSteps;
+          nextTurn = botRes.nextTurn;
+          if (botRes.finished) {
+            status = 'finished';
+            winnerRole = 'p2';
+            finishedAt = ts + 20;
+          }
+        }
+
+        const nextRow: GameMatchRow = {
+          ...row,
+          status,
+          turnPlayer: nextTurn,
+          winnerRole,
+          stateJson: JSON.stringify(state),
+          updatedAt: ts,
+          finishedAt,
+        };
+
+        tx.update(gameMatches)
+          .set({
+            status: nextRow.status,
+            turnPlayer: nextRow.turnPlayer,
+            winnerRole: nextRow.winnerRole,
+            stateJson: nextRow.stateJson,
+            updatedAt: nextRow.updatedAt,
+            finishedAt: nextRow.finishedAt,
+          })
+          .where(eq(gameMatches.id, row.id))
+          .run();
+
+        return { updated: nextRow, botSteps: bSteps };
+      });
 
       notifyUnoUpdate(userId);
 
-      if (row.mode === 'pvp') {
+      if (updated.mode === 'pvp') {
         push.notifyPartner({
           actorId: userId,
           category: 'games',
           title: 'Ваш ход в УНО',
           body: `${request.currentUser.name} спасовал(а) — теперь ваш ход!`,
-          url: `/games/uno?match=${row.id}`,
-          tag: `game:uno:${row.id}`,
+          url: `/games/uno?match=${updated.id}`,
+          tag: `game:uno:${updated.id}`,
         });
       }
 
@@ -1278,62 +1284,67 @@ export function registerUnoRoutes(
       const body = unoCallSchema.parse(request.body);
       const userId = request.currentUser.id;
       const usersMap = loadUsersMap();
-      const row = loadUnoMatch(request.params.id);
 
-      const role = getUserRole(row, userId);
-      if (!role) throw new HttpError(403, 'Вы не участвуете в этом матче');
-      if (row.status !== 'playing') throw new HttpError(409, 'Матч уже завершён');
+      const updated = db.transaction((tx) => {
+        const row = loadUnoMatch(request.params.id, tx);
 
-      const state = parseState(row);
-      const oppRole = otherRole(role);
-      const ts = now();
+        const role = getUserRole(row, userId);
+        if (!role) throw new HttpError(403, 'Вы не участвуете в этом матче');
+        if (row.status !== 'playing') throw new HttpError(409, 'Матч уже завершён');
 
-      if (body.action === 'declare') {
-        if (getHand(state, role).length !== 1) {
-          throw new HttpError(409, 'Кричать «УНО!» можно только когда осталась 1 карта');
+        const state = parseState(row);
+        const oppRole = otherRole(role);
+        const ts = now();
+
+        if (body.action === 'declare') {
+          if (getHand(state, role).length !== 1) {
+            throw new HttpError(409, 'Кричать «УНО!» можно только когда осталась 1 карта');
+          }
+          state.unoDeclared[role] = true;
+          if (state.unoVulnerable === role) state.unoVulnerable = null;
+          pushEvent(state, {
+            by: role,
+            type: 'uno',
+            text: `${request.currentUser.name} крикнул(а) «УНО!»`,
+            at: ts,
+          });
+        } else {
+          if (state.unoVulnerable !== oppRole || getHand(state, oppRole).length !== 1) {
+            throw new HttpError(409, 'Соперника сейчас нельзя поймать на «УНО!»');
+          }
+          const drawRes = drawFromUnoDeck(state.deck, state.discardPile, 2);
+          state.deck = drawRes.deck;
+          state.discardPile = drawRes.discardPile;
+          setHand(state, oppRole, [...getHand(state, oppRole), ...drawRes.drawn]);
+          state.stats[oppRole].cardsDrawn += drawRes.drawn.length;
+          state.stats[role].unoCatches += 1;
+          state.unoVulnerable = null;
+          state.unoDeclared[oppRole] = false;
+          pushEvent(state, {
+            by: role,
+            type: 'catch',
+            count: drawRes.drawn.length,
+            text: `${request.currentUser.name} поймал(а) соперника на «УНО!» (+${drawRes.drawn.length})`,
+            at: ts,
+          });
         }
-        state.unoDeclared[role] = true;
-        if (state.unoVulnerable === role) state.unoVulnerable = null;
-        pushEvent(state, {
-          by: role,
-          type: 'uno',
-          text: `${request.currentUser.name} крикнул(а) «УНО!»`,
-          at: ts,
-        });
-      } else {
-        if (state.unoVulnerable !== oppRole || getHand(state, oppRole).length !== 1) {
-          throw new HttpError(409, 'Соперника сейчас нельзя поймать на «УНО!»');
-        }
-        const drawRes = drawFromUnoDeck(state.deck, state.discardPile, 2);
-        state.deck = drawRes.deck;
-        state.discardPile = drawRes.discardPile;
-        setHand(state, oppRole, [...getHand(state, oppRole), ...drawRes.drawn]);
-        state.stats[oppRole].cardsDrawn += drawRes.drawn.length;
-        state.stats[role].unoCatches += 1;
-        state.unoVulnerable = null;
-        state.unoDeclared[oppRole] = false;
-        pushEvent(state, {
-          by: role,
-          type: 'catch',
-          count: drawRes.drawn.length,
-          text: `${request.currentUser.name} поймал(а) соперника на «УНО!» (+${drawRes.drawn.length})`,
-          at: ts,
-        });
-      }
 
-      const updated: GameMatchRow = {
-        ...row,
-        stateJson: JSON.stringify(state),
-        updatedAt: ts,
-      };
-      db.update(gameMatches)
-        .set({ stateJson: updated.stateJson, updatedAt: updated.updatedAt })
-        .where(eq(gameMatches.id, row.id))
-        .run();
+        const nextRow: GameMatchRow = {
+          ...row,
+          stateJson: JSON.stringify(state),
+          updatedAt: ts,
+        };
+        tx.update(gameMatches)
+          .set({ stateJson: nextRow.stateJson, updatedAt: nextRow.updatedAt })
+          .where(eq(gameMatches.id, row.id))
+          .run();
+
+        return nextRow;
+      });
 
       notifyUnoUpdate(userId);
 
-      if (row.mode === 'pvp') {
+      if (updated.mode === 'pvp') {
         push.notifyPartner({
           actorId: userId,
           category: 'games',
@@ -1342,8 +1353,8 @@ export function registerUnoRoutes(
             body.action === 'declare'
               ? `${request.currentUser.name} крикнул(а) «УНО!» — осталась 1 карта`
               : `${request.currentUser.name} поймал(а) вас на «УНО!» — штраф +2 карты`,
-          url: `/games/uno?match=${row.id}`,
-          tag: `game:uno:${row.id}`,
+          url: `/games/uno?match=${updated.id}`,
+          tag: `game:uno:${updated.id}`,
         });
       }
 
@@ -1361,24 +1372,29 @@ export function registerUnoRoutes(
       const body = unoReactionSchema.parse(request.body);
       const userId = request.currentUser.id;
       const usersMap = loadUsersMap();
-      const row = loadUnoMatch(request.params.id);
 
-      const role = getUserRole(row, userId);
-      if (!role) throw new HttpError(403, 'Вы не участвуете в этом матче');
+      const updated = db.transaction((tx) => {
+        const row = loadUnoMatch(request.params.id, tx);
 
-      const state = parseState(row);
-      const ts = now();
-      state.lastReaction = { by: role, text: body.text, at: ts };
+        const role = getUserRole(row, userId);
+        if (!role) throw new HttpError(403, 'Вы не участвуете в этом матче');
 
-      const updated: GameMatchRow = {
-        ...row,
-        stateJson: JSON.stringify(state),
-        updatedAt: ts,
-      };
-      db.update(gameMatches)
-        .set({ stateJson: updated.stateJson, updatedAt: updated.updatedAt })
-        .where(eq(gameMatches.id, row.id))
-        .run();
+        const state = parseState(row);
+        const ts = now();
+        state.lastReaction = { by: role, text: body.text, at: ts };
+
+        const nextRow: GameMatchRow = {
+          ...row,
+          stateJson: JSON.stringify(state),
+          updatedAt: ts,
+        };
+        tx.update(gameMatches)
+          .set({ stateJson: nextRow.stateJson, updatedAt: nextRow.updatedAt })
+          .where(eq(gameMatches.id, row.id))
+          .run();
+
+        return nextRow;
+      });
 
       notifyUnoUpdate(userId);
 
@@ -1395,39 +1411,46 @@ export function registerUnoRoutes(
     async (request) => {
       const userId = request.currentUser.id;
       const usersMap = loadUsersMap();
-      const row = loadUnoMatch(request.params.id);
 
-      const role = getUserRole(row, userId);
-      if (!role) throw new HttpError(403, 'Вы не участвуете в этом матче');
-      if (row.status === 'finished' || row.status === 'abandoned') {
-        return { match: sanitizeUnoStateForUser(row, userId, usersMap) };
+      const { updated, changed } = db.transaction((tx) => {
+        const row = loadUnoMatch(request.params.id, tx);
+
+        const role = getUserRole(row, userId);
+        if (!role) throw new HttpError(403, 'Вы не участвуете в этом матче');
+        if (row.status === 'finished' || row.status === 'abandoned') {
+          return { updated: row, changed: false };
+        }
+
+        const state = parseState(row);
+        const ts = now();
+        // If nobody made a single move yet, cleanly cancel (abandoned) so no fake win/wager happens
+        const noMovesYet = state.moveCount === 0;
+        const nextStatus: UnoMatchStatus = noMovesYet ? 'abandoned' : 'finished';
+        const winnerRole: PlayerRole | null = noMovesYet ? null : otherRole(role);
+
+        const nextRow: GameMatchRow = {
+          ...row,
+          status: nextStatus,
+          winnerRole,
+          updatedAt: ts,
+          finishedAt: ts,
+        };
+        tx.update(gameMatches)
+          .set({
+            status: nextRow.status,
+            winnerRole: nextRow.winnerRole,
+            updatedAt: nextRow.updatedAt,
+            finishedAt: nextRow.finishedAt,
+          })
+          .where(eq(gameMatches.id, row.id))
+          .run();
+
+        return { updated: nextRow, changed: true };
+      });
+
+      if (changed) {
+        notifyUnoUpdate(userId);
       }
-
-      const state = parseState(row);
-      const ts = now();
-      // If nobody made a single move yet, cleanly cancel (abandoned) so no fake win/wager happens
-      const noMovesYet = state.moveCount === 0;
-      const nextStatus: UnoMatchStatus = noMovesYet ? 'abandoned' : 'finished';
-      const winnerRole: PlayerRole | null = noMovesYet ? null : otherRole(role);
-
-      const updated: GameMatchRow = {
-        ...row,
-        status: nextStatus,
-        winnerRole,
-        updatedAt: ts,
-        finishedAt: ts,
-      };
-      db.update(gameMatches)
-        .set({
-          status: updated.status,
-          winnerRole: updated.winnerRole,
-          updatedAt: updated.updatedAt,
-          finishedAt: updated.finishedAt,
-        })
-        .where(eq(gameMatches.id, row.id))
-        .run();
-
-      notifyUnoUpdate(userId);
 
       return {
         match: sanitizeUnoStateForUser(updated, userId, usersMap),
@@ -1442,60 +1465,110 @@ export function registerUnoRoutes(
     async (request, reply) => {
       const userId = request.currentUser.id;
       const usersMap = loadUsersMap();
-      const row = loadUnoMatch(request.params.id);
 
-      const role = getUserRole(row, userId);
-      if (!role) throw new HttpError(403, 'Вы не участвуете в этом матче');
-      if (row.status !== 'finished') {
-        throw new HttpError(409, 'Реванш доступен только после окончания партии');
-      }
+      const result = db.transaction((tx) => {
+        const row = loadUnoMatch(request.params.id, tx);
 
-      const state = parseState(row);
-      if (state.rematchMatchId) {
-        const existing = db
-          .select()
-          .from(gameMatches)
-          .where(and(eq(gameMatches.id, state.rematchMatchId), eq(gameMatches.gameId, 'uno')))
-          .get();
-        if (existing) {
-          return reply.code(200).send({
-            match: sanitizeUnoStateForUser(existing, userId, usersMap),
-          });
+        const role = getUserRole(row, userId);
+        if (!role) throw new HttpError(403, 'Вы не участвуете в этом матче');
+        if (row.status !== 'finished') {
+          throw new HttpError(409, 'Реванш доступен только после окончания партии');
         }
-      }
 
-      const partnerId = row.mode === 'pvp' ? (role === 'p1' ? row.player2Id : row.player1Id) : null;
+        const state = parseState(row);
+        if (state.rematchMatchId) {
+          const existing = tx
+            .select()
+            .from(gameMatches)
+            .where(and(eq(gameMatches.id, state.rematchMatchId), eq(gameMatches.gameId, 'uno')))
+            .get();
+          if (existing) {
+            return {
+              match: existing,
+              createdNew: false,
+              mode: row.mode as UnoMode,
+              partnerId: null as string | null,
+            };
+          }
+        }
 
-      // Wager is NOT automatically copied to rematch
-      const rematchRow = insertNewUnoMatch({
-        creatorId: userId,
-        mode: row.mode as UnoMode,
-        rules: state.rules,
-        wager: null,
-        partnerId,
+        const partnerId =
+          row.mode === 'pvp' ? (role === 'p1' ? row.player2Id : row.player1Id) : null;
+
+        if (row.mode === 'pvp') {
+          const activePvp = tx
+            .select({ id: gameMatches.id })
+            .from(gameMatches)
+            .where(
+              and(
+                eq(gameMatches.gameId, 'uno'),
+                eq(gameMatches.mode, 'pvp'),
+                inArray(gameMatches.status, ['setup', 'playing']),
+              ),
+            )
+            .get();
+          if (activePvp) {
+            throw new HttpError(
+              409,
+              'Уже идёт партия вдвоём — завершите или отмените текущую, прежде чем начинать новую',
+            );
+          }
+        }
+
+        // Wager is NOT automatically copied to rematch
+        const ts = now();
+        const rematchState = createInitialUnoState(state.rules, null);
+        const rematchRow: GameMatchRow = {
+          id: randomUUID(),
+          gameId: 'uno',
+          mode: row.mode as UnoMode,
+          status: 'playing',
+          player1Id: userId,
+          player2Id: row.mode === 'pvp' ? partnerId : null,
+          turnPlayer: 'p1',
+          winnerRole: null,
+          stateJson: JSON.stringify(rematchState),
+          createdAt: ts,
+          updatedAt: ts,
+          finishedAt: null,
+        };
+        tx.insert(gameMatches).values(rematchRow).run();
+
+        state.rematchMatchId = rematchRow.id;
+        tx.update(gameMatches)
+          .set({ stateJson: JSON.stringify(state), updatedAt: ts })
+          .where(eq(gameMatches.id, row.id))
+          .run();
+
+        return {
+          match: rematchRow,
+          createdNew: true,
+          mode: row.mode as UnoMode,
+          partnerId,
+        };
       });
 
-      state.rematchMatchId = rematchRow.id;
-      db.update(gameMatches)
-        .set({ stateJson: JSON.stringify(state), updatedAt: now() })
-        .where(eq(gameMatches.id, row.id))
-        .run();
+      if (!result.createdNew) {
+        return reply.code(200).send({
+          match: sanitizeUnoStateForUser(result.match, userId, usersMap),
+        });
+      }
 
       notifyUnoUpdate(userId);
 
-      if (row.mode === 'pvp' && partnerId) {
+      if (result.mode === 'pvp' && result.partnerId) {
         push.notifyPartner({
           actorId: userId,
           category: 'games',
           title: 'Реванш в УНО!',
           body: `${request.currentUser.name} предлагает реванш в УНО`,
-          url: `/games/uno?match=${rematchRow.id}`,
-          tag: `game:uno:${rematchRow.id}`,
+          url: `/games/uno?match=${result.match.id}`,
+          tag: `game:uno:${result.match.id}`,
         });
       }
 
       return reply.code(201).send({
-        match: sanitizeUnoStateForUser(rematchRow, userId, usersMap),
+        match: sanitizeUnoStateForUser(result.match, userId, usersMap),
       });
     },
   );

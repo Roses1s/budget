@@ -168,6 +168,14 @@ describe('Together Wave 2 API (Wishlist zero-spoiler, Ideas + Roulette votes, Wi
     });
     expect(giverRedeem.statusCode).toBe(403);
 
+    // Cannot fulfill before recipient redeems
+    const prematureFulfill = await harness.app.inject({
+      method: 'POST',
+      url: `/api/together/coupons/${coupon.id}/fulfill`,
+      headers: { cookie: vanyaCookie },
+    });
+    expect(prematureFulfill.statusCode).toBe(400);
+
     // Tanya redeems the coupon
     const redeemRes = await harness.app.inject({
       method: 'POST',

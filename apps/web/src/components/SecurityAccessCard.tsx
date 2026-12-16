@@ -72,6 +72,12 @@ export function SecurityAccessCard({ user }: SecurityAccessCardProps) {
 
   const [notice, setNotice] = useState<{ tone: 'ok' | 'err'; text: string } | null>(null);
 
+  // Register Passkey overlay (password-confirmed)
+  const [registerKeyOpen, setRegisterKeyOpen] = useState(false);
+  const [registerPassword, setRegisterPassword] = useState('');
+  const [registerDeviceName, setRegisterDeviceName] = useState('');
+  const [registerError, setRegisterError] = useState<string | null>(null);
+
   // Set/Change PIN overlay
   const [pinOverlayOpen, setPinOverlayOpen] = useState(false);
   const [pinValue, setPinValue] = useState('');
@@ -92,26 +98,35 @@ export function SecurityAccessCard({ user }: SecurityAccessCardProps) {
   const passkeys = passkeysQuery.data?.passkeys ?? [];
   const hasAnyProtection = user.hasPin || user.passkeyCount > 0;
 
-  const handleRegisterPasskey = async () => {
+  const handleRegisterPasskeySubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setRegisterError(null);
     setNotice(null);
+    if (!registerPassword) {
+      setRegisterError('Введите текущий пароль для подтверждения');
+      return;
+    }
     triggerHaptic(10);
     try {
-      const res = await registerPasskeyMut.mutateAsync(undefined);
+      const res = await registerPasskeyMut.mutateAsync({
+        currentPassword: registerPassword,
+        deviceName: registerDeviceName.trim() || undefined,
+      });
       triggerHaptic(20);
       // If App Lock was off on this device, turn on a sensible 1m default automatically
       if (lockTimeout === 'off') {
         setTimeoutOption('1m');
       }
+      setRegisterKeyOpen(false);
+      setRegisterPassword('');
+      setRegisterDeviceName('');
       setNotice({
         tone: 'ok',
         text: `Биометрия привязана (${res.passkey.deviceName})`,
       });
     } catch (err) {
       if (err instanceof WebAuthnCancelledError) return;
-      setNotice({
-        tone: 'err',
-        text: err instanceof Error ? err.message : 'Не удалось привязать биометрию',
-      });
+      setRegisterError(err instanceof Error ? err.message : 'Не удалось привязать биометрию');
     }
   };
 
@@ -215,7 +230,13 @@ export function SecurityAccessCard({ user }: SecurityAccessCardProps) {
             <button
               type="button"
               disabled={registerPasskeyMut.isPending}
-              onClick={() => void handleRegisterPasskey()}
+              onClick={() => {
+                triggerHaptic(8);
+                setRegisterPassword('');
+                setRegisterDeviceName('');
+                setRegisterError(null);
+                setRegisterKeyOpen(true);
+              }}
               className="no-select inline-flex h-8 items-center gap-1 rounded-lg bg-accent px-2.5 text-xs font-semibold text-accent-fg hover:opacity-95 disabled:opacity-50"
             >
               {registerPasskeyMut.isPending ? (
@@ -389,6 +410,62 @@ export function SecurityAccessCard({ user }: SecurityAccessCardProps) {
           </p>
         </div>
       ) : null}
+
+      {/* Register Passkey Overlay (password-confirmed) */}
+      <AdaptiveOverlay
+        open={registerKeyOpen}
+        onOpenChange={setRegisterKeyOpen}
+        title="Привязать Face ID / отпечаток"
+        description="Подтвердите паролем от аккаунта, затем пройдите проверку биометрией на устройстве"
+      >
+        <form onSubmit={(e) => void handleRegisterPasskeySubmit(e)} className="space-y-3.5">
+          {registerError ? (
+            <div className="rounded-xl bg-expense-soft px-3 py-2 text-xs font-medium text-expense">
+              {registerError}
+            </div>
+          ) : null}
+
+          <div>
+            <label className="block text-xs font-medium text-text-secondary">
+              Текущий пароль от аккаунта
+            </label>
+            <input
+              type="password"
+              autoComplete="current-password"
+              value={registerPassword}
+              onChange={(e) => setRegisterPassword(e.target.value)}
+              className="mt-1 h-11 w-full rounded-xl border border-border bg-bg px-3.5 text-sm text-text outline-none focus:border-accent"
+            />
+          </div>
+
+          <div>
+            <label className="block text-xs font-medium text-text-secondary">
+              Название устройства (необязательно)
+            </label>
+            <input
+              type="text"
+              maxLength={60}
+              value={registerDeviceName}
+              onChange={(e) => setRegisterDeviceName(e.target.value)}
+              placeholder="Например: iPhone Тани"
+              className="mt-1 h-11 w-full rounded-xl border border-border bg-bg px-3.5 text-sm text-text outline-none focus:border-accent"
+            />
+          </div>
+
+          <button
+            type="submit"
+            disabled={registerPasskeyMut.isPending}
+            className="no-select flex h-11 w-full items-center justify-center gap-2 rounded-xl bg-accent text-sm font-semibold text-accent-fg hover:opacity-95 disabled:opacity-50"
+          >
+            {registerPasskeyMut.isPending ? (
+              <Loader2 className="h-4 w-4 animate-spin" />
+            ) : (
+              <Fingerprint className="h-4 w-4" />
+            )}
+            <span>{registerPasskeyMut.isPending ? 'Ожидание биометрии...' : 'Продолжить'}</span>
+          </button>
+        </form>
+      </AdaptiveOverlay>
 
       {/* Set / Change PIN Overlay */}
       <AdaptiveOverlay

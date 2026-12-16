@@ -26,7 +26,7 @@ ProtectKernelModules=true
 ProtectControlGroups=true
 RestrictSUIDSGID=true
 LockPersonality=true
-ReadWritePaths=/opt/tanyavanya/data /opt/tanyavanya/backups
+ReadWritePaths=/opt/tanyavanya/data
 
 StandardOutput=journal
 StandardError=journal

@@ -1,4 +1,4 @@
-import { readGameSoundEnabled, saveGameSoundEnabled } from '../shared/sound';
+import { getSharedAudioContext, readGameSoundEnabled, saveGameSoundEnabled } from '../shared/sound';
 
 export function readSoundEnabled(): boolean {
   return readGameSoundEnabled();
@@ -8,25 +8,8 @@ export function saveSoundEnabled(enabled: boolean): void {
   saveGameSoundEnabled(enabled);
 }
 
-let sharedCtx: AudioContext | null = null;
-
 function getAudioContext(): AudioContext | null {
-  if (typeof window === 'undefined') return null;
-  const AudioCtx =
-    window.AudioContext ||
-    (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
-  if (!AudioCtx) return null;
-  if (!sharedCtx) {
-    try {
-      sharedCtx = new AudioCtx();
-    } catch {
-      return null;
-    }
-  }
-  if (sharedCtx.state === 'suspended') {
-    void sharedCtx.resume().catch(() => {});
-  }
-  return sharedCtx;
+  return getSharedAudioContext();
 }
 
 function playTone(

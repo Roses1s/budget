@@ -27,6 +27,7 @@ import { generateId } from '../lib/crypto.js';
 import { currentMoscowDate } from '../lib/date.js';
 import { HttpError } from '../lib/errors.js';
 import {
+  parseGameStateJson,
   pickCouponIconForWager,
   toGameReactionDto,
   type InternalGameReaction,
@@ -90,7 +91,7 @@ function computeDailyStreaks(
 }
 
 function parseState(raw: string): WordleInternalState {
-  return JSON.parse(raw) as WordleInternalState;
+  return parseGameStateJson<WordleInternalState>(raw, 'wordle');
 }
 
 function loadUsersMap(db: AppDb): Map<string, UserRow> {

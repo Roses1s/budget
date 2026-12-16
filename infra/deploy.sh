@@ -113,6 +113,11 @@ fi
 ln -sfn "${RELEASE_DIR}/workspace/apps/api" "${RELEASE_DIR}/api"
 chmod -R a+rX "${RELEASE_DIR}"
 
+# Optional pre-deploy DB backup before running migrations (if permitted by sudoers)
+if [[ -x /opt/tanyavanya/backup.sh ]] && sudo -n -u budget /opt/tanyavanya/backup.sh >/dev/null 2>&1; then
+  echo "[remote] Created pre-deploy SQLite backup."
+fi
+
 echo "[remote] Switching current symlink -> ${RELEASE_DIR}..."
 ln -sfn "${RELEASE_DIR}" "${CURRENT_LINK}"
 

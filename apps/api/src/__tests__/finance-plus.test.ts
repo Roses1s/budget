@@ -192,5 +192,48 @@ describe('Wave 3 API (Planned purchases, Monthly challenges with 1A privacy, Mon
       payload: { categoryId: 'cat_does_not_exist' },
     });
     expect(badBuyPatch.statusCode).toBe(400);
+
+    // Archived categories cannot be picked for new challenges or planned purchases
+    const tempCat = (
+      await harness.app.inject({
+        method: 'POST',
+        url: '/api/categories',
+        headers: { cookie: tanyaCookie },
+        payload: { name: 'Архивный досуг', type: 'expense', icon: 'Tag', color: '#ec4899' },
+      })
+    ).json<{ category: { id: string } }>().category;
+
+    await harness.app.inject({
+      method: 'PATCH',
+      url: `/api/categories/${tempCat.id}`,
+      headers: { cookie: tanyaCookie },
+      payload: { isArchived: true },
+    });
+
+    const archivedChal = await harness.app.inject({
+      method: 'POST',
+      url: '/api/challenges',
+      headers: { cookie: tanyaCookie },
+      payload: {
+        month: '2026-12',
+        title: 'Лимит на архив',
+        kind: 'category_limit',
+        categoryId: tempCat.id,
+        targetAmount: 100_000,
+      },
+    });
+    expect(archivedChal.statusCode).toBe(400);
+
+    const archivedBuy = await harness.app.inject({
+      method: 'POST',
+      url: '/api/purchases',
+      headers: { cookie: tanyaCookie },
+      payload: {
+        title: 'Покупка в архиве',
+        amountKopecks: 50_000,
+        categoryId: tempCat.id,
+      },
+    });
+    expect(archivedBuy.statusCode).toBe(400);
   });
 });

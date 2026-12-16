@@ -1,5 +1,23 @@
 # История версий
 
+## `v1.21.1` — Аудит безопасности, надёжности, транзакционности и UX (Batch 1 + Batch 2)
+
+- **Безопасность и сессии (`apps/api/src/routes/{security,auth}.ts`, `app.ts`, `SecurityAccessCard.tsx`):**
+  - Привязка нового Passkey теперь требует подтверждения текущим паролем от аккаунта (`POST /api/auth/passkeys/register/options` + модалка в настройках).
+  - Разделены пулы одноразовых WebAuthn challenge (`authChallenges` и `loginChallenges` по 100 записей), добавлен `passkeyLoginOptionsLimiter` (20 req / 5 мин на IP), `passkeyUnlockLimiter` (10 ошибок / 5 мин на сессию), общий `globalLoginRateLimiter` и единый `profilePasswordRateLimiter` across смены пароля/почты, PIN и Passkey.
+  - При `PIN_LOCKOUT` и смене пароля/почты автоматически отзываются Web Push подписки и разрываются WebSocket-соединения сброшенных сессий; карта `pinFailedAttempts` ограничена по размеру.
+- **App Lock, биометрия и сеть на фронтенде (`App.tsx`, `LoginPage.tsx`, `AppLockScreen.tsx`, `store/appLock.ts`, `lib/{webauthn,queryRetry}.ts`):**
+  - Защитная шторка `privacyCurtain` рендерится поверх дерева (`fixed inset-0 z-[100]`) без размонтирования открытых форм; добавлены `pagehide`/`pageshow` для iOS Safari и защита от самоблокировки во время системного окна Face ID / отпечатка (`activeWebAuthnCount`).
+  - Фоновая синхронизация (WS, Push, бейджи игр и купонов, manifest shortcuts) поставлена на паузу, пока активен экран App Lock.
+  - Включён настоящий Passkey Conditional UI (`loginWithPasskey(true)` с корректной отменой церемонии); при сетевой ошибке `/api/auth/me` вместо `LoginPage` показывается экран «Нет связи с сервером» с кнопкой «Повторить»; 4xx ошибки (кроме `408`) больше не ретраятся в `QueryClient`.
+- **Транзакционность, финансы и мини-игры (`uno.ts`, `battleship.ts`, `gomoku.ts`, `transactions.ts`, `goals.ts`, `budgets.ts`, `finance-plus.ts`, `together.ts`, `games/shared/sound.ts`):**
+  - Все мутирующие ходы в УНО и `rematch` в УНО / Морском бое / Гомоку переведены в `db.transaction`; добавлен защищённый `parseGameStateJson` во всех 5 играх и дедуплицирована `pickCouponIconForWager`.
+  - Единый `AudioContext` для всех 5 мини-игр (защита от лимита iOS Safari).
+  - Запрещены новые операции/взносы/бюджеты/челленджи/покупки по архивным счетам, целям и категориям (с сохранением редактирования исторических записей); экранированы `%`, `_`, `\` в `LIKE`-поиске; `coupons/:id/fulfill` требует `status === 'redeemed'`.
+- **Инфраструктура и тесты (`infra/{backup,deploy,setup}.sh`, `tanyavanya.service`, `e2e/tests/app.spec.ts`):**
+  - Добавлены `PRAGMA integrity_check` в `backup.sh`, опциональный pre-deploy бэкап в `deploy.sh`/`setup.sh` и убран `/opt/tanyavanya/backups` из `ReadWritePaths` сервиса.
+  - Расширен набор автотестов до **96 Vitest** (56 API + 29 shared + 11 web) и стабилизирован E2E-сценарий `/more` с проверкой карточки безопасности.
+
 ## `v1.21.0` — Вход по биометрии (Face ID / Отпечаток) и 4-значному код-паролю (App Lock)
 
 - **Беспарольный вход через WebAuthn / Passkeys (`apps/api/src/routes/security.ts`, `LoginPage.tsx`):**

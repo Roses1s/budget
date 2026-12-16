@@ -627,4 +627,136 @@ describe('Accounts, Privacy (Personal/Shared), Categories, Transactions & Transf
       await h.close();
     }
   });
+
+  it('rejects new transactions on archived accounts/categories while preserving editing of old ones, and escapes LIKE wildcards', async () => {
+    const h = await createTestHarness(true);
+    try {
+      const cookie = await h.loginAs('vanya@tanyavanya.ru', 'Password123!');
+
+      const acc = (
+        await h.app.inject({
+          method: 'POST',
+          url: '/api/accounts',
+          headers: { cookie },
+          payload: {
+            name: 'Старая карта',
+            type: 'card',
+            isPersonal: false,
+            initialBalance: 50_000,
+          },
+        })
+      ).json<{ account: AccountDto }>().account;
+
+      const cat = (
+        await h.app.inject({
+          method: 'POST',
+          url: '/api/categories',
+          headers: { cookie },
+          payload: { name: 'Временная', type: 'expense', icon: 'Tag', color: '#3b82f6' },
+        })
+      ).json<{ category: { id: string } }>().category;
+
+      const createdTx = (
+        await h.app.inject({
+          method: 'POST',
+          url: '/api/transactions',
+          headers: { cookie },
+          payload: {
+            type: 'expense',
+            amount: 5_000,
+            date: '2026-12-10',
+            accountId: acc.id,
+            categoryId: cat.id,
+            comment: 'Обычная покупка',
+          },
+        })
+      ).json<{ transaction: TransactionDto }>().transaction;
+
+      // Wildcards '%', '_', and '\' in search must NOT act as SQLite LIKE wildcards
+      for (const wild of ['%', '_', '\\']) {
+        const res = (
+          await h.app.inject({
+            method: 'GET',
+            url: `/api/transactions?q=${encodeURIComponent(wild)}`,
+            headers: { cookie },
+          })
+        ).json<TransactionsListResponse>();
+        expect(res.total).toBe(0);
+      }
+
+      // Archive account and category
+      await h.app.inject({
+        method: 'PATCH',
+        url: `/api/accounts/${acc.id}`,
+        headers: { cookie },
+        payload: { isArchived: true },
+      });
+      await h.app.inject({
+        method: 'PATCH',
+        url: `/api/categories/${cat.id}`,
+        headers: { cookie },
+        payload: { isArchived: true },
+      });
+
+      // Creating a new transaction on the archived account fails with 400
+      const newOnArchivedAcc = await h.app.inject({
+        method: 'POST',
+        url: '/api/transactions',
+        headers: { cookie },
+        payload: {
+          type: 'expense',
+          amount: 1_000,
+          date: '2026-12-11',
+          accountId: acc.id,
+          categoryId: 'cat_exp_groceries',
+        },
+      });
+      expect(newOnArchivedAcc.statusCode).toBe(400);
+
+      // Creating a new transaction on an archived category fails with 400
+      const activeAcc = (
+        await h.app.inject({
+          method: 'POST',
+          url: '/api/accounts',
+          headers: { cookie },
+          payload: { name: 'Новая карта', type: 'card', isPersonal: false, initialBalance: 50_000 },
+        })
+      ).json<{ account: AccountDto }>().account;
+
+      const newOnArchivedCat = await h.app.inject({
+        method: 'POST',
+        url: '/api/transactions',
+        headers: { cookie },
+        payload: {
+          type: 'expense',
+          amount: 1_000,
+          date: '2026-12-11',
+          accountId: activeAcc.id,
+          categoryId: cat.id,
+        },
+      });
+      expect(newOnArchivedCat.statusCode).toBe(400);
+
+      // Editing comment on an existing historical transaction that already used archived account/category still works
+      const editOld = await h.app.inject({
+        method: 'PATCH',
+        url: `/api/transactions/${createdTx.id}`,
+        headers: { cookie },
+        payload: { comment: 'Скидка 10% применена' },
+      });
+      expect(editOld.statusCode).toBe(200);
+
+      // Searching literal '10%' finds the updated transaction
+      const literalPercent = (
+        await h.app.inject({
+          method: 'GET',
+          url: `/api/transactions?q=${encodeURIComponent('10%')}`,
+          headers: { cookie },
+        })
+      ).json<TransactionsListResponse>();
+      expect(literalPercent.total).toBe(1);
+    } finally {
+      await h.close();
+    }
+  });
 });

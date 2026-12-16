@@ -29,9 +29,15 @@ export function AppLockScreen({ user, onUnlocked }: AppLockScreenProps) {
   const autoBiometric = useAppLockStore((s) => s.autoBiometric);
 
   const [pin, setPin] = useState('');
+  const pinRef = useRef('');
   const [errorText, setErrorText] = useState<string | null>(null);
   const [shakeCount, setShakeCount] = useState(0);
   const autoPromptTriedRef = useRef(false);
+
+  const updatePin = useCallback((next: string) => {
+    pinRef.current = next;
+    setPin(next);
+  }, []);
 
   const canBiometric = user.passkeyCount > 0 && isWebAuthnSupported();
   const busy = verifyPinMut.isPending || biometricMut.isPending || logoutMut.isPending;
@@ -76,10 +82,10 @@ export function AppLockScreen({ user, onUnlocked }: AppLockScreenProps) {
       try {
         await verifyPinMut.mutateAsync(code);
         triggerHaptic(18);
-        setPin('');
+        updatePin('');
         onUnlocked();
       } catch (err) {
-        setPin('');
+        updatePin('');
         setShakeCount((c) => c + 1);
         triggerHaptic(35);
 
@@ -99,31 +105,30 @@ export function AppLockScreen({ user, onUnlocked }: AppLockScreenProps) {
         setErrorText('Не удалось проверить код-пароль');
       }
     },
-    [forceLogoutLocal, onUnlocked, verifyPinMut],
+    [forceLogoutLocal, onUnlocked, updatePin, verifyPinMut],
   );
 
   const handleDigit = useCallback(
     (digit: string) => {
       if (!user.hasPin || busy) return;
+      const prev = pinRef.current;
+      if (prev.length >= 4) return;
       triggerHaptic(8);
       setErrorText(null);
-      setPin((prev) => {
-        if (prev.length >= 4) return prev;
-        const next = prev + digit;
-        if (next.length === 4) {
-          void submitPin(next);
-        }
-        return next;
-      });
+      const next = prev + digit;
+      updatePin(next);
+      if (next.length === 4) {
+        void submitPin(next);
+      }
     },
-    [busy, submitPin, user.hasPin],
+    [busy, submitPin, updatePin, user.hasPin],
   );
 
   const handleBackspace = useCallback(() => {
     if (!user.hasPin || busy) return;
     triggerHaptic(6);
-    setPin((prev) => prev.slice(0, -1));
-  }, [busy, user.hasPin]);
+    updatePin(pinRef.current.slice(0, -1));
+  }, [busy, updatePin, user.hasPin]);
 
   // Desktop physical keyboard support for PIN entry
   useEffect(() => {

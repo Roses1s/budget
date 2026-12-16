@@ -273,6 +273,7 @@ export function registerAuthRoutes(app: FastifyInstance, deps: AuthRoutesDeps): 
         .run();
     });
 
+    push?.deleteSubscriptionsForUser(request.currentUser.id, request.sessionId);
     hub?.disconnectUserSessions(request.currentUser.id, request.sessionId);
 
     return { ok: true };
@@ -329,6 +330,7 @@ export function registerAuthRoutes(app: FastifyInstance, deps: AuthRoutesDeps): 
         .run();
     });
 
+    push?.deleteSubscriptionsForUser(request.currentUser.id, request.sessionId);
     hub?.disconnectUserSessions(request.currentUser.id, request.sessionId);
 
     const updated = db.select().from(users).where(eq(users.id, request.currentUser.id)).get();

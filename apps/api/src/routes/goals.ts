@@ -224,6 +224,9 @@ export function registerGoalRoutes(
       if (!existingGoal) {
         throw new HttpError(404, 'Цель не найдена');
       }
+      if (existingGoal.isArchived) {
+        throw new HttpError(400, 'Нельзя добавлять операции в архивную цель');
+      }
 
       if (signedAmount < 0) {
         const sumRow = tx

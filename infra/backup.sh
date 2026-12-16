@@ -24,6 +24,13 @@ trap cleanup EXIT
 # Online consistent SQLite backup (safe in WAL mode)
 sqlite3 "$DB_PATH" ".timeout 5000" ".backup '${TMP_SQLITE}'"
 
+# Verify backup integrity before compressing and rotating older healthy copies
+INTEGRITY="$(sqlite3 "$TMP_SQLITE" "PRAGMA integrity_check;")"
+if [[ "$INTEGRITY" != "ok" ]]; then
+  echo "[backup][ERROR] SQLite integrity_check failed: ${INTEGRITY}" >&2
+  exit 1
+fi
+
 gzip -9 -c "$TMP_SQLITE" > "${TMP_SQLITE}.gz"
 chmod 640 "${TMP_SQLITE}.gz"
 mv -f "${TMP_SQLITE}.gz" "$FINAL_GZ"

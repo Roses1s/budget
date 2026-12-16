@@ -94,38 +94,61 @@ export function App() {
   );
   const requiresColdStartLock = hasLockMethod && lockTimeout !== 'off' && !unlockedThisMount;
   const effectiveLocked = hasLockMethod && (isAppLocked || requiresColdStartLock);
+  const isUnlockedAuth = Boolean(meQuery.data) && !effectiveLocked;
 
-  // App Lock background timer + privacy curtain for OS app switcher
+  // App Lock background timer + privacy curtain for OS app switcher (including iOS Safari pagehide/pageshow)
   useEffect(() => {
     if (!hasLockMethod || lockTimeout === 'off') {
       useAppLockStore.getState().setPrivacyCurtain(false);
       return;
     }
 
-    const onVisibilityChange = () => {
+    const markHidden = () => {
       const store = useAppLockStore.getState();
-      if (document.visibilityState === 'hidden') {
+      if (store.activeWebAuthnCount > 0) return;
+      if (store.hiddenAt === null) {
         store.setHiddenAt(Date.now());
-        store.setPrivacyCurtain(true);
-      } else if (document.visibilityState === 'visible') {
-        store.setPrivacyCurtain(false);
-        const ms = appLockTimeoutToMs(store.timeout);
-        if (ms !== null && store.hiddenAt !== null && Date.now() - store.hiddenAt >= ms) {
-          store.lockNow();
-        }
+      }
+      store.setPrivacyCurtain(true);
+    };
+
+    const markVisible = () => {
+      const store = useAppLockStore.getState();
+      store.setPrivacyCurtain(false);
+      if (store.activeWebAuthnCount > 0) {
         store.setHiddenAt(null);
+        return;
+      }
+      const ms = appLockTimeoutToMs(store.timeout);
+      if (ms !== null && store.hiddenAt !== null && Date.now() - store.hiddenAt >= ms) {
+        store.lockNow();
+      }
+      store.setHiddenAt(null);
+    };
+
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'hidden') {
+        markHidden();
+      } else if (document.visibilityState === 'visible') {
+        markVisible();
       }
     };
 
     document.addEventListener('visibilitychange', onVisibilityChange);
-    return () => document.removeEventListener('visibilitychange', onVisibilityChange);
+    window.addEventListener('pagehide', markHidden);
+    window.addEventListener('pageshow', markVisible);
+    return () => {
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+      window.removeEventListener('pagehide', markHidden);
+      window.removeEventListener('pageshow', markVisible);
+    };
   }, [hasLockMethod, lockTimeout]);
 
-  // Realtime WebSocket sync (/api/ws) + iOS background recovery when authenticated
-  useRealtimeSync(Boolean(meQuery.data));
+  // Realtime WebSocket sync (/api/ws) + iOS background recovery ONLY when authenticated AND unlocked
+  useRealtimeSync(isUnlockedAuth);
 
   // Keep existing browser Web Push subscription synced with backend
-  usePushAutoSync(Boolean(meQuery.data));
+  usePushAutoSync(isUnlockedAuth);
 
   // Handle smooth in-app navigation when user taps a push notification while PWA is open
   useEffect(() => {
@@ -146,12 +169,12 @@ export function App() {
     };
   }, [navigate]);
 
-  // Lightweight games badge + incoming PvP turn toast
-  const gamesAttention = useGamesAttentionQuery(Boolean(meQuery.data));
+  // Lightweight games badge + incoming PvP turn toast (disabled while locked)
+  const gamesAttention = useGamesAttentionQuery(isUnlockedAuth);
   const gamesBadgeCount = gamesAttention.data?.pendingCount ?? 0;
 
-  // Together badge & live toast when partner redeems a gifted coupon
-  const togetherQuery = useTogetherQuery(Boolean(meQuery.data));
+  // Together badge & live toast when partner redeems a gifted coupon (disabled while locked)
+  const togetherQuery = useTogetherQuery(isUnlockedAuth);
   const myUserId = meQuery.data?.user.id ?? '';
   const pendingCoupons = useMemo(
     () =>
@@ -258,7 +281,7 @@ export function App() {
 
   // Support PWA manifest shortcuts: /transactions?new=expense | ?new=income
   useEffect(() => {
-    if (!meQuery.data) return;
+    if (!isUnlockedAuth) return;
     const newParam = searchParams.get('new');
     if (newParam === 'expense' || newParam === 'income' || newParam === 'transfer') {
       setEditingTx(null);
@@ -268,7 +291,7 @@ export function App() {
       next.delete('new');
       setSearchParams(next, { replace: true });
     }
-  }, [meQuery.data, searchParams, setSearchParams]);
+  }, [isUnlockedAuth, searchParams, setSearchParams]);
 
   const openQuickAdd = useCallback(
     (type?: TransactionType) => {
@@ -316,6 +339,30 @@ export function App() {
     );
   }
 
+  if (meQuery.isError && !meQuery.data) {
+    return (
+      <div className="safe-pt safe-pb safe-px flex h-[100dvh] w-full flex-col items-center justify-center gap-4 bg-bg px-6 text-center text-text">
+        <div className="max-w-xs space-y-1.5">
+          <div className="text-base font-semibold">Нет связи с сервером</div>
+          <p className="text-xs text-text-muted">
+            Проверьте интернет и попробуйте снова — ваш вход сохранён.
+          </p>
+        </div>
+        <button
+          type="button"
+          disabled={meQuery.isFetching}
+          onClick={() => void meQuery.refetch()}
+          className="no-select inline-flex items-center gap-2 rounded-xl bg-accent px-5 py-2.5 text-sm font-medium text-accent-fg active:opacity-90 disabled:opacity-60"
+        >
+          {meQuery.isFetching ? (
+            <span className="h-4 w-4 animate-spin rounded-full border-2 border-accent-fg border-t-transparent" />
+          ) : null}
+          <span>{meQuery.isFetching ? 'Подключаемся…' : 'Повторить'}</span>
+        </button>
+      </div>
+    );
+  }
+
   if (!meQuery.data) {
     return (
       <>
@@ -332,15 +379,6 @@ export function App() {
 
   if (effectiveLocked) {
     return <AppLockScreen user={meQuery.data.user} onUnlocked={unlockApp} />;
-  }
-
-  if (privacyCurtain) {
-    return (
-      <div className="fixed inset-0 z-50 flex flex-col items-center justify-center gap-2 bg-bg text-text-muted">
-        <Lock className="h-7 w-7 text-accent" />
-        <span className="text-xs font-medium">Таня и Ваня</span>
-      </div>
-    );
   }
 
   const routes = (
@@ -545,6 +583,16 @@ export function App() {
         initialDraft={txInitialDraft}
         transaction={editingTx}
       />
+      {/* Render privacy curtain ABOVE the app tree without unmounting open forms or game state */}
+      {privacyCurtain ? (
+        <div
+          aria-hidden="true"
+          className="fixed inset-0 z-[100] flex flex-col items-center justify-center gap-2 bg-bg text-text-muted"
+        >
+          <Lock className="h-7 w-7 text-accent" />
+          <span className="text-xs font-medium">Таня и Ваня</span>
+        </div>
+      ) : null}
     </>
   );
 }

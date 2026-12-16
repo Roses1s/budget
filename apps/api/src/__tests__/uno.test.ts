@@ -375,4 +375,35 @@ describe('UNO API, Bot, PvP, Zero-Card-Leak & Wager Coupons (v1.15.0)', () => {
       await h.close();
     }
   });
+
+  it('returns controlled 500 error via parseGameStateJson when stored match JSON is corrupted', async () => {
+    const h = await createTestHarness(true);
+    try {
+      const vanyaCookie = await h.loginAs(VANYA.email, VANYA.password);
+      const createRes = await h.app.inject({
+        method: 'POST',
+        url: '/api/games/uno/matches',
+        headers: { cookie: vanyaCookie },
+        payload: { mode: 'bot_easy', rules: 'classic' },
+      });
+      expect(createRes.statusCode).toBe(201);
+      const matchId = createRes.json<{ match: UnoMatchStateDto }>().match.id;
+
+      h.dbCtx.db
+        .update(gameMatches)
+        .set({ stateJson: '{corrupted-json' })
+        .where(eq(gameMatches.id, matchId))
+        .run();
+
+      const brokenRes = await h.app.inject({
+        method: 'GET',
+        url: `/api/games/uno/matches/${matchId}`,
+        headers: { cookie: vanyaCookie },
+      });
+      expect(brokenRes.statusCode).toBe(500);
+      expect((brokenRes.json() as { error: string }).error).toContain('Повреждённое состояние');
+    } finally {
+      await h.close();
+    }
+  });
 });

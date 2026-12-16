@@ -436,7 +436,7 @@ setup_systemd_and_caddy() {
   sudoers_tmp="$(mktemp)"
   cat > "$sudoers_tmp" <<EOF
 ${DEPLOY_USER} ALL=(root) NOPASSWD: /usr/bin/systemctl restart tanyavanya, /usr/bin/systemctl status tanyavanya, /usr/bin/systemctl is-active tanyavanya, /usr/bin/systemctl reload caddy
-${DEPLOY_USER} ALL=(${APP_USER}) NOPASSWD: /opt/tanyavanya/run-migrate.sh
+${DEPLOY_USER} ALL=(${APP_USER}) NOPASSWD: /opt/tanyavanya/run-migrate.sh, /opt/tanyavanya/backup.sh
 EOF
   visudo -cf "$sudoers_tmp"
   install -o root -g root -m 440 "$sudoers_tmp" /etc/sudoers.d/deploy-tanyavanya

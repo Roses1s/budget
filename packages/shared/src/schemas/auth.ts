@@ -67,6 +67,12 @@ export const renamePasskeySchema = z.object({
 
 export type RenamePasskeyInput = z.infer<typeof renamePasskeySchema>;
 
+export const registerPasskeyOptionsSchema = z.object({
+  currentPassword: z.string().min(1, 'Введите текущий пароль').max(128),
+});
+
+export type RegisterPasskeyOptionsInput = z.infer<typeof registerPasskeyOptionsSchema>;
+
 export const appLockTimeoutSchema = z.enum(['off', 'immediate', '1m', '5m']);
 export type AppLockTimeout = z.infer<typeof appLockTimeoutSchema>;
 

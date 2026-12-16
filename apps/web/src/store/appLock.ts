@@ -70,6 +70,8 @@ interface AppLockState {
   /** Marked true right after a fresh login so App Lock does not immediately trigger. */
   unlockedThisMount: boolean;
   hiddenAt: number | null;
+  /** Reference count of active native WebAuthn dialogs (suppresses auto-lock while OS biometric sheet is shown). */
+  activeWebAuthnCount: number;
 
   setTimeoutOption: (timeout: AppLockTimeout) => void;
   setAutoBiometric: (enabled: boolean) => void;
@@ -78,6 +80,8 @@ interface AppLockState {
   unlock: () => void;
   setPrivacyCurtain: (visible: boolean) => void;
   setHiddenAt: (ts: number | null) => void;
+  beginWebAuthnCeremony: () => void;
+  endWebAuthnCeremony: () => void;
   resetOnLogout: () => void;
 }
 
@@ -90,6 +94,7 @@ export const useAppLockStore = create<AppLockState>((set, get) => ({
   privacyCurtain: false,
   unlockedThisMount: false,
   hiddenAt: null,
+  activeWebAuthnCount: 0,
 
   setTimeoutOption: (timeout) => {
     persistSettings({ timeout, autoBiometric: get().autoBiometric });
@@ -113,6 +118,17 @@ export const useAppLockStore = create<AppLockState>((set, get) => ({
 
   setHiddenAt: (hiddenAt) => set({ hiddenAt }),
 
+  beginWebAuthnCeremony: () => set((s) => ({ activeWebAuthnCount: s.activeWebAuthnCount + 1 })),
+
+  endWebAuthnCeremony: () =>
+    set((s) => ({ activeWebAuthnCount: Math.max(0, s.activeWebAuthnCount - 1) })),
+
   resetOnLogout: () =>
-    set({ locked: false, privacyCurtain: false, unlockedThisMount: false, hiddenAt: null }),
+    set({
+      locked: false,
+      privacyCurtain: false,
+      unlockedThisMount: false,
+      hiddenAt: null,
+      activeWebAuthnCount: 0,
+    }),
 }));

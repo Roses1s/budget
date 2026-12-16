@@ -82,6 +82,18 @@ export function buildApp({
       now,
     });
 
+  const globalLoginRateLimiter = new LoginRateLimiter({
+    maxAttempts: 20,
+    windowMs: 15 * 60 * 1000, // 20 failed logins per 15 min across all IPs/emails/passkeys
+    now,
+  });
+
+  const profilePasswordRateLimiter = new LoginRateLimiter({
+    maxAttempts: 5,
+    windowMs: 15 * 60 * 1000, // 5 failed password checks per 15 min per user across password/email/PIN/passkey
+    now,
+  });
+
   const hub = new RealtimeHub(db, env, now);
   hub.attach(app);
 
@@ -94,14 +106,32 @@ export function buildApp({
   app.get('/api/health', async () => {
     return {
       status: 'ok',
-      version: '1.21.0',
+      version: '1.21.1',
       stage: 'mvp',
       time: new Date().toISOString(),
     };
   });
 
-  registerAuthRoutes(app, { db, env, loginRateLimiter: limiter, hub, push, now });
-  registerSecurityRoutes(app, { db, env, loginRateLimiter: limiter, now });
+  registerAuthRoutes(app, {
+    db,
+    env,
+    loginRateLimiter: limiter,
+    globalLoginRateLimiter,
+    profilePasswordRateLimiter,
+    hub,
+    push,
+    now,
+  });
+  registerSecurityRoutes(app, {
+    db,
+    env,
+    loginRateLimiter: limiter,
+    globalLoginRateLimiter,
+    profilePasswordRateLimiter,
+    hub,
+    push,
+    now,
+  });
   registerPushRoutes(app, { db, env, push, now });
   registerAccountRoutes(app, { db, env, hub, now });
   registerCategoryRoutes(app, { db, env, hub, now });

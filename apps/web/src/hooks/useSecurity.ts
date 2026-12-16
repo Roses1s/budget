@@ -13,7 +13,12 @@ import {
 } from '@budget/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { apiFetch } from '../lib/api';
-import { loginWithPasskey, registerPasskey, unlockWithPasskey } from '../lib/webauthn';
+import {
+  loginWithPasskey,
+  registerPasskey,
+  unlockWithPasskey,
+  type RegisterPasskeyInput,
+} from '../lib/webauthn';
 import { useAppLockStore } from '../store/appLock';
 import { AUTH_ME_KEY } from './useAuth';
 
@@ -78,7 +83,7 @@ export function useVerifyPinMutation() {
 export function useRegisterPasskeyMutation() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: (deviceName?: string) => registerPasskey(deviceName),
+    mutationFn: (input: RegisterPasskeyInput) => registerPasskey(input),
     onSuccess: ({ user }) => {
       queryClient.setQueryData<MeResponse | null>(AUTH_ME_KEY, (prev) =>
         prev ? { ...prev, user } : null,

@@ -1,8 +1,3 @@
-const rubFormatter = new Intl.NumberFormat('ru-RU', {
-  minimumFractionDigits: 2,
-  maximumFractionDigits: 2,
-});
-
 const rubFormatterWhole = new Intl.NumberFormat('ru-RU', {
   minimumFractionDigits: 0,
   maximumFractionDigits: 0,
@@ -109,6 +104,3 @@ export function parseMoneyExpressionToKopecks(raw: string): ParsedMoneyExpressio
   if (acc <= 0) return null;
   return { kopecks: acc, isExpression: true };
 }
-
-// Keep unused formatter reference clean for future use if needed
-export { rubFormatter };

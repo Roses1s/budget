@@ -92,8 +92,12 @@ function validateSemantics(
   db: DbLike,
   input: CreateTransactionInput,
   currentUserId: string,
+  existing?: TransactionRow,
 ): { resolvedUserId: string } {
   const fromAccount = assertAccountAccessible(db, input.accountId, currentUserId);
+  if (fromAccount.isArchived && (!existing || existing.accountId !== input.accountId)) {
+    throw new HttpError(400, 'Нельзя создать операцию по архивному счёту');
+  }
 
   if (fromAccount.isPersonal && input.userId && input.userId !== currentUserId) {
     throw new HttpError(400, 'Операция по личному счёту может принадлежать только владельцу счёта');
@@ -110,6 +114,9 @@ function validateSemantics(
       throw new HttpError(400, 'Выберите счёт зачисления');
     }
     const toAccount = assertAccountAccessible(db, input.toAccountId, currentUserId);
+    if (toAccount.isArchived && (!existing || existing.toAccountId !== input.toAccountId)) {
+      throw new HttpError(400, 'Нельзя перевести на архивный счёт');
+    }
 
     // Confirmed Decision 1A: transfers only allowed between shared↔shared or own personal↔own personal
     if (fromAccount.isPersonal !== toAccount.isPersonal) {
@@ -125,6 +132,9 @@ function validateSemantics(
     const cat = db.select().from(categories).where(eq(categories.id, input.categoryId)).get();
     if (!cat) {
       throw new HttpError(404, 'Категория не найдена');
+    }
+    if (cat.isArchived && (!existing || existing.categoryId !== input.categoryId)) {
+      throw new HttpError(400, 'Нельзя выбрать архивную категорию');
     }
     if (cat.type !== input.type) {
       throw new HttpError(400, 'Тип категории не соответствует типу операции');
@@ -244,13 +254,14 @@ export function registerTransactionRoutes(
       );
     }
     if (query.q && query.q.length > 0) {
-      const needle = `%${query.q.toLocaleLowerCase('ru-RU')}%`;
+      const escaped = query.q.toLocaleLowerCase('ru-RU').replace(/[\\%_]/g, '\\$&');
+      const needle = `%${escaped}%`;
       conditions.push(
         or(
-          sql`ru_lower(${transactions.comment}) LIKE ${needle}`,
-          sql`ru_lower(COALESCE(${categories.name}, '')) LIKE ${needle}`,
-          sql`ru_lower(${fromAcc.name}) LIKE ${needle}`,
-          sql`ru_lower(COALESCE(${toAcc.name}, '')) LIKE ${needle}`,
+          sql`ru_lower(${transactions.comment}) LIKE ${needle} ESCAPE '\\'`,
+          sql`ru_lower(COALESCE(${categories.name}, '')) LIKE ${needle} ESCAPE '\\'`,
+          sql`ru_lower(${fromAcc.name}) LIKE ${needle} ESCAPE '\\'`,
+          sql`ru_lower(COALESCE(${toAcc.name}, '')) LIKE ${needle} ESCAPE '\\'`,
         ),
       );
     }
@@ -442,7 +453,7 @@ export function registerTransactionRoutes(
       };
 
       const validated = createTransactionSchema.parse(mergedRaw);
-      const { resolvedUserId } = validateSemantics(tx, validated, userId);
+      const { resolvedUserId } = validateSemantics(tx, validated, userId, existing);
 
       // Atomically reverse old balance delta and apply new balance delta
       applyTransactionEffect(tx, existing, -1, timestamp);

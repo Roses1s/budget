@@ -159,6 +159,9 @@ export function registerBudgetRoutes(
         .where(eq(budgets.id, existing.id))
         .run();
     } else {
+      if (cat.isArchived) {
+        throw new HttpError(400, 'Нельзя создать лимит бюджета для архивной категории');
+      }
       id = generateId('bdg');
       db.insert(budgets)
         .values({

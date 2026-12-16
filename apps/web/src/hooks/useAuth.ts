@@ -9,6 +9,7 @@ import {
 } from '@budget/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ApiError, apiFetch } from '../lib/api';
+import { shouldRetryQuery } from '../lib/queryRetry';
 import { useAppLockStore } from '../store/appLock';
 import { usePreferencesStore } from '../store/preferences';
 
@@ -29,10 +30,7 @@ export function useMeQuery() {
       }
     },
     staleTime: 60_000,
-    retry: (failureCount, error) => {
-      if (error instanceof ApiError && error.status === 401) return false;
-      return failureCount < 1;
-    },
+    retry: (failureCount, error) => shouldRetryQuery(failureCount, error, 1),
   });
 }
 

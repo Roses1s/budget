@@ -520,4 +520,79 @@ describe('Stage 4: Budgets, Goals, Analytics & Realtime WebSocket', () => {
       await h.close();
     }
   });
+
+  it('rejects contributions to archived goals and new budgets on archived categories while allowing edits to existing ones', async () => {
+    const h = await createTestHarness(true);
+    try {
+      const cookie = await h.loginAs('vanya@tanyavanya.ru', 'Password123!');
+
+      // 1. Archived goal rejects new contributions
+      const goal = (
+        await h.app.inject({
+          method: 'POST',
+          url: '/api/goals',
+          headers: { cookie },
+          payload: { title: 'Старая цель', targetAmount: 100_000 },
+        })
+      ).json<{ goal: { id: string } }>().goal;
+
+      await h.app.inject({
+        method: 'PATCH',
+        url: `/api/goals/${goal.id}`,
+        headers: { cookie },
+        payload: { isArchived: true },
+      });
+
+      const archivedContrib = await h.app.inject({
+        method: 'POST',
+        url: `/api/goals/${goal.id}/contributions`,
+        headers: { cookie },
+        payload: { amount: 5_000, date: '2026-12-10', kind: 'deposit' },
+      });
+      expect(archivedContrib.statusCode).toBe(400);
+
+      // 2. Archived category rejects creating a NEW budget, but allows updating an EXISTING budget
+      const cat = (
+        await h.app.inject({
+          method: 'POST',
+          url: '/api/categories',
+          headers: { cookie },
+          payload: { name: 'Сезонная', type: 'expense', icon: 'Tag', color: '#f59e0b' },
+        })
+      ).json<{ category: { id: string } }>().category;
+
+      const existingBudgetRes = await h.app.inject({
+        method: 'PUT',
+        url: '/api/budgets',
+        headers: { cookie },
+        payload: { month: '2026-11', categoryId: cat.id, limitAmount: 20_000 },
+      });
+      expect(existingBudgetRes.statusCode).toBe(200);
+
+      await h.app.inject({
+        method: 'PATCH',
+        url: `/api/categories/${cat.id}`,
+        headers: { cookie },
+        payload: { isArchived: true },
+      });
+
+      const newBudgetOnArchived = await h.app.inject({
+        method: 'PUT',
+        url: '/api/budgets',
+        headers: { cookie },
+        payload: { month: '2026-12', categoryId: cat.id, limitAmount: 30_000 },
+      });
+      expect(newBudgetOnArchived.statusCode).toBe(400);
+
+      const updateExistingBudget = await h.app.inject({
+        method: 'PUT',
+        url: '/api/budgets',
+        headers: { cookie },
+        payload: { month: '2026-11', categoryId: cat.id, limitAmount: 25_000 },
+      });
+      expect(updateExistingBudget.statusCode).toBe(200);
+    } finally {
+      await h.close();
+    }
+  });
 });

@@ -258,6 +258,9 @@ export function registerFinancePlusRoutes(app: FastifyInstance, deps: FinancePlu
       if (!cat || cat.type !== 'expense') {
         throw new HttpError(400, 'Выберите существующую категорию расходов');
       }
+      if (cat.isArchived) {
+        throw new HttpError(400, 'Нельзя создать челлендж для архивной категории');
+      }
     }
 
     const timestamp = now();
@@ -309,6 +312,9 @@ export function registerFinancePlusRoutes(app: FastifyInstance, deps: FinancePlu
       if (!cat || cat.type !== 'expense') {
         throw new HttpError(400, 'Выберите существующую категорию расходов');
       }
+      if (cat.isArchived && nextCategoryId !== existing.categoryId) {
+        throw new HttpError(400, 'Нельзя выбрать архивную категорию');
+      }
     }
 
     db.update(monthlyChallenges)
@@ -358,6 +364,9 @@ export function registerFinancePlusRoutes(app: FastifyInstance, deps: FinancePlu
       const cat = db.select().from(categories).where(eq(categories.id, body.categoryId)).get();
       if (!cat) {
         throw new HttpError(400, 'Указанная категория не найдена');
+      }
+      if (cat.isArchived) {
+        throw new HttpError(400, 'Нельзя выбрать архивную категорию');
       }
     }
 
@@ -420,6 +429,9 @@ export function registerFinancePlusRoutes(app: FastifyInstance, deps: FinancePlu
       const cat = db.select().from(categories).where(eq(categories.id, body.categoryId)).get();
       if (!cat) {
         throw new HttpError(400, 'Указанная категория не найдена');
+      }
+      if (cat.isArchived && body.categoryId !== existing.categoryId) {
+        throw new HttpError(400, 'Нельзя выбрать архивную категорию');
       }
     }
 

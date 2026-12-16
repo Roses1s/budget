@@ -18,6 +18,7 @@ import { type AppEnv } from '../env.js';
 import { generateId } from '../lib/crypto.js';
 import { HttpError } from '../lib/errors.js';
 import {
+  parseGameStateJson,
   pickCouponIconForWager,
   toGameReactionDto,
   type InternalGameReaction,
@@ -48,7 +49,7 @@ interface QuizInternalState {
 }
 
 function parseState(raw: string): QuizInternalState {
-  return JSON.parse(raw) as QuizInternalState;
+  return parseGameStateJson<QuizInternalState>(raw, 'quiz');
 }
 
 function loadUsersMap(db: AppDb): Map<string, UserRow> {

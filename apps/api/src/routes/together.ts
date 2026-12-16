@@ -962,6 +962,9 @@ export function registerTogetherRoutes(app: FastifyInstance, deps: TogetherRoute
     if (existing.status === 'fulfilled') {
       return loadTogetherSummary(db, request.currentUser.id);
     }
+    if (existing.status !== 'redeemed') {
+      throw new HttpError(400, 'Сначала получатель должен активировать купон');
+    }
 
     const timestamp = now();
     db.update(coupons)

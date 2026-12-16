@@ -21,7 +21,6 @@ import {
   type BattleshipRuleSet,
   type BattleshipStatsDto,
   type BattleshipStatus,
-  type CouponIcon,
   type ShipPlacement,
   type ShotLogEntry,
   type ShotRecord,
@@ -33,6 +32,7 @@ import { z } from 'zod';
 import { type AppDb } from '../db/index.js';
 import { coupons, gameMatches, users, type GameMatchRow, type UserRow } from '../db/schema.js';
 import { type AppEnv } from '../env.js';
+import { parseGameStateJson, pickCouponIconForWager } from '../lib/game-wager.js';
 import { generateId } from '../lib/crypto.js';
 import { HttpError } from '../lib/errors.js';
 import { createRequireAuth } from '../plugins/auth.js';
@@ -98,7 +98,7 @@ interface BattleshipInternalState {
 }
 
 function parseState(raw: string): BattleshipInternalState {
-  const parsed = JSON.parse(raw) as BattleshipInternalState;
+  const parsed = parseGameStateJson<BattleshipInternalState>(raw, 'battleship');
   return {
     ...parsed,
     rules: parsed.rules ?? 'classic',
@@ -159,30 +159,6 @@ function buildPlayerSummaryStats(
     bestStreak,
     sunkShips: Math.max(0, totalShips - aliveShips),
   };
-}
-
-function pickCouponIconForWager(title: string): CouponIcon {
-  const lower = title.toLowerCase();
-  if (lower.includes('кофе') || lower.includes('чай') || lower.includes('какао')) return 'Coffee';
-  if (lower.includes('фильм') || lower.includes('кино') || lower.includes('сериал')) return 'Film';
-  if (
-    lower.includes('ужин') ||
-    lower.includes('обед') ||
-    lower.includes('завтрак') ||
-    lower.includes('десерт') ||
-    lower.includes('пицц') ||
-    lower.includes('роллы') ||
-    lower.includes('ед')
-  ) {
-    return 'Utensils';
-  }
-  if (lower.includes('массаж') || lower.includes('спа') || lower.includes('ванн')) {
-    return 'Sparkles';
-  }
-  if (lower.includes('свидан') || lower.includes('объяти') || lower.includes('романт')) {
-    return 'Heart';
-  }
-  return 'Gift';
 }
 
 function isBotMode(mode: string): mode is 'bot_easy' | 'bot_medium' | 'bot_hard' {
@@ -1071,71 +1047,79 @@ export function registerBattleshipRoutes(
       const { id } = idParamSchema.parse(request.params);
       const userId = request.currentUser.id;
       const timestamp = now();
-
-      const row = db
-        .select()
-        .from(gameMatches)
-        .where(and(eq(gameMatches.id, id), eq(gameMatches.gameId, GAME_ID)))
-        .get();
-      if (!row || !getRole(row, userId)) {
-        throw new HttpError(404, 'Матч не найден');
-      }
-      if (row.status !== 'finished' && row.status !== 'abandoned') {
-        throw new HttpError(409, 'Реванш доступен только после завершения партии');
-      }
-
-      const oldState = parseState(row.stateJson);
       const usersById = loadUsersMap(db);
 
-      // Idempotent: if partner already started a rematch, return that match
-      if (oldState.rematchMatchId) {
-        const existing = db
+      const result = db.transaction((tx) => {
+        const row = tx
           .select()
           .from(gameMatches)
-          .where(eq(gameMatches.id, oldState.rematchMatchId))
+          .where(and(eq(gameMatches.id, id), eq(gameMatches.gameId, GAME_ID)))
           .get();
-        if (existing && getRole(existing, userId)) {
-          return reply.code(200).send({
-            match: sanitizeBattleshipStateForUser(existing, userId, usersById),
-          });
+        if (!row || !getRole(row, userId)) {
+          throw new HttpError(404, 'Матч не найден');
         }
-      }
+        if (row.status !== 'finished' && row.status !== 'abandoned') {
+          throw new HttpError(409, 'Реванш доступен только после завершения партии');
+        }
 
-      const created = insertNewMatch(db, {
-        userId,
-        mode: row.mode as BattleshipMode,
-        rules: oldState.rules ?? 'classic',
-        timestamp,
+        const oldState = parseState(row.stateJson);
+
+        // Idempotent inside transaction: if partner already started a rematch, return that match
+        if (oldState.rematchMatchId) {
+          const existing = tx
+            .select()
+            .from(gameMatches)
+            .where(eq(gameMatches.id, oldState.rematchMatchId))
+            .get();
+          if (existing && getRole(existing, userId)) {
+            return { match: existing, createdNew: false, mode: row.mode as BattleshipMode };
+          }
+        }
+
+        const created = insertNewMatch(tx as unknown as AppDb, {
+          userId,
+          mode: row.mode as BattleshipMode,
+          rules: oldState.rules ?? 'classic',
+          timestamp,
+        });
+
+        oldState.rematchMatchId = created.id;
+        tx.update(gameMatches)
+          .set({
+            stateJson: JSON.stringify(oldState),
+            updatedAt: timestamp,
+          })
+          .where(eq(gameMatches.id, row.id))
+          .run();
+
+        return { match: created, createdNew: true, mode: row.mode as BattleshipMode };
       });
 
-      oldState.rematchMatchId = created.id;
-      db.update(gameMatches)
-        .set({
-          stateJson: JSON.stringify(oldState),
-          updatedAt: timestamp,
-        })
-        .where(eq(gameMatches.id, row.id))
-        .run();
+      if (!result.createdNew) {
+        return reply.code(200).send({
+          match: sanitizeBattleshipStateForUser(result.match, userId, usersById),
+        });
+      }
 
       hub?.broadcastSync({
         entities: ['games'],
         actorId: userId,
-        onlyUserId: row.mode === 'pvp' ? undefined : userId,
+        onlyUserId: result.mode === 'pvp' ? undefined : userId,
       });
 
-      if (row.mode === 'pvp') {
+      if (result.mode === 'pvp') {
         push?.notifyPartner({
           actorId: userId,
           category: 'games',
           title: 'Морской бой',
           body: `${request.currentUser.name} предлагает реванш!`,
           url: '/games',
-          tag: `game:battleship:${created.id}`,
+          tag: `game:battleship:${result.match.id}`,
         });
       }
 
       return reply.code(201).send({
-        match: sanitizeBattleshipStateForUser(created, userId, usersById),
+        match: sanitizeBattleshipStateForUser(result.match, userId, usersById),
       });
     },
   );

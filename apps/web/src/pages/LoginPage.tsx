@@ -1,11 +1,20 @@
+import { useQueryClient } from '@tanstack/react-query';
 import { Fingerprint, Loader2 } from 'lucide-react';
-import { useState } from 'react';
-import { useLoginMutation } from '../hooks/useAuth';
+import { useEffect, useState } from 'react';
+import { AUTH_ME_KEY, useLoginMutation } from '../hooks/useAuth';
 import { usePasskeyLoginMutation } from '../hooks/useSecurity';
 import { triggerHaptic } from '../lib/haptics';
-import { isWebAuthnSupported, WebAuthnCancelledError } from '../lib/webauthn';
+import {
+  cancelWebAuthnCeremony,
+  isConditionalMediationAvailable,
+  isWebAuthnSupported,
+  loginWithPasskey,
+  WebAuthnCancelledError,
+} from '../lib/webauthn';
+import { useAppLockStore } from '../store/appLock';
 
 export function LoginPage() {
+  const queryClient = useQueryClient();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [biometricError, setBiometricError] = useState<string | null>(null);
@@ -13,17 +22,43 @@ export function LoginPage() {
   const passkeyLoginMut = usePasskeyLoginMutation();
   const canBiometric = isWebAuthnSupported();
 
+  // Activate browser Conditional UI autofill (iOS Safari / Android Chrome passkey suggestion on Email focus)
+  useEffect(() => {
+    if (!canBiometric) return;
+    let active = true;
+
+    void isConditionalMediationAvailable().then(async (available) => {
+      if (!active || !available) return;
+      try {
+        const data = await loginWithPasskey(true);
+        if (!active) return;
+        useAppLockStore.getState().markFreshlyUnlocked();
+        queryClient.setQueryData(AUTH_ME_KEY, data);
+        void queryClient.invalidateQueries();
+      } catch {
+        // Silent — conditional UI is opportunistic and aborted when user logs in manually
+      }
+    });
+
+    return () => {
+      active = false;
+      void cancelWebAuthnCeremony();
+    };
+  }, [canBiometric, queryClient]);
+
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!email.trim() || !password) return;
     setBiometricError(null);
     triggerHaptic(10);
+    void cancelWebAuthnCeremony();
     loginMut.mutate({ email: email.trim(), password });
   };
 
   const handlePasskeyLogin = async () => {
     setBiometricError(null);
     triggerHaptic(10);
+    await cancelWebAuthnCeremony();
     try {
       await passkeyLoginMut.mutateAsync(false);
       triggerHaptic(20);

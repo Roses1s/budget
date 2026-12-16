@@ -314,9 +314,10 @@ test.describe('Tanya & Vanya PWA — End-to-End', () => {
     await expect(page.getByText(/Ждём, пока/i).first()).toBeVisible();
     await assertNoHorizontalOverflow(page);
 
-    // 11. v1.7.0–v1.8.0: Active devices list, Change Email entry, and FAQ page
-    await page.goto('/more');
+    // 11. v1.7.0–v1.21.0: Active devices, Security (Biometrics & PIN), Change Email, and FAQ page
+    await page.goto('/more', { waitUntil: 'domcontentloaded' });
     await expect(page.getByRole('button', { name: /Сменить почту/i })).toBeVisible();
+    await expect(page.getByText('Вход по биометрии и код-паролю')).toBeVisible();
     await expect(page.getByText('Активные устройства')).toBeVisible();
     await expect(page.getByText('Это устройство')).toBeVisible();
     await page.getByRole('link', { name: /FAQ/i }).first().click();

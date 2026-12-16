@@ -29,7 +29,7 @@ export function saveGameSoundEnabled(enabled: boolean): void {
 
 let audioCtx: AudioContext | null = null;
 
-function getAudioContext(): AudioContext | null {
+export function getSharedAudioContext(): AudioContext | null {
   if (typeof window === 'undefined') return null;
   const Ctor =
     window.AudioContext ||
@@ -74,7 +74,7 @@ export type GameSoundKind = 'move' | 'reveal' | 'win' | 'lose' | 'draw' | 'react
 
 export function playGameSound(kind: GameSoundKind, enabled: boolean): void {
   if (!enabled) return;
-  const ctx = getAudioContext();
+  const ctx = getSharedAudioContext();
   if (!ctx) return;
 
   try {
