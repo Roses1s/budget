@@ -61,13 +61,15 @@ export function useCreateBattleshipMatchMutation() {
     mutationFn: ({
       mode,
       rules = 'classic',
+      wager,
     }: {
       mode: BattleshipMode;
       rules?: BattleshipRuleSet;
+      wager?: string;
     }) =>
       apiFetch<{ match: BattleshipMatchStateDto }>('/api/games/battleship/matches', {
         method: 'POST',
-        body: JSON.stringify({ mode, rules }),
+        body: JSON.stringify({ mode, rules, ...(wager?.trim() ? { wager: wager.trim() } : {}) }),
       }),
     onSuccess: (res) => {
       qc.setQueryData(['games', 'battleship', 'match', res.match.id], res);
@@ -175,6 +177,24 @@ export function useSurrenderBattleshipMutation() {
       qc.setQueryData(['games', 'battleship', 'match', res.match.id], res);
       void qc.invalidateQueries({ queryKey: ['games', 'battleship', 'matches'] });
       void qc.invalidateQueries({ queryKey: ['games', 'attention'] });
+    },
+  });
+}
+
+export function useClaimBattleshipWagerMutation() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (matchId: string) =>
+      apiFetch<{ couponId: string; match: BattleshipMatchStateDto }>(
+        `/api/games/battleship/matches/${matchId}/claim-wager`,
+        {
+          method: 'POST',
+        },
+      ),
+    onSuccess: (res) => {
+      qc.setQueryData(['games', 'battleship', 'match', res.match.id], { match: res.match });
+      void qc.invalidateQueries({ queryKey: ['games', 'battleship', 'matches'] });
+      void qc.invalidateQueries({ queryKey: ['together'] });
     },
   });
 }

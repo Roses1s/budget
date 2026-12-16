@@ -15,20 +15,23 @@ import {
   type BattleshipListResponse,
   type BattleshipMatchStateDto,
   type BattleshipMatchSummaryDto,
+  type BattleshipMatchSummaryStats,
   type BattleshipMode,
+  type BattleshipPlayerSummaryStats,
   type BattleshipRuleSet,
   type BattleshipStatsDto,
   type BattleshipStatus,
+  type CouponIcon,
   type ShipPlacement,
   type ShotLogEntry,
   type ShotRecord,
   type ShotResult,
 } from '@budget/shared';
-import { and, desc, eq, ne, or } from 'drizzle-orm';
+import { and, desc, eq, inArray, ne, or } from 'drizzle-orm';
 import { type FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { type AppDb } from '../db/index.js';
-import { gameMatches, users, type GameMatchRow, type UserRow } from '../db/schema.js';
+import { coupons, gameMatches, users, type GameMatchRow, type UserRow } from '../db/schema.js';
 import { type AppEnv } from '../env.js';
 import { generateId } from '../lib/crypto.js';
 import { HttpError } from '../lib/errors.js';
@@ -65,6 +68,13 @@ interface InternalReaction {
   ts: number;
 }
 
+interface InternalStreaks {
+  p1Current: number;
+  p1Best: number;
+  p2Current: number;
+  p2Best: number;
+}
+
 interface BattleshipInternalState {
   p1: PlayerBoardInternal;
   p2: PlayerBoardInternal;
@@ -80,6 +90,11 @@ interface BattleshipInternalState {
   shotLog?: InternalShotLogEntry[];
   lastReaction?: InternalReaction | null;
   rematchMatchId?: string | null;
+  wager?: string | null;
+  wagerClaimed?: boolean;
+  wagerCouponId?: string | null;
+  streaks?: InternalStreaks;
+  firstBattleshipSunkBy?: 'p1' | 'p2' | null;
 }
 
 function parseState(raw: string): BattleshipInternalState {
@@ -91,7 +106,83 @@ function parseState(raw: string): BattleshipInternalState {
     shotLog: parsed.shotLog ?? [],
     lastReaction: parsed.lastReaction ?? null,
     rematchMatchId: parsed.rematchMatchId ?? null,
+    wager: parsed.wager ?? null,
+    wagerClaimed: parsed.wagerClaimed ?? false,
+    wagerCouponId: parsed.wagerCouponId ?? null,
+    streaks: parsed.streaks,
+    firstBattleshipSunkBy: parsed.firstBattleshipSunkBy ?? null,
   };
+}
+
+function recordShotStats(
+  state: BattleshipInternalState,
+  shooter: 'p1' | 'p2',
+  result: ShotResult,
+  sunkShipLength: number | null,
+): void {
+  const streaks: InternalStreaks = state.streaks ?? {
+    p1Current: 0,
+    p1Best: 0,
+    p2Current: 0,
+    p2Best: 0,
+  };
+  const isHit = result === 'hit' || result === 'sunk';
+  if (shooter === 'p1') {
+    streaks.p1Current = isHit ? streaks.p1Current + 1 : 0;
+    if (streaks.p1Current > streaks.p1Best) streaks.p1Best = streaks.p1Current;
+  } else {
+    streaks.p2Current = isHit ? streaks.p2Current + 1 : 0;
+    if (streaks.p2Current > streaks.p2Best) streaks.p2Best = streaks.p2Current;
+  }
+  state.streaks = streaks;
+
+  if (result === 'sunk' && sunkShipLength === 4 && !state.firstBattleshipSunkBy) {
+    state.firstBattleshipSunkBy = shooter;
+  }
+}
+
+function buildPlayerSummaryStats(
+  targetBoard: PlayerBoardInternal,
+  bestStreak: number | null,
+): BattleshipPlayerSummaryStats {
+  const realShots = targetBoard.shotsReceived.filter((s) => !s.auto);
+  const hits = realShots.filter((s) => s.result === 'hit' || s.result === 'sunk').length;
+  const shots = realShots.length;
+  const accuracyPercent = shots > 0 ? Math.round((hits / shots) * 100) : 0;
+  const totalShips = targetBoard.ships.length;
+  const aliveShips =
+    totalShips > 0 ? countAliveShips(targetBoard.ships, targetBoard.shotsReceived) : 0;
+  return {
+    shots,
+    hits,
+    accuracyPercent,
+    bestStreak,
+    sunkShips: Math.max(0, totalShips - aliveShips),
+  };
+}
+
+function pickCouponIconForWager(title: string): CouponIcon {
+  const lower = title.toLowerCase();
+  if (lower.includes('кофе') || lower.includes('чай') || lower.includes('какао')) return 'Coffee';
+  if (lower.includes('фильм') || lower.includes('кино') || lower.includes('сериал')) return 'Film';
+  if (
+    lower.includes('ужин') ||
+    lower.includes('обед') ||
+    lower.includes('завтрак') ||
+    lower.includes('десерт') ||
+    lower.includes('пицц') ||
+    lower.includes('роллы') ||
+    lower.includes('ед')
+  ) {
+    return 'Utensils';
+  }
+  if (lower.includes('массаж') || lower.includes('спа') || lower.includes('ванн')) {
+    return 'Sparkles';
+  }
+  if (lower.includes('свидан') || lower.includes('объяти') || lower.includes('романт')) {
+    return 'Heart';
+  }
+  return 'Gift';
 }
 
 function isBotMode(mode: string): mode is 'bot_easy' | 'bot_medium' | 'bot_hard' {
@@ -187,6 +278,8 @@ function toSummaryDto(
     winnerRole,
     didIWin: winnerRole ? winnerRole === myRole : null,
     moveCount: state.moveCount,
+    wager: state.wager ?? null,
+    wagerClaimed: Boolean(state.wagerClaimed),
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
     finishedAt: row.finishedAt,
@@ -267,6 +360,33 @@ export function sanitizeBattleshipStateForUser(
         }
       : null,
     rematchMatchId: state.rematchMatchId ?? null,
+    wagerCouponId: state.wagerCouponId ?? null,
+    matchSummary:
+      row.status === 'finished'
+        ? ({
+            me: buildPlayerSummaryStats(
+              oppInternal,
+              state.streaks
+                ? myRole === 'p1'
+                  ? state.streaks.p1Best
+                  : state.streaks.p2Best
+                : null,
+            ),
+            opponent: buildPlayerSummaryStats(
+              myInternal,
+              state.streaks
+                ? myRole === 'p1'
+                  ? state.streaks.p2Best
+                  : state.streaks.p1Best
+                : null,
+            ),
+            firstBattleshipSunkBy: state.firstBattleshipSunkBy
+              ? state.firstBattleshipSunkBy === myRole
+                ? 'me'
+                : 'opponent'
+              : null,
+          } satisfies BattleshipMatchSummaryStats)
+        : null,
   };
 }
 
@@ -281,56 +401,81 @@ function insertNewMatch(
     userId: string;
     mode: BattleshipMode;
     rules: BattleshipRuleSet;
+    wager?: string | null;
     timestamp: number;
   },
 ): GameMatchRow {
   const { userId, mode, rules, timestamp } = params;
-  const id = generateId('bsm');
-  let player2Id: string | null = null;
   const isBot = isBotMode(mode);
+  const cleanWager = !isBot && params.wager?.trim() ? params.wager.trim() : null;
 
-  if (!isBot) {
-    const partner = db.select().from(users).where(ne(users.id, userId)).get();
-    if (!partner) {
-      throw new HttpError(400, 'Для игры онлайн нужен второй зарегистрированный участник');
+  return db.transaction((tx) => {
+    const id = generateId('bsm');
+    let player2Id: string | null = null;
+
+    if (!isBot) {
+      const existingActivePvp = tx
+        .select({ id: gameMatches.id })
+        .from(gameMatches)
+        .where(
+          and(
+            eq(gameMatches.gameId, GAME_ID),
+            eq(gameMatches.mode, 'pvp'),
+            inArray(gameMatches.status, ['setup', 'playing']),
+          ),
+        )
+        .get();
+      if (existingActivePvp) {
+        throw new HttpError(409, 'Уже есть активная партия вдвоём — сначала завершите её');
+      }
+
+      const partner = tx.select().from(users).where(ne(users.id, userId)).get();
+      if (!partner) {
+        throw new HttpError(400, 'Для игры онлайн нужен второй зарегистрированный участник');
+      }
+      player2Id = partner.id;
     }
-    player2Id = partner.id;
-  }
 
-  const initialState: BattleshipInternalState = {
-    p1: { ready: false, ships: [], shotsReceived: [] },
-    p2: isBot
-      ? { ready: true, ships: generateRandomFleet(), shotsReceived: [] }
-      : { ready: false, ships: [], shotsReceived: [] },
-    rules,
-    shotsLeftInTurn: 1,
-    moveCount: 0,
-    lastShot: null,
-    shotLog: [],
-    lastReaction: null,
-    rematchMatchId: null,
-  };
+    const initialState: BattleshipInternalState = {
+      p1: { ready: false, ships: [], shotsReceived: [] },
+      p2: isBot
+        ? { ready: true, ships: generateRandomFleet(), shotsReceived: [] }
+        : { ready: false, ships: [], shotsReceived: [] },
+      rules,
+      shotsLeftInTurn: 1,
+      moveCount: 0,
+      lastShot: null,
+      shotLog: [],
+      lastReaction: null,
+      rematchMatchId: null,
+      wager: cleanWager,
+      wagerClaimed: false,
+      wagerCouponId: null,
+      streaks: { p1Current: 0, p1Best: 0, p2Current: 0, p2Best: 0 },
+      firstBattleshipSunkBy: null,
+    };
 
-  db.insert(gameMatches)
-    .values({
-      id,
-      gameId: GAME_ID,
-      mode,
-      status: 'setup',
-      player1Id: userId,
-      player2Id,
-      turnPlayer: 'p1',
-      winnerRole: null,
-      stateJson: JSON.stringify(initialState),
-      createdAt: timestamp,
-      updatedAt: timestamp,
-      finishedAt: null,
-    })
-    .run();
+    tx.insert(gameMatches)
+      .values({
+        id,
+        gameId: GAME_ID,
+        mode,
+        status: 'setup',
+        player1Id: userId,
+        player2Id,
+        turnPlayer: 'p1',
+        winnerRole: null,
+        stateJson: JSON.stringify(initialState),
+        createdAt: timestamp,
+        updatedAt: timestamp,
+        finishedAt: null,
+      })
+      .run();
 
-  const created = db.select().from(gameMatches).where(eq(gameMatches.id, id)).get();
-  if (!created) throw new HttpError(500, 'Не удалось создать матч');
-  return created;
+    const created = tx.select().from(gameMatches).where(eq(gameMatches.id, id)).get();
+    if (!created) throw new HttpError(500, 'Не удалось создать матч');
+    return created;
+  });
 }
 
 export function registerBattleshipRoutes(
@@ -445,12 +590,13 @@ export function registerBattleshipRoutes(
   });
 
   app.post('/api/games/battleship/matches', { preHandler: requireAuth }, async (request, reply) => {
-    const { mode, rules } = createBattleshipMatchSchema.parse(request.body);
+    const { mode, rules, wager } = createBattleshipMatchSchema.parse(request.body);
     const userId = request.currentUser.id;
     const timestamp = now();
 
-    const created = insertNewMatch(db, { userId, mode, rules, timestamp });
+    const created = insertNewMatch(db, { userId, mode, rules, wager, timestamp });
     const isBot = isBotMode(mode);
+    const cleanWager = !isBot && wager.trim() ? wager.trim() : null;
 
     hub?.broadcastSync({
       entities: ['games'],
@@ -463,7 +609,9 @@ export function registerBattleshipRoutes(
         actorId: userId,
         category: 'games',
         title: 'Морской бой',
-        body: `${request.currentUser.name} приглашает в партию — расставь корабли`,
+        body: cleanWager
+          ? `${request.currentUser.name} приглашает в партию на желание: «${truncatePushText(cleanWager, 60)}»`
+          : `${request.currentUser.name} приглашает в партию — расставь корабли`,
         url: '/games',
         tag: `game:battleship:${created.id}`,
       });
@@ -631,6 +779,7 @@ export function registerBattleshipRoutes(
         state.moveCount += 1;
         state.lastShot = { shooter: role, x, y, result: outcome.result };
         appendShotLog(state, role, x, y, outcome.result);
+        recordShotStats(state, role, outcome.result, outcome.sunkShip?.length ?? null);
 
         let nextStatus: BattleshipStatus = 'playing';
         let nextTurn: 'p1' | 'p2' = role;
@@ -702,6 +851,12 @@ export function registerBattleshipRoutes(
                     result: botOutcome.result,
                   };
                   appendShotLog(state, 'p2', pick.x, pick.y, botOutcome.result);
+                  recordShotStats(
+                    state,
+                    'p2',
+                    botOutcome.result,
+                    botOutcome.sunkShip?.length ?? null,
+                  );
                   collectedBotShots.push({ x: pick.x, y: pick.y, result: botOutcome.result });
 
                   if (botOutcome.allSunk) {
@@ -751,6 +906,12 @@ export function registerBattleshipRoutes(
                     result: botOutcome.result,
                   };
                   appendShotLog(state, 'p2', pick.x, pick.y, botOutcome.result);
+                  recordShotStats(
+                    state,
+                    'p2',
+                    botOutcome.result,
+                    botOutcome.sunkShip?.length ?? null,
+                  );
                   collectedBotShots.push({ x: pick.x, y: pick.y, result: botOutcome.result });
 
                   if (botOutcome.allSunk) {
@@ -1030,6 +1191,103 @@ export function registerBattleshipRoutes(
       return {
         match: sanitizeBattleshipStateForUser(updatedRow, userId, usersById),
       };
+    },
+  );
+
+  app.post(
+    '/api/games/battleship/matches/:id/claim-wager',
+    { preHandler: requireAuth },
+    async (request, reply) => {
+      const { id } = idParamSchema.parse(request.params);
+      const userId = request.currentUser.id;
+      const timestamp = now();
+
+      const { updatedRow, couponId, wagerTitle } = db.transaction((tx) => {
+        const row = tx
+          .select()
+          .from(gameMatches)
+          .where(and(eq(gameMatches.id, id), eq(gameMatches.gameId, GAME_ID)))
+          .get();
+        if (!row) throw new HttpError(404, 'Матч не найден');
+
+        const role = getRole(row, userId);
+        if (!role) throw new HttpError(404, 'Матч не найден');
+        if (row.mode !== 'pvp') {
+          throw new HttpError(400, 'Желания доступны только в партиях вдвоём');
+        }
+        if (row.status !== 'finished') {
+          throw new HttpError(409, 'Забрать желание можно только после победы в партии');
+        }
+        if (row.winnerRole !== role) {
+          throw new HttpError(403, 'Забрать купон может только победитель партии');
+        }
+
+        const state = parseState(row.stateJson);
+        const title = state.wager?.trim() ?? '';
+        if (!title) {
+          throw new HttpError(400, 'В этой партии ставка не задана');
+        }
+        if (state.wagerClaimed) {
+          throw new HttpError(409, 'Купон за эту партию уже получен');
+        }
+
+        const loserId = role === 'p1' ? row.player2Id : row.player1Id;
+        if (!loserId) {
+          throw new HttpError(400, 'Не удалось определить соперника');
+        }
+
+        const newCouponId = generateId('cpn');
+        tx.insert(coupons)
+          .values({
+            id: newCouponId,
+            title,
+            description: 'Выигрыш в «Морском бое»',
+            icon: pickCouponIconForWager(title),
+            fromUserId: loserId,
+            toUserId: userId,
+            status: 'active',
+            redeemedAt: null,
+            fulfilledAt: null,
+            createdAt: timestamp,
+            updatedAt: timestamp,
+          })
+          .run();
+
+        state.wagerClaimed = true;
+        state.wagerCouponId = newCouponId;
+
+        tx.update(gameMatches)
+          .set({
+            stateJson: JSON.stringify(state),
+            updatedAt: timestamp,
+          })
+          .where(eq(gameMatches.id, id))
+          .run();
+
+        const next = tx.select().from(gameMatches).where(eq(gameMatches.id, id)).get();
+        if (!next) throw new HttpError(500, 'Не удалось обновить матч');
+        return { updatedRow: next, couponId: newCouponId, wagerTitle: title };
+      });
+
+      hub?.broadcastSync({
+        entities: ['games', 'together'],
+        actorId: userId,
+      });
+
+      push?.notifyPartner({
+        actorId: userId,
+        category: 'notesAndCoupons',
+        title: 'Купон за победу в «Морском бое»',
+        body: `${request.currentUser.name} забрал(а) желание: «${truncatePushText(wagerTitle, 70)}»`,
+        url: '/together?tab=coupons',
+        tag: `coupon:${couponId}`,
+      });
+
+      const usersById = loadUsersMap(db);
+      return reply.code(201).send({
+        couponId,
+        match: sanitizeBattleshipStateForUser(updatedRow, userId, usersById),
+      });
     },
   );
 }

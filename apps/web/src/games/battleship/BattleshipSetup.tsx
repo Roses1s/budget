@@ -11,7 +11,7 @@ import {
   type ShipOrientation,
   type ShipPlacement,
 } from '@budget/shared';
-import { Check, History, LayoutPanelLeft, RotateCw, Shuffle, Trash2, X } from 'lucide-react';
+import { Check, Gift, History, LayoutPanelLeft, RotateCw, Shuffle, Trash2, X } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { triggerHaptic } from '../../lib/haptics';
 import { BattleshipBoard } from './BattleshipBoard';
@@ -50,16 +50,27 @@ function writeSavedFleet(ships: ShipPlacement[]): void {
 interface BattleshipSetupProps {
   submitting: boolean;
   serverError: string | null;
+  wager?: string | null;
+  cancelling?: boolean;
   onSubmitFleet: (ships: ShipPlacement[]) => void;
+  onCancelMatch?: () => void;
 }
 
-export function BattleshipSetup({ submitting, serverError, onSubmitFleet }: BattleshipSetupProps) {
+export function BattleshipSetup({
+  submitting,
+  serverError,
+  wager = null,
+  cancelling = false,
+  onSubmitFleet,
+  onCancelMatch,
+}: BattleshipSetupProps) {
   const [ships, setShips] = useState<ShipPlacement[]>(() => generateRandomFleet());
   const [savedFleet] = useState<ShipPlacement[] | null>(() => readSavedFleet());
   const [selectedShipId, setSelectedShipId] = useState<string | null>(null);
   const [selectedLength, setSelectedLength] = useState<number>(4);
   const [orientation, setOrientation] = useState<ShipOrientation>('h');
   const [hoverCoord, setHoverCoord] = useState<Coord | null>(null);
+  const [dragState, setDragState] = useState<{ ship: ShipPlacement; anchor: Coord } | null>(null);
   const [hint, setHint] = useState<string | null>(null);
 
   const selectedShip = useMemo(
@@ -153,6 +164,18 @@ export function BattleshipSetup({ submitting, serverError, onSubmitFleet }: Batt
   });
 
   const preview = useMemo(() => {
+    if (dragState) {
+      const others = ships.filter((s) => s.id !== dragState.ship.id);
+      const candidate: ShipPlacement = {
+        ...dragState.ship,
+        x: dragState.anchor.x,
+        y: dragState.anchor.y,
+      };
+      return {
+        cells: getShipCells(candidate),
+        valid: canPlaceShip(others, candidate),
+      };
+    }
     if (!hoverCoord || !activeLength) return { cells: [] as Coord[], valid: true };
     const others = selectedShip ? ships.filter((s) => s.id !== selectedShip.id) : ships;
     const candidate: ShipPlacement = {
@@ -166,7 +189,39 @@ export function BattleshipSetup({ submitting, serverError, onSubmitFleet }: Batt
       cells: getShipCells(candidate),
       valid: canPlaceShip(others, candidate),
     };
-  }, [hoverCoord, activeLength, activeOrientation, selectedShip, ships]);
+  }, [dragState, hoverCoord, activeLength, activeOrientation, selectedShip, ships]);
+
+  const handleShipDragStart = (ship: ShipPlacement) => {
+    setHint(null);
+    setHoverCoord(null);
+    setSelectedShipId(ship.id);
+    setSelectedLength(ship.length);
+    setDragState({ ship, anchor: { x: ship.x, y: ship.y } });
+    triggerHaptic(8);
+  };
+
+  const handleShipDragMove = (ship: ShipPlacement, anchor: Coord) => {
+    setDragState({ ship, anchor });
+    triggerHaptic(4);
+  };
+
+  const handleShipDragEnd = (ship: ShipPlacement, anchor: Coord | null) => {
+    setDragState(null);
+    if (!anchor) return;
+    if (anchor.x === ship.x && anchor.y === ship.y) return;
+
+    const others = ships.filter((s) => s.id !== ship.id);
+    const moved: ShipPlacement = { ...ship, x: anchor.x, y: anchor.y };
+    if (!canPlaceShip(others, moved)) {
+      triggerHaptic(16);
+      setHint('Сюда нельзя поставить — корабли не должны касаться друг друга');
+      return;
+    }
+
+    triggerHaptic(12);
+    setShips((prev) => prev.map((s) => (s.id === ship.id ? moved : s)));
+    setSelectedShipId(null);
+  };
 
   const handleCellClick = (x: number, y: number) => {
     setHint(null);
@@ -295,13 +350,23 @@ export function BattleshipSetup({ submitting, serverError, onSubmitFleet }: Batt
           <div>
             <h2 className="text-sm font-semibold text-text">Расставьте свой флот</h2>
             <p className="text-xs text-text-muted">
-              Нажмите на корабль, чтобы повернуть или переставить
+              Перетаскивайте корабли пальцем · повторный тап поворачивает
             </p>
           </div>
           <span className="rounded-full bg-surface-subtle px-2.5 py-1 text-xs font-medium text-text-secondary tabular-nums">
             {ships.length} / {FLEET_SIZES.length}
           </span>
         </div>
+
+        {/* Wager notice shown BEFORE confirming fleet so both partners agree */}
+        {wager ? (
+          <div className="mb-3 flex items-center gap-2 rounded-xl border border-accent/35 bg-accent-soft/70 px-3 py-2 text-xs">
+            <Gift className="h-4 w-4 shrink-0 text-accent" />
+            <span className="min-w-0 truncate text-text">
+              <span className="font-semibold text-accent">Партия на желание:</span> {wager}
+            </span>
+          </div>
+        ) : null}
 
         {/* Selected ship quick-action bar */}
         {selectedShip ? (
@@ -343,11 +408,17 @@ export function BattleshipSetup({ submitting, serverError, onSubmitFleet }: Batt
         <BattleshipBoard
           ships={ships}
           interactive
+          draggableShips
           selectedShipId={selectedShipId}
+          draggingShipId={dragState?.ship.id ?? null}
           previewCells={preview.cells}
           previewValid={preview.valid}
+          footerNote={wager}
           onCellClick={handleCellClick}
           onCellHover={setHoverCoord}
+          onShipDragStart={handleShipDragStart}
+          onShipDragMove={handleShipDragMove}
+          onShipDragEnd={handleShipDragEnd}
           ariaLabel="Поле расстановки кораблей"
         />
 
@@ -477,6 +548,17 @@ export function BattleshipSetup({ submitting, serverError, onSubmitFleet }: Batt
           <Check className="h-4 w-4" />
           <span>{submitting ? 'Подтверждение...' : 'Готов к бою'}</span>
         </button>
+
+        {onCancelMatch ? (
+          <button
+            type="button"
+            disabled={cancelling || submitting}
+            onClick={onCancelMatch}
+            className="no-select flex h-10 w-full items-center justify-center gap-1.5 rounded-xl border border-border bg-bg px-4 text-xs font-medium text-text-muted transition-colors hover:text-expense disabled:opacity-50"
+          >
+            <span>{cancelling ? 'Отмена...' : 'Отменить партию'}</span>
+          </button>
+        ) : null}
       </div>
     </div>
   );

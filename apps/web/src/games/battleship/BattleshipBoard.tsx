@@ -8,7 +8,7 @@ import {
   type ShipPlacement,
   type ShotRecord,
 } from '@budget/shared';
-import { useMemo } from 'react';
+import { useMemo, useRef } from 'react';
 import { ShipSvg } from './ShipSvg';
 
 interface BattleshipBoardProps {
@@ -19,12 +19,18 @@ interface BattleshipBoardProps {
   compact?: boolean;
   lastShotCoord?: Coord | null;
   selectedShipId?: string | null;
+  draggingShipId?: string | null;
+  draggableShips?: boolean;
   markedKeys?: ReadonlySet<string>;
   markMode?: boolean;
   previewCells?: readonly Coord[];
   previewValid?: boolean;
+  footerNote?: string | null;
   onCellClick?: (x: number, y: number) => void;
   onCellHover?: (coord: Coord | null) => void;
+  onShipDragStart?: (ship: ShipPlacement, grabOffset: Coord) => void;
+  onShipDragMove?: (ship: ShipPlacement, anchor: Coord) => void;
+  onShipDragEnd?: (ship: ShipPlacement, anchor: Coord | null) => void;
   ariaLabel: string;
 }
 
@@ -33,7 +39,7 @@ function PenCross({ compact }: { compact: boolean }) {
   return (
     <svg
       viewBox="0 0 24 24"
-      className={`relative z-[4] pointer-events-none ${compact ? 'h-3 w-3' : 'h-[62%] w-[62%]'}`}
+      className={`pointer-events-none relative z-[4] ${compact ? 'h-3 w-3' : 'h-[64%] w-[64%]'}`}
       aria-hidden="true"
       focusable="false"
     >
@@ -55,6 +61,18 @@ function PenCross({ compact }: { compact: boolean }) {
   );
 }
 
+interface ActiveDragSession {
+  pointerId: number;
+  ship: ShipPlacement;
+  grabOffsetX: number;
+  grabOffsetY: number;
+  startClientX: number;
+  startClientY: number;
+  moved: boolean;
+  lastAnchorKey: string | null;
+  lastAnchor: Coord;
+}
+
 export function BattleshipBoard({
   ships,
   shots = [],
@@ -63,14 +81,24 @@ export function BattleshipBoard({
   compact = false,
   lastShotCoord = null,
   selectedShipId = null,
+  draggingShipId = null,
+  draggableShips = false,
   markedKeys,
   markMode = false,
   previewCells = [],
   previewValid = true,
+  footerNote = null,
   onCellClick,
   onCellHover,
+  onShipDragStart,
+  onShipDragMove,
+  onShipDragEnd,
   ariaLabel,
 }: BattleshipBoardProps) {
+  const gridRef = useRef<HTMLDivElement | null>(null);
+  const dragRef = useRef<ActiveDragSession | null>(null);
+  const suppressClickUntilRef = useRef<number>(0);
+
   const shipCellMap = useMemo(() => {
     const map = new Map<string, ShipPlacement>();
     for (const ship of ships) {
@@ -105,216 +133,363 @@ export function BattleshipBoard({
   );
 
   const lastKey = lastShotCoord ? coordKey(lastShotCoord.x, lastShotCoord.y) : null;
-  const axisWidthClass = compact ? 'w-[15px]' : 'w-[22px]';
-  const gridStepPx = compact ? 12 : 18;
+
+  const getCellFromClientPoint = (clientX: number, clientY: number): Coord | null => {
+    const el = gridRef.current;
+    if (!el) return null;
+    const rect = el.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return null;
+    const relX = (clientX - rect.left) / rect.width;
+    const relY = (clientY - rect.top) / rect.height;
+    const x = Math.max(0, Math.min(BOARD_SIZE - 1, Math.floor(relX * BOARD_SIZE)));
+    const y = Math.max(0, Math.min(BOARD_SIZE - 1, Math.floor(relY * BOARD_SIZE)));
+    return { x, y };
+  };
+
+  const clampShipAnchor = (ship: ShipPlacement, rawX: number, rawY: number): Coord => {
+    const maxX = ship.orientation === 'h' ? BOARD_SIZE - ship.length : BOARD_SIZE - 1;
+    const maxY = ship.orientation === 'v' ? BOARD_SIZE - ship.length : BOARD_SIZE - 1;
+    return {
+      x: Math.max(0, Math.min(maxX, rawX)),
+      y: Math.max(0, Math.min(maxY, rawY)),
+    };
+  };
+
+  const handleGridPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!draggableShips || !interactive || disabled) return;
+    if (e.button !== 0 && e.pointerType === 'mouse') return;
+
+    const cell = getCellFromClientPoint(e.clientX, e.clientY);
+    if (!cell) return;
+    const ship = shipCellMap.get(coordKey(cell.x, cell.y));
+    if (!ship) return;
+
+    const grabOffsetX = cell.x - ship.x;
+    const grabOffsetY = cell.y - ship.y;
+    dragRef.current = {
+      pointerId: e.pointerId,
+      ship,
+      grabOffsetX,
+      grabOffsetY,
+      startClientX: e.clientX,
+      startClientY: e.clientY,
+      moved: false,
+      lastAnchorKey: coordKey(ship.x, ship.y),
+      lastAnchor: { x: ship.x, y: ship.y },
+    };
+
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId);
+    } catch {
+      // ignore on browsers without capture support
+    }
+  };
+
+  const handleGridPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    const session = dragRef.current;
+    if (!session || session.pointerId !== e.pointerId) return;
+
+    const dx = e.clientX - session.startClientX;
+    const dy = e.clientY - session.startClientY;
+
+    if (!session.moved) {
+      if (Math.hypot(dx, dy) < 6) return;
+      session.moved = true;
+      onShipDragStart?.(session.ship, { x: session.grabOffsetX, y: session.grabOffsetY });
+    }
+
+    const cell = getCellFromClientPoint(e.clientX, e.clientY);
+    if (!cell) return;
+    const anchor = clampShipAnchor(
+      session.ship,
+      cell.x - session.grabOffsetX,
+      cell.y - session.grabOffsetY,
+    );
+    const key = coordKey(anchor.x, anchor.y);
+    if (key !== session.lastAnchorKey) {
+      session.lastAnchorKey = key;
+      session.lastAnchor = anchor;
+      onShipDragMove?.(session.ship, anchor);
+    }
+  };
+
+  const finishDrag = (e: React.PointerEvent<HTMLDivElement>, cancelled: boolean) => {
+    const session = dragRef.current;
+    if (!session || session.pointerId !== e.pointerId) return;
+    dragRef.current = null;
+
+    try {
+      if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+        e.currentTarget.releasePointerCapture(e.pointerId);
+      }
+    } catch {
+      // ignore
+    }
+
+    if (session.moved) {
+      suppressClickUntilRef.current = Date.now() + 80;
+      onShipDragEnd?.(session.ship, cancelled ? null : session.lastAnchor);
+    }
+  };
 
   return (
     <div
       className={`no-select relative mx-auto w-full overflow-hidden rounded-xl border border-[var(--paper-border)] shadow-sm ${
-        compact
-          ? 'max-w-[236px] py-2 pl-1.5 pr-3.5'
-          : 'max-w-[420px] py-3 pl-2 pr-5 sm:py-3.5 sm:pl-2.5 sm:pr-6'
+        compact ? 'max-w-[236px]' : 'max-w-[420px]'
       }`}
-      style={{
-        backgroundColor: 'var(--paper-bg)',
-        backgroundImage:
-          'linear-gradient(to right, var(--paper-grid-bg) 1px, transparent 1px), linear-gradient(to bottom, var(--paper-grid-bg) 1px, transparent 1px)',
-        backgroundSize: `${gridStepPx}px ${gridStepPx}px`,
-      }}
+      style={{ backgroundColor: 'var(--paper-bg)' }}
       onMouseLeave={() => onCellHover?.(null)}
     >
-      {/* Classic Russian school notebook vertical red margin line */}
-      <div
-        aria-hidden="true"
-        className={`pointer-events-none absolute inset-y-0 z-[1] ${
-          compact ? 'right-[7px] w-[1.5px]' : 'right-[12px] w-[1.5px] sm:right-[14px]'
-        }`}
-        style={{ backgroundColor: 'var(--paper-margin)' }}
-      />
+      {/* Unified single-sheet notebook layout: exact 11×11 equal-square grid + right margin strip */}
+      <div className="flex items-stretch">
+        {/* 11×11 unified notebook grid: Row 0 = А–К, Col 0 = 1–10, Rows 1..10 × Cols 1..10 = 10×10 board */}
+        <div className="grid aspect-square flex-1 grid-cols-11 grid-rows-11">
+          {/* Top-left empty notebook corner square (row 1, col 1) */}
+          <div
+            aria-hidden="true"
+            className="border-b border-r"
+            style={{
+              borderRightColor: 'var(--paper-grid)',
+              borderBottomColor: 'var(--paper-grid)',
+            }}
+          />
 
-      {/* Column labels А–К in ballpoint-pen blue ink */}
-      <div className="relative z-[2] mb-1 flex items-center">
-        <div className={`${axisWidthClass} shrink-0`} />
-        <div className="grid flex-1 grid-cols-10 px-[2px]">
+          {/* Column labels А–К — each centered inside its exact matching notebook cell */}
           {COL_LABELS.map((lbl) => (
             <div
               key={lbl}
-              className={`text-center font-semibold italic tabular-nums ${
+              className={`flex items-center justify-center border-b border-r font-semibold italic tabular-nums ${
                 compact ? 'text-[9px] leading-none' : 'text-[11px] sm:text-xs'
               }`}
-              style={{ color: 'var(--paper-ink)' }}
+              style={{
+                color: 'var(--paper-ink)',
+                borderRightColor: 'var(--paper-grid)',
+                borderBottomColor: 'var(--paper-grid)',
+              }}
             >
               {lbl}
             </div>
           ))}
-        </div>
-      </div>
 
-      {/* Row labels 1–10 + square 10×10 notebook grid */}
-      <div className="relative z-[2] flex items-stretch">
-        <div className={`grid ${axisWidthClass} shrink-0 grid-rows-10 py-[2px]`}>
+          {/* Row labels 1–10 — each centered inside its exact matching notebook cell */}
           {Array.from({ length: BOARD_SIZE }, (_, y) => (
             <div
-              key={y}
-              className={`flex items-center justify-end pr-1 font-semibold italic tabular-nums ${
+              key={`row-lbl-${y}`}
+              style={{
+                gridColumn: 1,
+                gridRow: y + 2,
+                color: 'var(--paper-ink)',
+                borderRightColor: 'var(--paper-grid)',
+                borderBottomColor: 'var(--paper-grid)',
+              }}
+              className={`flex items-center justify-center border-b border-r font-semibold italic tabular-nums ${
                 compact ? 'text-[9px] leading-none' : 'text-[11px] sm:text-xs'
               }`}
-              style={{ color: 'var(--paper-ink)' }}
             >
               {y + 1}
             </div>
           ))}
+
+          {/* Interactive 10×10 game field occupying rows 2..11, cols 2..11 of the SAME unified grid */}
+          <div
+            ref={gridRef}
+            style={{ gridColumn: '2 / 12', gridRow: '2 / 12' }}
+            className={`relative ${draggableShips ? 'touch-none' : ''}`}
+            onPointerDown={handleGridPointerDown}
+            onPointerMove={handleGridPointerMove}
+            onPointerUp={(e) => finishDrag(e, false)}
+            onPointerCancel={(e) => finishDrag(e, true)}
+          >
+            {/* Layer 1: 10×10 interactive cells sharing exact grid lines with the headers */}
+            <div role="grid" aria-label={ariaLabel} className="grid h-full w-full grid-rows-10">
+              {Array.from({ length: BOARD_SIZE }, (_, y) => (
+                <div key={y} role="row" className="grid grid-cols-10">
+                  {Array.from({ length: BOARD_SIZE }, (_, x) => {
+                    const key = coordKey(x, y);
+                    const ship = shipCellMap.get(key);
+                    const shot = shotMap.get(key);
+                    const isPreview = previewSet.has(key);
+                    const isLast = lastKey === key;
+                    const isMarked = Boolean(!shot && markedKeys?.has(key));
+
+                    const alreadyShot = Boolean(shot);
+                    const canTap = interactive && !disabled && (!alreadyShot || markMode);
+                    const isDisabledBtn =
+                      !interactive || disabled || (alreadyShot && !ship && !onCellClick);
+
+                    let inlineBg: string | undefined;
+                    if (isPreview) {
+                      inlineBg = previewValid ? 'var(--paper-ink-wash)' : 'var(--paper-hit-wash)';
+                    } else if (isLast) {
+                      inlineBg = 'var(--paper-highlight)';
+                    }
+
+                    return (
+                      <button
+                        key={x}
+                        type="button"
+                        role="gridcell"
+                        disabled={isDisabledBtn}
+                        aria-label={`${COL_LABELS[x]}${y + 1}${
+                          shot
+                            ? shot.result === 'sunk'
+                              ? ' потоплен'
+                              : shot.result === 'hit'
+                                ? ' попадание'
+                                : ' промах'
+                            : ship
+                              ? ' корабль'
+                              : isMarked
+                                ? ' пометка'
+                                : ' вода'
+                        }`}
+                        onClick={() => {
+                          if (Date.now() < suppressClickUntilRef.current) return;
+                          if (!interactive || disabled) return;
+                          onCellClick?.(x, y);
+                        }}
+                        onMouseEnter={() => {
+                          if (interactive && !disabled && !dragRef.current) {
+                            onCellHover?.({ x, y });
+                          }
+                        }}
+                        style={{
+                          borderRightColor: 'var(--paper-grid)',
+                          borderBottomColor: 'var(--paper-grid)',
+                          backgroundColor: inlineBg,
+                        }}
+                        className={`relative flex aspect-square w-full touch-manipulation items-center justify-center border-b border-r transition-colors ${
+                          canTap && !isPreview
+                            ? markMode
+                              ? 'hover:bg-[var(--paper-highlight)]'
+                              : 'hover:bg-[var(--paper-hover)] active:bg-[var(--paper-ink-wash)]'
+                            : ''
+                        } ${
+                          !interactive || disabled
+                            ? 'cursor-default'
+                            : draggableShips && ship
+                              ? 'cursor-grab active:cursor-grabbing'
+                              : 'cursor-pointer'
+                        }`}
+                      >
+                        {shot?.result === 'hit' || shot?.result === 'sunk' ? (
+                          <span
+                            className={
+                              isLast
+                                ? 'flex h-full w-full items-center justify-center animate-shot-pop'
+                                : 'flex h-full w-full items-center justify-center'
+                            }
+                          >
+                            <PenCross compact={compact} />
+                          </span>
+                        ) : shot?.result === 'miss' ? (
+                          /* Identical crisp ink dot for manual misses AND auto sunk-ship halo */
+                          <span
+                            className={`relative z-[4] block rounded-full ${
+                              compact ? 'h-[4.5px] w-[4.5px]' : 'h-[7px] w-[7px] sm:h-2 sm:w-2'
+                            } ${isLast ? 'animate-shot-pop' : ''}`}
+                            style={{ backgroundColor: 'var(--paper-ink)' }}
+                          />
+                        ) : isMarked ? (
+                          /* Hollow amber pencil circle for manual notes */
+                          <span
+                            className={`relative z-[4] block rounded-full border-[1.5px] ${
+                              compact ? 'h-2.5 w-2.5' : 'h-3.5 w-3.5 sm:h-4 sm:w-4'
+                            }`}
+                            style={{ borderColor: 'var(--paper-mark)' }}
+                          />
+                        ) : isPreview ? (
+                          <span
+                            className="pointer-events-none absolute inset-[2px] rounded-[2px] border border-dashed"
+                            style={{
+                              borderColor: previewValid ? 'var(--paper-ink)' : 'var(--paper-hit)',
+                            }}
+                          />
+                        ) : null}
+                      </button>
+                    );
+                  })}
+                </div>
+              ))}
+            </div>
+
+            {/* Layer 2: Exact percentage-aligned hand-drawn ballpoint-pen hatched ships */}
+            <div className="pointer-events-none absolute inset-0 z-[2]">
+              {ships.map((ship) => {
+                const cols = ship.orientation === 'h' ? ship.length : 1;
+                const rows = ship.orientation === 'v' ? ship.length : 1;
+                const isSunk = sunkShipIds.has(ship.id);
+                const isSelected = Boolean(selectedShipId && ship.id === selectedShipId);
+                const isDragging = Boolean(draggingShipId && ship.id === draggingShipId);
+                const variant = isSunk ? 'sunk' : isSelected ? 'selected' : 'normal';
+
+                return (
+                  <div
+                    key={ship.id}
+                    style={{
+                      left: `${ship.x * 10}%`,
+                      top: `${ship.y * 10}%`,
+                      width: `${cols * 10}%`,
+                      height: `${rows * 10}%`,
+                    }}
+                    className={`absolute flex items-center justify-center transition-opacity ${
+                      isDragging ? 'opacity-25' : 'opacity-100'
+                    }`}
+                  >
+                    <ShipSvg
+                      length={ship.length}
+                      orientation={ship.orientation}
+                      variant={variant}
+                      compact={compact}
+                    />
+                  </div>
+                );
+              })}
+            </div>
+
+            {/* Layer 3: Crisp 2px ballpoint-pen outer frame sitting directly on the unified grid lines */}
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-0 z-[6] border-2"
+              style={{ borderColor: 'var(--paper-ink)' }}
+            />
+          </div>
         </div>
 
-        {/* Crisp 2px ballpoint-pen outer frame around the 10×10 grid */}
+        {/* Right notebook margin strip sharing the exact 11 horizontal lines + classic red margin line */}
         <div
-          className="relative flex-1 overflow-hidden border-2"
-          style={{
-            borderColor: 'var(--paper-ink)',
-            backgroundColor: 'var(--paper-bg)',
-          }}
+          aria-hidden="true"
+          className={`relative grid shrink-0 grid-rows-11 ${
+            compact ? 'w-[12px]' : 'w-[18px] sm:w-[24px]'
+          }`}
         >
-          {/* Layer 1: Interactive 10×10 single-hairline notebook cells (gap = 0) */}
-          <div role="grid" aria-label={ariaLabel} className="grid grid-rows-10">
-            {Array.from({ length: BOARD_SIZE }, (_, y) => (
-              <div key={y} role="row" className="grid grid-cols-10">
-                {Array.from({ length: BOARD_SIZE }, (_, x) => {
-                  const key = coordKey(x, y);
-                  const ship = shipCellMap.get(key);
-                  const shot = shotMap.get(key);
-                  const isPreview = previewSet.has(key);
-                  const isLast = lastKey === key;
-                  const isMarked = Boolean(!shot && markedKeys?.has(key));
-
-                  const alreadyShot = Boolean(shot);
-                  const canTap = interactive && !disabled && (!alreadyShot || markMode);
-                  const isDisabledBtn =
-                    !interactive || disabled || (alreadyShot && !ship && !onCellClick);
-
-                  // Keep cells clean notebook paper; only tint for last-shot highlighter or placement preview
-                  let inlineBg: string | undefined;
-                  if (isPreview) {
-                    inlineBg = previewValid ? 'var(--paper-ink-wash)' : 'var(--paper-hit-wash)';
-                  } else if (isLast) {
-                    inlineBg = 'var(--paper-highlight)';
-                  }
-
-                  return (
-                    <button
-                      key={x}
-                      type="button"
-                      role="gridcell"
-                      disabled={isDisabledBtn}
-                      aria-label={`${COL_LABELS[x]}${y + 1}${
-                        shot
-                          ? shot.result === 'sunk'
-                            ? ' потоплен'
-                            : shot.result === 'hit'
-                              ? ' попадание'
-                              : ' промах'
-                          : ship
-                            ? ' корабль'
-                            : isMarked
-                              ? ' пометка'
-                              : ' вода'
-                      }`}
-                      onClick={() => {
-                        if (!interactive || disabled) return;
-                        onCellClick?.(x, y);
-                      }}
-                      onMouseEnter={() => {
-                        if (interactive && !disabled) {
-                          onCellHover?.({ x, y });
-                        }
-                      }}
-                      style={{
-                        borderRightColor: x < BOARD_SIZE - 1 ? 'var(--paper-grid)' : undefined,
-                        borderBottomColor: y < BOARD_SIZE - 1 ? 'var(--paper-grid)' : undefined,
-                        backgroundColor: inlineBg,
-                      }}
-                      className={`relative flex aspect-square w-full touch-manipulation items-center justify-center transition-colors ${
-                        x < BOARD_SIZE - 1 ? 'border-r' : ''
-                      } ${y < BOARD_SIZE - 1 ? 'border-b' : ''} ${
-                        canTap && !isPreview
-                          ? markMode
-                            ? 'hover:bg-[var(--paper-highlight)]'
-                            : 'hover:bg-[var(--paper-hover)] active:bg-[var(--paper-ink-wash)]'
-                          : ''
-                      } ${!interactive || disabled ? 'cursor-default' : 'cursor-pointer'}`}
-                    >
-                      {shot?.result === 'hit' || shot?.result === 'sunk' ? (
-                        <span
-                          className={
-                            isLast
-                              ? 'flex h-full w-full items-center justify-center animate-shot-pop'
-                              : 'flex h-full w-full items-center justify-center'
-                          }
-                        >
-                          <PenCross compact={compact} />
-                        </span>
-                      ) : shot?.result === 'miss' ? (
-                        /* Both manual misses and auto halo dots around sunk ships use the EXACT same crisp ink dot */
-                        <span
-                          className={`relative z-[4] block rounded-full ${
-                            compact ? 'h-[4.5px] w-[4.5px]' : 'h-[7px] w-[7px] sm:h-2 sm:w-2'
-                          } ${isLast ? 'animate-shot-pop' : ''}`}
-                          style={{ backgroundColor: 'var(--paper-ink)' }}
-                        />
-                      ) : isMarked ? (
-                        /* Hollow amber pencil circle so manual notes are never confused with shot dots */
-                        <span
-                          className={`relative z-[4] block rounded-full border-[1.5px] ${
-                            compact ? 'h-2.5 w-2.5' : 'h-3.5 w-3.5 sm:h-4 sm:w-4'
-                          }`}
-                          style={{ borderColor: 'var(--paper-mark)' }}
-                        />
-                      ) : isPreview ? (
-                        <span
-                          className="pointer-events-none absolute inset-[2px] rounded-[2px] border border-dashed"
-                          style={{
-                            borderColor: previewValid ? 'var(--paper-ink)' : 'var(--paper-hit)',
-                          }}
-                        />
-                      ) : null}
-                    </button>
-                  );
-                })}
-              </div>
-            ))}
-          </div>
-
-          {/* Layer 2: Exact percentage-aligned hand-drawn ballpoint-pen hatched ships (gap = 0) */}
-          <div className="pointer-events-none absolute inset-0 z-[2]">
-            {ships.map((ship) => {
-              const cols = ship.orientation === 'h' ? ship.length : 1;
-              const rows = ship.orientation === 'v' ? ship.length : 1;
-              const isSunk = sunkShipIds.has(ship.id);
-              const isSelected = Boolean(selectedShipId && ship.id === selectedShipId);
-              const variant = isSunk ? 'sunk' : isSelected ? 'selected' : 'normal';
-
-              return (
-                <div
-                  key={ship.id}
-                  style={{
-                    left: `${ship.x * 10}%`,
-                    top: `${ship.y * 10}%`,
-                    width: `${cols * 10}%`,
-                    height: `${rows * 10}%`,
-                  }}
-                  className="absolute flex items-center justify-center"
-                >
-                  <ShipSvg
-                    length={ship.length}
-                    orientation={ship.orientation}
-                    variant={variant}
-                    compact={compact}
-                  />
-                </div>
-              );
-            })}
-          </div>
+          {Array.from({ length: BOARD_SIZE + 1 }, (_, rowIdx) => (
+            <div
+              key={`margin-row-${rowIdx}`}
+              className="border-b"
+              style={{ borderBottomColor: 'var(--paper-grid)' }}
+            />
+          ))}
+          <div
+            className="pointer-events-none absolute inset-y-0 left-[4px] w-[1.5px] sm:left-[6px]"
+            style={{ backgroundColor: 'var(--paper-margin)' }}
+          />
         </div>
       </div>
+
+      {/* Optional handwritten wager note along the bottom of the notebook sheet */}
+      {footerNote && !compact ? (
+        <div className="relative flex items-center justify-between gap-2 px-3 py-2 text-xs">
+          <span className="truncate font-medium italic" style={{ color: 'var(--paper-ink)' }}>
+            На кону: {footerNote}
+          </span>
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-y-0 right-[12.5px] w-[1.5px] sm:right-[16.5px]"
+            style={{ backgroundColor: 'var(--paper-margin)' }}
+          />
+        </div>
+      ) : null}
     </div>
   );
 }

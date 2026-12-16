@@ -367,4 +367,188 @@ describe('Stage 5: Battleship API, Bot, PvP & Zero-Ship-Leak Guarantee', () => {
       await h.close();
     }
   });
+
+  it('enforces 1 active PvP match (bots unrestricted), wager + coupon claim, and matchSummary stats', async () => {
+    const h = await createTestHarness(true);
+    try {
+      const vanyaCookie = await h.loginAs(VANYA.email, VANYA.password);
+      const tanyaCookie = await h.loginAs(TANYA.email, TANYA.password);
+
+      // 1. Create a PvP match with a wager ("Партия на желание")
+      const createPvp1 = await h.app.inject({
+        method: 'POST',
+        url: '/api/games/battleship/matches',
+        headers: { cookie: vanyaCookie },
+        payload: { mode: 'pvp', rules: 'classic', wager: 'Кофе в постель' },
+      });
+      expect(createPvp1.statusCode).toBe(201);
+      const pvp1 = createPvp1.json<{ match: BattleshipMatchStateDto }>().match;
+      expect(pvp1.wager).toBe('Кофе в постель');
+      expect(pvp1.wagerClaimed).toBe(false);
+
+      // 2. Second active PvP match is rejected with 409 Conflict
+      const createPvp2 = await h.app.inject({
+        method: 'POST',
+        url: '/api/games/battleship/matches',
+        headers: { cookie: tanyaCookie },
+        payload: { mode: 'pvp', rules: 'classic' },
+      });
+      expect(createPvp2.statusCode).toBe(409);
+
+      // 3. Bot matches are unrestricted even while a PvP match is active
+      const createBot = await h.app.inject({
+        method: 'POST',
+        url: '/api/games/battleship/matches',
+        headers: { cookie: vanyaCookie },
+        payload: { mode: 'bot_medium', rules: 'classic' },
+      });
+      expect(createBot.statusCode).toBe(201);
+
+      // 4. Deterministic fleets so Vanya sinks Tanya's 4-deck battleship in a 4-hit streak
+      const vanyaShips = [
+        { id: 's1', x: 0, y: 0, length: 4, orientation: 'h' as const },
+        { id: 's2', x: 0, y: 2, length: 3, orientation: 'h' as const },
+        { id: 's3', x: 4, y: 2, length: 3, orientation: 'h' as const },
+        { id: 's4', x: 0, y: 4, length: 2, orientation: 'h' as const },
+        { id: 's5', x: 3, y: 4, length: 2, orientation: 'h' as const },
+        { id: 's6', x: 6, y: 4, length: 2, orientation: 'h' as const },
+        { id: 's7', x: 0, y: 6, length: 1, orientation: 'h' as const },
+        { id: 's8', x: 2, y: 6, length: 1, orientation: 'h' as const },
+        { id: 's9', x: 4, y: 6, length: 1, orientation: 'h' as const },
+        { id: 's10', x: 6, y: 6, length: 1, orientation: 'h' as const },
+      ];
+      const tanyaShips = vanyaShips.map((s) => ({ ...s }));
+
+      await h.app.inject({
+        method: 'POST',
+        url: `/api/games/battleship/matches/${pvp1.id}/fleet`,
+        headers: { cookie: vanyaCookie },
+        payload: { ships: vanyaShips },
+      });
+      await h.app.inject({
+        method: 'POST',
+        url: `/api/games/battleship/matches/${pvp1.id}/fleet`,
+        headers: { cookie: tanyaCookie },
+        payload: { ships: tanyaShips },
+      });
+
+      // Vanya sinks Tanya's 4-deck ship at (0..3, 0), then misses once at (9, 9)
+      for (let x = 0; x < 4; x++) {
+        const res = await h.app.inject({
+          method: 'POST',
+          url: `/api/games/battleship/matches/${pvp1.id}/shot`,
+          headers: { cookie: vanyaCookie },
+          payload: { x, y: 0 },
+        });
+        expect(res.statusCode).toBe(200);
+      }
+      const missRes = await h.app.inject({
+        method: 'POST',
+        url: `/api/games/battleship/matches/${pvp1.id}/shot`,
+        headers: { cookie: vanyaCookie },
+        payload: { x: 9, y: 9 },
+      });
+      expect(missRes.statusCode).toBe(200);
+
+      // Tanya surrenders -> Vanya wins!
+      const surrenderRes = await h.app.inject({
+        method: 'POST',
+        url: `/api/games/battleship/matches/${pvp1.id}/surrender`,
+        headers: { cookie: tanyaCookie },
+      });
+      expect(surrenderRes.statusCode).toBe(200);
+
+      // 5. Verify matchSummary stats exclude auto halo dots and track streaks + 4-deck
+      const vanyaFinal = (
+        await h.app.inject({
+          method: 'GET',
+          url: `/api/games/battleship/matches/${pvp1.id}`,
+          headers: { cookie: vanyaCookie },
+        })
+      ).json<{ match: BattleshipMatchStateDto }>().match;
+
+      expect(vanyaFinal.status).toBe('finished');
+      expect(vanyaFinal.didIWin).toBe(true);
+      expect(vanyaFinal.matchSummary).not.toBeNull();
+      // 4 hits + 1 manual miss = 5 shots (auto halo dots around 4-deck are NOT counted!)
+      expect(vanyaFinal.matchSummary?.me.shots).toBe(5);
+      expect(vanyaFinal.matchSummary?.me.hits).toBe(4);
+      expect(vanyaFinal.matchSummary?.me.accuracyPercent).toBe(80);
+      expect(vanyaFinal.matchSummary?.me.bestStreak).toBe(4);
+      expect(vanyaFinal.matchSummary?.me.sunkShips).toBe(1);
+      expect(vanyaFinal.matchSummary?.firstBattleshipSunkBy).toBe('me');
+
+      // 6. Loser cannot claim wager (403)
+      const loserClaim = await h.app.inject({
+        method: 'POST',
+        url: `/api/games/battleship/matches/${pvp1.id}/claim-wager`,
+        headers: { cookie: tanyaCookie },
+      });
+      expect(loserClaim.statusCode).toBe(403);
+
+      // 7. Winner claims wager -> creates a real coupon in Together -> Coupons!
+      const winnerClaim = await h.app.inject({
+        method: 'POST',
+        url: `/api/games/battleship/matches/${pvp1.id}/claim-wager`,
+        headers: { cookie: vanyaCookie },
+      });
+      expect(winnerClaim.statusCode).toBe(201);
+      const claimPayload = winnerClaim.json<{
+        couponId: string;
+        match: BattleshipMatchStateDto;
+      }>();
+      expect(claimPayload.couponId).toBeTruthy();
+      expect(claimPayload.match.wagerClaimed).toBe(true);
+      expect(claimPayload.match.wagerCouponId).toBe(claimPayload.couponId);
+
+      // Duplicate claim is blocked with 409
+      const dupClaim = await h.app.inject({
+        method: 'POST',
+        url: `/api/games/battleship/matches/${pvp1.id}/claim-wager`,
+        headers: { cookie: vanyaCookie },
+      });
+      expect(dupClaim.statusCode).toBe(409);
+
+      // Coupon exists in /api/together with Coffee icon
+      const togetherRes = await h.app.inject({
+        method: 'GET',
+        url: '/api/together',
+        headers: { cookie: vanyaCookie },
+      });
+      expect(togetherRes.statusCode).toBe(200);
+      const togetherData = togetherRes.json<{
+        coupons: Array<{ id: string; title: string; icon: string; status: string }>;
+      }>();
+      const createdCoupon = togetherData.coupons.find((c) => c.id === claimPayload.couponId);
+      expect(createdCoupon).toBeDefined();
+      expect(createdCoupon?.title).toBe('Кофе в постель');
+      expect(createdCoupon?.icon).toBe('Coffee');
+      expect(createdCoupon?.status).toBe('active');
+
+      // 8. After finishing PvP match, a new PvP match can be created again (and cancelled in setup)
+      const createPvp3 = await h.app.inject({
+        method: 'POST',
+        url: '/api/games/battleship/matches',
+        headers: { cookie: tanyaCookie },
+        payload: { mode: 'pvp', rules: 'classic', wager: 'Массаж 20 минут' },
+      });
+      expect(createPvp3.statusCode).toBe(201);
+      const pvp3 = createPvp3.json<{ match: BattleshipMatchStateDto }>().match;
+
+      // Cancelling during setup abandons the match -> wager cannot be claimed (400)
+      await h.app.inject({
+        method: 'POST',
+        url: `/api/games/battleship/matches/${pvp3.id}/surrender`,
+        headers: { cookie: tanyaCookie },
+      });
+      const abandonedClaim = await h.app.inject({
+        method: 'POST',
+        url: `/api/games/battleship/matches/${pvp3.id}/claim-wager`,
+        headers: { cookie: vanyaCookie },
+      });
+      expect(abandonedClaim.statusCode).toBe(409);
+    } finally {
+      await h.close();
+    }
+  });
 });

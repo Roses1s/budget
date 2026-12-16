@@ -13,6 +13,14 @@ export const BATTLESHIP_QUICK_PHRASES = [
   'Хорошая игра!',
 ] as const;
 
+export const BATTLESHIP_WAGER_PRESETS = [
+  'Кофе в постель',
+  'Массаж 15 минут',
+  'Выбирает фильм на вечер',
+  'Готовит ужин',
+  'Десерт за счёт проигравшего',
+] as const;
+
 export const battleshipModeSchema = z.enum(['bot_easy', 'bot_medium', 'bot_hard', 'pvp']);
 export type BattleshipMode = z.infer<typeof battleshipModeSchema>;
 
@@ -65,6 +73,7 @@ export const submitFleetSchema = z.object({
 export const createBattleshipMatchSchema = z.object({
   mode: battleshipModeSchema,
   rules: battleshipRuleSetSchema.optional().default('classic'),
+  wager: z.string().trim().max(80, 'Ставка не длиннее 80 символов').optional().default(''),
 });
 
 export const fireShotSchema = coordSchema;
@@ -102,6 +111,20 @@ export interface MatchReactionDto {
   ts: number;
 }
 
+export interface BattleshipPlayerSummaryStats {
+  shots: number;
+  hits: number;
+  accuracyPercent: number;
+  bestStreak: number | null;
+  sunkShips: number;
+}
+
+export interface BattleshipMatchSummaryStats {
+  me: BattleshipPlayerSummaryStats;
+  opponent: BattleshipPlayerSummaryStats;
+  firstBattleshipSunkBy: 'me' | 'opponent' | null;
+}
+
 export interface BattleshipMatchSummaryDto {
   id: string;
   mode: BattleshipMode;
@@ -116,6 +139,8 @@ export interface BattleshipMatchSummaryDto {
   winnerRole: 'p1' | 'p2' | null;
   didIWin: boolean | null;
   moveCount: number;
+  wager: string | null;
+  wagerClaimed: boolean;
   createdAt: number;
   updatedAt: number;
   finishedAt: number | null;
@@ -146,6 +171,8 @@ export interface BattleshipMatchStateDto extends BattleshipMatchSummaryDto {
   recentShots: ShotLogEntry[];
   lastReaction: MatchReactionDto | null;
   rematchMatchId: string | null;
+  wagerCouponId: string | null;
+  matchSummary: BattleshipMatchSummaryStats | null;
 }
 
 export interface BattleshipStatsDto {
