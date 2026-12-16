@@ -271,10 +271,12 @@ test.describe('Tanya & Vanya PWA — End-to-End', () => {
 
     // 10. Mini-Games: UNO 2.0, Wordle («5 букв»), Gomoku («5 в ряд»), Couple Quiz
     await page.goto('/games');
-    await expect(page.getByText('УНО', { exact: true })).toBeVisible();
-    await expect(page.getByText('5 букв')).toBeVisible();
-    await expect(page.getByText('5 в ряд')).toBeVisible();
-    await expect(page.getByText('Как хорошо ты меня знаешь')).toBeVisible();
+    await expect(page.getByRole('link', { name: /УНО.*1–2 игрока/i })).toBeVisible();
+    await expect(page.getByRole('link', { name: /5 букв.*1–2 игрока/i })).toBeVisible();
+    await expect(page.getByRole('link', { name: /5 в ряд.*1–2 игрока/i })).toBeVisible();
+    await expect(
+      page.getByRole('link', { name: /Как хорошо ты меня знаешь.*2 игрока/i }),
+    ).toBeVisible();
     await assertNoHorizontalOverflow(page);
 
     // UNO 2.0 vs bot + mobile 360/414px layout check
