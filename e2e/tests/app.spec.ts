@@ -279,7 +279,7 @@ test.describe('Tanya & Vanya PWA — End-to-End', () => {
 
     // UNO 2.0 vs bot + mobile 360/414px layout check
     await page.goto('/games/uno');
-    await page.getByRole('button', { name: /Бот · лёгкий/i }).click();
+    await page.getByRole('button', { name: /Спокойная партия для разминки/i }).click();
     await expect(page.getByText('Ваши карты')).toBeVisible();
     await assertNoHorizontalOverflow(page);
     if (isMobile) {
