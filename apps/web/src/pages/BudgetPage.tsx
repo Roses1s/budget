@@ -1,7 +1,16 @@
 import { formatMoney, type BudgetItemDto, type BudgetStatus } from '@budget/shared';
-import { ChevronLeft, ChevronRight, Copy, Flame, PieChart, Plus, ShoppingBag } from 'lucide-react';
+import {
+  ArrowLeftRight,
+  ChevronLeft,
+  ChevronRight,
+  Copy,
+  Flame,
+  PieChart,
+  Plus,
+  ShoppingBag,
+} from 'lucide-react';
 import { useMemo, useState } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { ChallengesSection } from '../components/budget/ChallengesSection';
 import { PlannedPurchasesSection } from '../components/budget/PlannedPurchasesSection';
 import { BudgetFormOverlay } from '../components/BudgetFormOverlay';
@@ -248,12 +257,30 @@ export function BudgetPage({ onRecordPurchaseExpense }: BudgetPageProps) {
                 />
               </div>
 
-              <div className="mt-2.5 flex items-center justify-between text-xs text-text-muted tabular-nums">
-                <span>
-                  {data.totalRemaining >= 0
-                    ? `Осталось: ${formatMoney(data.totalRemaining, { hideZeroKopecks: true })}`
-                    : `Превышение: ${formatMoney(Math.abs(data.totalRemaining), { hideZeroKopecks: true })}`}
-                </span>
+              <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 text-xs text-text-muted tabular-nums">
+                <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5">
+                  <span>
+                    {data.totalRemaining >= 0
+                      ? `Осталось: ${formatMoney(data.totalRemaining, { hideZeroKopecks: true })}`
+                      : `Превышение: ${formatMoney(Math.abs(data.totalRemaining), { hideZeroKopecks: true })}`}
+                  </span>
+                  {(() => {
+                    if (data.totalRemaining <= 0 || month !== currentMonthIso()) return null;
+                    const nowDate = new Date();
+                    const lastDay = new Date(
+                      nowDate.getFullYear(),
+                      nowDate.getMonth() + 1,
+                      0,
+                    ).getDate();
+                    const daysLeft = Math.max(1, lastDay - nowDate.getDate() + 1);
+                    const perDay = Math.floor(data.totalRemaining / daysLeft);
+                    return (
+                      <span className="font-medium text-text-secondary">
+                        · ≈ {formatMoney(perDay, { hideZeroKopecks: true })}/день
+                      </span>
+                    );
+                  })()}
+                </div>
                 <span>Категорий с лимитом: {data.items.length}</span>
               </div>
             </section>
@@ -301,45 +328,49 @@ export function BudgetPage({ onRecordPurchaseExpense }: BudgetPageProps) {
           ) : data ? (
             <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
               {data.items.map((item) => (
-                <button
+                <div
                   key={item.id}
-                  type="button"
-                  onClick={() => openEdit(item)}
-                  className="no-select rounded-2xl border border-border bg-surface p-4 text-left transition-colors hover:border-border-strong hover:bg-surface-subtle/40"
+                  className="rounded-2xl border border-border bg-surface p-4 transition-colors hover:border-border-strong"
                 >
-                  <div className="flex items-center justify-between gap-3">
-                    <div className="flex min-w-0 items-center gap-3">
-                      <span
-                        className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl text-white"
-                        style={{ backgroundColor: item.categoryColor }}
-                      >
-                        <CategoryIcon name={item.categoryIcon} className="h-5 w-5" />
-                      </span>
-                      <div className="min-w-0">
-                        <div className="truncate text-sm font-semibold text-text">
-                          {item.categoryName}
-                        </div>
-                        <div className="text-xs text-text-muted tabular-nums">
-                          {formatMoney(item.spentAmount, { hideZeroKopecks: true })} из{' '}
-                          {formatMoney(item.limitAmount, { hideZeroKopecks: true })}
+                  <button
+                    type="button"
+                    onClick={() => openEdit(item)}
+                    className="no-select block w-full text-left"
+                  >
+                    <div className="flex items-center justify-between gap-3">
+                      <div className="flex min-w-0 items-center gap-3">
+                        <span
+                          className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl text-white"
+                          style={{ backgroundColor: item.categoryColor }}
+                        >
+                          <CategoryIcon name={item.categoryIcon} className="h-5 w-5" />
+                        </span>
+                        <div className="min-w-0">
+                          <div className="truncate text-sm font-semibold text-text">
+                            {item.categoryName}
+                          </div>
+                          <div className="text-xs text-text-muted tabular-nums">
+                            {formatMoney(item.spentAmount, { hideZeroKopecks: true })} из{' '}
+                            {formatMoney(item.limitAmount, { hideZeroKopecks: true })}
+                          </div>
                         </div>
                       </div>
+                      <span
+                        className={`shrink-0 rounded-lg px-2 py-1 text-xs font-semibold tabular-nums ${badgeColorClass(item.status)}`}
+                      >
+                        {item.percentUsed}%
+                      </span>
                     </div>
-                    <span
-                      className={`shrink-0 rounded-lg px-2 py-1 text-xs font-semibold tabular-nums ${badgeColorClass(item.status)}`}
-                    >
-                      {item.percentUsed}%
-                    </span>
-                  </div>
 
-                  <div className="mt-3 h-2 w-full overflow-hidden rounded-full bg-surface-subtle">
-                    <div
-                      className={`h-full rounded-full transition-all duration-300 ${barColorClass(item.status)}`}
-                      style={{ width: `${Math.min(100, item.percentUsed)}%` }}
-                    />
-                  </div>
+                    <div className="mt-3 h-2 w-full overflow-hidden rounded-full bg-surface-subtle">
+                      <div
+                        className={`h-full rounded-full transition-all duration-300 ${barColorClass(item.status)}`}
+                        style={{ width: `${Math.min(100, item.percentUsed)}%` }}
+                      />
+                    </div>
+                  </button>
 
-                  <div className="mt-2 flex items-center justify-between text-xs tabular-nums">
+                  <div className="mt-2.5 flex items-center justify-between gap-2 text-xs tabular-nums">
                     <span
                       className={
                         item.status === 'over'
@@ -353,9 +384,25 @@ export function BudgetPage({ onRecordPurchaseExpense }: BudgetPageProps) {
                         ? `Осталось ${formatMoney(item.remainingAmount, { hideZeroKopecks: true })}`
                         : `Перерасход ${formatMoney(Math.abs(item.remainingAmount), { hideZeroKopecks: true })}`}
                     </span>
-                    <span className="text-[11px] text-text-muted">Изменить</span>
+                    <div className="flex shrink-0 items-center gap-2.5">
+                      <Link
+                        to={`/transactions?month=${encodeURIComponent(month)}&type=expense&categoryId=${encodeURIComponent(item.categoryId)}`}
+                        onClick={() => triggerHaptic(6)}
+                        className="no-select inline-flex items-center gap-1 text-[11px] font-medium text-accent hover:underline"
+                      >
+                        <ArrowLeftRight className="h-3 w-3" />
+                        <span>Операции</span>
+                      </Link>
+                      <button
+                        type="button"
+                        onClick={() => openEdit(item)}
+                        className="no-select text-[11px] text-text-muted hover:text-text"
+                      >
+                        Изменить
+                      </button>
+                    </div>
                   </div>
-                </button>
+                </div>
               ))}
             </div>
           ) : null}

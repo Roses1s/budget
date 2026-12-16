@@ -36,24 +36,78 @@ export function TransactionsPage({ onEditTransaction }: TransactionsPageProps) {
   const { data: accounts = [] } = useAccountsQuery(true);
   const { data: categories = [] } = useCategoriesQuery({ includeArchived: true });
 
-  const [periodPreset, setPeriodPreset] = useState<PeriodPreset>('this_month');
-  const initialRange = monthDateRange(currentMonthIso());
-  const [from, setFrom] = useState(initialRange.from);
-  const [to, setTo] = useState(initialRange.to);
-  const [typeFilter, setTypeFilter] = useState<TransactionType | ''>('');
+  const urlMonth = searchParams.get('month');
+  const urlFrom = searchParams.get('from');
+  const urlTo = searchParams.get('to');
+  const urlType = searchParams.get('type');
+  const urlCategoryId = searchParams.get('categoryId');
+
+  const resolveInitialPeriod = (): { preset: PeriodPreset; from: string; to: string } => {
+    const thisM = currentMonthIso();
+    const prevM = shiftMonthIso(thisM, -1);
+    if (urlMonth && /^\d{4}-\d{2}$/.test(urlMonth)) {
+      const r = monthDateRange(urlMonth);
+      return {
+        preset: urlMonth === thisM ? 'this_month' : urlMonth === prevM ? 'prev_month' : 'custom',
+        from: r.from,
+        to: r.to,
+      };
+    }
+    if (urlFrom || urlTo) {
+      return { preset: 'custom', from: urlFrom ?? '', to: urlTo ?? '' };
+    }
+    const r = monthDateRange(thisM);
+    return { preset: 'this_month', from: r.from, to: r.to };
+  };
+
+  const initialPeriod = resolveInitialPeriod();
+  const [periodPreset, setPeriodPreset] = useState<PeriodPreset>(initialPeriod.preset);
+  const [from, setFrom] = useState(initialPeriod.from);
+  const [to, setTo] = useState(initialPeriod.to);
+  const [typeFilter, setTypeFilter] = useState<TransactionType | ''>(() =>
+    urlType === 'expense' || urlType === 'income' || urlType === 'transfer' ? urlType : '',
+  );
   const [accountId, setAccountId] = useState('');
-  const [categoryId, setCategoryId] = useState('');
+  const [categoryId, setCategoryId] = useState(() => urlCategoryId ?? '');
   const [userId, setUserId] = useState('');
   const [searchInput, setSearchInput] = useState(() => searchParams.get('q') ?? '');
   const [debouncedQ, setDebouncedQ] = useState(() => searchParams.get('q') ?? '');
   const [filterSheetOpen, setFilterSheetOpen] = useState(false);
 
-  // Sync ?q= from Desktop top bar
+  // Sync URL query params (?q=, ?categoryId=, ?month=, ?from=, ?to=, ?type=) when navigating from Desktop bar, Analytics, or Budget
   useEffect(() => {
     const urlQ = searchParams.get('q') ?? '';
     if (urlQ !== searchInput) {
       setSearchInput(urlQ);
       setDebouncedQ(urlQ);
+    }
+
+    const nextCat = searchParams.get('categoryId');
+    if (nextCat !== null) {
+      setCategoryId(nextCat);
+    }
+
+    const nextType = searchParams.get('type');
+    if (nextType === 'expense' || nextType === 'income' || nextType === 'transfer') {
+      setTypeFilter(nextType);
+    }
+
+    const nextMonth = searchParams.get('month');
+    const nextFrom = searchParams.get('from');
+    const nextTo = searchParams.get('to');
+    if (nextMonth && /^\d{4}-\d{2}$/.test(nextMonth)) {
+      const thisM = currentMonthIso();
+      const prevM = shiftMonthIso(thisM, -1);
+      const r = monthDateRange(nextMonth);
+      setPeriodPreset(
+        nextMonth === thisM ? 'this_month' : nextMonth === prevM ? 'prev_month' : 'custom',
+      );
+      setFrom(r.from);
+      setTo(r.to);
+    } else if (nextFrom !== null || nextTo !== null) {
+      setPeriodPreset('custom');
+      setFrom(nextFrom ?? '');
+      setTo(nextTo ?? '');
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [searchParams]);
@@ -90,9 +144,10 @@ export function TransactionsPage({ onEditTransaction }: TransactionsPageProps) {
     setUserId('');
     setSearchInput('');
     setDebouncedQ('');
-    if (searchParams.has('q')) {
+    const keysToClear = ['q', 'categoryId', 'month', 'from', 'to', 'type'];
+    if (keysToClear.some((k) => searchParams.has(k))) {
       const next = new URLSearchParams(searchParams);
-      next.delete('q');
+      for (const k of keysToClear) next.delete(k);
       setSearchParams(next, { replace: true });
     }
   };
@@ -307,40 +362,83 @@ export function TransactionsPage({ onEditTransaction }: TransactionsPageProps) {
       <div className="space-y-3.5">
         {/* Mobile search + Filter Sheet button */}
         {isMobile ? (
-          <div className="flex items-center gap-2">
-            <div className="relative flex-1">
-              <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-text-muted" />
-              <input
-                type="search"
-                value={searchInput}
-                onChange={(e) => setSearchInput(e.target.value)}
-                placeholder="Поиск по комментарию, категории..."
-                aria-label="Поиск операций"
-                className="min-h-[44px] w-full rounded-xl border border-border bg-surface pl-9 pr-3 text-text outline-none placeholder:text-text-muted focus:border-accent"
-              />
+          <div className="space-y-2">
+            <div className="flex items-center gap-2">
+              <div className="relative flex-1">
+                <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-text-muted" />
+                <input
+                  type="search"
+                  value={searchInput}
+                  onChange={(e) => setSearchInput(e.target.value)}
+                  placeholder="Поиск по комментарию, категории..."
+                  aria-label="Поиск операций"
+                  className="min-h-[44px] w-full rounded-xl border border-border bg-surface pl-9 pr-3 text-text outline-none placeholder:text-text-muted focus:border-accent"
+                />
+              </div>
+
+              <button
+                type="button"
+                onClick={() => {
+                  triggerHaptic(8);
+                  setFilterSheetOpen(true);
+                }}
+                aria-label="Фильтры"
+                className={`no-select relative flex h-[44px] shrink-0 items-center gap-1.5 rounded-xl border px-3 text-xs font-medium ${
+                  activeFiltersCount > 0
+                    ? 'border-accent bg-accent-soft text-accent'
+                    : 'border-border bg-surface text-text-secondary'
+                }`}
+              >
+                <SlidersHorizontal className="h-4 w-4" />
+                <span>Фильтры</span>
+                {activeFiltersCount > 0 ? (
+                  <span className="flex h-4 min-w-[16px] items-center justify-center rounded-full bg-accent px-1 text-[10px] font-semibold text-accent-fg">
+                    {activeFiltersCount}
+                  </span>
+                ) : null}
+              </button>
             </div>
 
-            <button
-              type="button"
-              onClick={() => {
-                triggerHaptic(8);
-                setFilterSheetOpen(true);
-              }}
-              aria-label="Фильтры"
-              className={`no-select relative flex h-[44px] shrink-0 items-center gap-1.5 rounded-xl border px-3 text-xs font-medium ${
-                activeFiltersCount > 0
-                  ? 'border-accent bg-accent-soft text-accent'
-                  : 'border-border bg-surface text-text-secondary'
-              }`}
-            >
-              <SlidersHorizontal className="h-4 w-4" />
-              <span>Фильтры</span>
-              {activeFiltersCount > 0 ? (
-                <span className="flex h-4 min-w-[16px] items-center justify-center rounded-full bg-accent px-1 text-[10px] font-semibold text-accent-fg">
-                  {activeFiltersCount}
-                </span>
-              ) : null}
-            </button>
+            {activeFiltersCount > 0 ? (
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-accent/30 bg-accent-soft/40 px-3 py-1.5 text-xs">
+                <div className="flex flex-wrap items-center gap-1.5 text-text">
+                  {categoryId ? (
+                    <span className="font-medium">
+                      {categories.find((c) => c.id === categoryId)?.name ?? 'Категория'}
+                    </span>
+                  ) : null}
+                  {typeFilter ? (
+                    <span className="text-text-secondary">
+                      {typeFilter === 'expense'
+                        ? 'Расходы'
+                        : typeFilter === 'income'
+                          ? 'Доходы'
+                          : 'Переводы'}
+                    </span>
+                  ) : null}
+                  {periodPreset !== 'this_month' ? (
+                    <span className="text-text-secondary">
+                      {periodPreset === 'prev_month'
+                        ? 'Прошлый месяц'
+                        : periodPreset === 'all'
+                          ? 'Всё время'
+                          : `${from ? formatRuShortDate(from) : '…'}–${to ? formatRuShortDate(to) : '…'}`}
+                    </span>
+                  ) : null}
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    triggerHaptic(6);
+                    resetFilters();
+                  }}
+                  className="no-select inline-flex shrink-0 items-center gap-1 font-medium text-accent"
+                >
+                  <RotateCcw className="h-3 w-3" />
+                  <span>Сбросить</span>
+                </button>
+              </div>
+            ) : null}
           </div>
         ) : (
           /* Desktop inline filter bar */

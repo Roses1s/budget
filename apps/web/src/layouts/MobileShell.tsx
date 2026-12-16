@@ -3,8 +3,10 @@ import { ArrowLeftRight, Heart, LayoutGrid, MoreHorizontal, PieChart, WifiOff } 
 import { type ReactNode } from 'react';
 import { NavLink, useLocation } from 'react-router-dom';
 import { QuickAddFab } from '../components/QuickAddFab';
+import { useMeQuery } from '../hooks/useAuth';
 import { useHealthQuery } from '../hooks/useHealth';
 import { triggerHaptic } from '../lib/haptics';
+import { useRealtimeStore } from '../store/realtime';
 
 interface MobileShellProps {
   children: ReactNode;
@@ -23,6 +25,7 @@ const ROUTE_TITLES: Record<string, string> = {
   '/together': 'Мы вдвоём',
   '/games': 'Игры',
   '/games/battleship': 'Морской бой',
+  '/games/uno': 'УНО',
   '/games/wordle': '5 букв',
   '/games/gomoku': '5 в ряд',
   '/games/quiz': 'Викторина',
@@ -42,6 +45,9 @@ export function MobileShell({ children, onQuickAdd, gamesBadgeCount = 0 }: Mobil
   const { pathname } = useLocation();
   const title = ROUTE_TITLES[pathname] ?? 'Бюджет';
   const health = useHealthQuery();
+  const { data: me } = useMeQuery();
+  const partnerOnline = useRealtimeStore((s) => s.partnerOnline);
+  const partnerName = me?.partner?.name ?? 'Партнёр';
   const isGamesRoute = pathname === '/games' || pathname.startsWith('/games/');
   const isTogetherRoute = pathname === '/together' || pathname.startsWith('/together/');
   const hideFab = isGamesRoute || isTogetherRoute;
@@ -56,6 +62,14 @@ export function MobileShell({ children, onQuickAdd, gamesBadgeCount = 0 }: Mobil
             <span className="inline-flex items-center gap-1.5 rounded-full bg-expense-soft px-2.5 py-1 text-[11px] font-medium text-expense">
               <WifiOff className="h-3.5 w-3.5" />
               Нет связи
+            </span>
+          ) : health.isSuccess && partnerOnline ? (
+            <span
+              className="inline-flex items-center gap-1.5 rounded-full bg-income-soft px-2.5 py-1 text-[11px] font-medium text-income"
+              title="Партнёр сейчас в приложении"
+            >
+              <span className="h-2 w-2 rounded-full bg-income" />
+              <span className="max-w-[120px] truncate">{partnerName} в сети</span>
             </span>
           ) : (
             <span

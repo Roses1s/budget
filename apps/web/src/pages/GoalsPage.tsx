@@ -15,9 +15,23 @@ import { ConfirmDialog } from '../components/ConfirmDialog';
 import { GoalContributionOverlay } from '../components/GoalContributionOverlay';
 import { GoalFormOverlay } from '../components/GoalFormOverlay';
 import { useDeleteGoalContributionMutation, useGoalsQuery } from '../hooks/useStage4Data';
-import { formatRuShortDate } from '../lib/date';
+import { formatRuShortDate, todayIso } from '../lib/date';
 import { triggerHaptic } from '../lib/haptics';
 import { CategoryIcon } from '../lib/icons';
+
+function computeGoalPaceLabel(remainingAmount: number, deadlineIso: string | null): string | null {
+  if (!deadlineIso || remainingAmount <= 0) return null;
+  const [ty, tm, td] = todayIso().split('-').map(Number);
+  const [dy, dm, dd] = deadlineIso.split('-').map(Number);
+  if (!ty || !tm || !td || !dy || !dm || !dd) return null;
+  const todayMs = Date.UTC(ty, tm - 1, td);
+  const deadlineMs = Date.UTC(dy, dm - 1, dd);
+  const diffDays = Math.round((deadlineMs - todayMs) / 86_400_000);
+  if (diffDays <= 0) return 'срок уже прошёл';
+  const months = Math.max(1, Math.ceil(diffDays / 30.4375));
+  const perMonth = Math.ceil(remainingAmount / months);
+  return `≈ ${formatMoney(perMonth, { hideZeroKopecks: true })}/мес`;
+}
 
 export function GoalsPage() {
   const [showArchived, setShowArchived] = useState(false);
@@ -254,10 +268,20 @@ export function GoalsPage() {
                     />
                   </div>
 
-                  <div className="mt-1.5 text-xs text-text-muted tabular-nums">
-                    {goal.isCompleted
-                      ? 'Цель достигнута!'
-                      : `Осталось накопить: ${formatMoney(goal.remainingAmount, { hideZeroKopecks: true })}`}
+                  <div className="mt-1.5 flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5 text-xs text-text-muted tabular-nums">
+                    <span>
+                      {goal.isCompleted
+                        ? 'Цель достигнута!'
+                        : `Осталось накопить: ${formatMoney(goal.remainingAmount, { hideZeroKopecks: true })}`}
+                    </span>
+                    {!goal.isCompleted
+                      ? (() => {
+                          const pace = computeGoalPaceLabel(goal.remainingAmount, goal.deadline);
+                          return pace ? (
+                            <span className="font-medium text-text-secondary">{pace}</span>
+                          ) : null;
+                        })()
+                      : null}
                   </div>
                 </div>
 

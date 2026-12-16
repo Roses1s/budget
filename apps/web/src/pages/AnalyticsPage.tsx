@@ -443,30 +443,52 @@ export function AnalyticsPage() {
                 {data.wrapped.topCategories.length === 0 ? (
                   <p className="text-xs text-text-muted">Расходов за этот месяц ещё нет</p>
                 ) : (
-                  <div className="space-y-2">
-                    {data.wrapped.topCategories.map((cat, idx) => (
-                      <div
-                        key={cat.categoryId ?? cat.name}
-                        className="flex items-center justify-between gap-2 text-xs"
-                      >
-                        <div className="flex min-w-0 items-center gap-2">
-                          <span className="w-4 shrink-0 font-semibold text-text-muted tabular-nums">
-                            {idx + 1}.
+                  <div className="space-y-1.5">
+                    {data.wrapped.topCategories.map((cat, idx) => {
+                      const rowContent = (
+                        <>
+                          <div className="flex min-w-0 items-center gap-2">
+                            <span className="w-4 shrink-0 font-semibold text-text-muted tabular-nums">
+                              {idx + 1}.
+                            </span>
+                            <span
+                              className="flex h-6 w-6 shrink-0 items-center justify-center rounded-lg text-white"
+                              style={{ backgroundColor: cat.color }}
+                            >
+                              <CategoryIcon name={cat.icon} className="h-3.5 w-3.5" />
+                            </span>
+                            <span className="truncate font-medium text-text">{cat.name}</span>
+                          </div>
+                          <span className="inline-flex shrink-0 items-center gap-1 font-semibold text-text tabular-nums">
+                            <span>
+                              {formatMoney(cat.totalAmount, { hideZeroKopecks: true })}{' '}
+                              <span className="font-normal text-text-muted">
+                                ({cat.sharePercent}%)
+                              </span>
+                            </span>
+                            {cat.categoryId ? (
+                              <ChevronRight className="h-3.5 w-3.5 text-text-muted" />
+                            ) : null}
                           </span>
-                          <span
-                            className="flex h-6 w-6 shrink-0 items-center justify-center rounded-lg text-white"
-                            style={{ backgroundColor: cat.color }}
-                          >
-                            <CategoryIcon name={cat.icon} className="h-3.5 w-3.5" />
-                          </span>
-                          <span className="truncate font-medium text-text">{cat.name}</span>
+                        </>
+                      );
+                      return cat.categoryId ? (
+                        <Link
+                          key={cat.categoryId}
+                          to={`/transactions?month=${encodeURIComponent(month)}&type=expense&categoryId=${encodeURIComponent(cat.categoryId)}`}
+                          className="no-select -mx-1.5 flex items-center justify-between gap-2 rounded-lg px-1.5 py-1 text-xs transition-colors hover:bg-surface"
+                        >
+                          {rowContent}
+                        </Link>
+                      ) : (
+                        <div
+                          key={cat.name}
+                          className="flex items-center justify-between gap-2 py-1 text-xs"
+                        >
+                          {rowContent}
                         </div>
-                        <span className="shrink-0 font-semibold text-text tabular-nums">
-                          {formatMoney(cat.totalAmount, { hideZeroKopecks: true })}{' '}
-                          <span className="font-normal text-text-muted">({cat.sharePercent}%)</span>
-                        </span>
-                      </div>
-                    ))}
+                      );
+                    })}
                   </div>
                 )}
               </div>
@@ -622,37 +644,59 @@ export function AnalyticsPage() {
                     </div>
                   </div>
 
-                  <ul className="space-y-2.5 sm:col-span-3">
-                    {breakdownItems.map((item) => (
-                      <li key={item.categoryId ?? 'none'} className="space-y-1">
-                        <div className="flex items-center justify-between gap-2 text-xs">
-                          <div className="flex min-w-0 items-center gap-2">
-                            <span
-                              className="flex h-6 w-6 shrink-0 items-center justify-center rounded-lg text-white"
-                              style={{ backgroundColor: item.color }}
-                            >
-                              <CategoryIcon name={item.icon} className="h-3.5 w-3.5" />
-                            </span>
-                            <span className="truncate font-medium text-text">{item.name}</span>
-                            <span className="shrink-0 text-[11px] text-text-muted tabular-nums">
-                              {item.sharePercent}%
+                  <ul className="space-y-1.5 sm:col-span-3">
+                    {breakdownItems.map((item) => {
+                      const inner = (
+                        <>
+                          <div className="flex items-center justify-between gap-2 text-xs">
+                            <div className="flex min-w-0 items-center gap-2">
+                              <span
+                                className="flex h-6 w-6 shrink-0 items-center justify-center rounded-lg text-white"
+                                style={{ backgroundColor: item.color }}
+                              >
+                                <CategoryIcon name={item.icon} className="h-3.5 w-3.5" />
+                              </span>
+                              <span className="truncate font-medium text-text">{item.name}</span>
+                              <span className="shrink-0 text-[11px] text-text-muted tabular-nums">
+                                {item.sharePercent}%
+                              </span>
+                            </div>
+                            <span className="inline-flex shrink-0 items-center gap-1 font-semibold text-text tabular-nums">
+                              <span>
+                                {formatMoney(item.totalAmount, { hideZeroKopecks: true })}
+                              </span>
+                              {item.categoryId ? (
+                                <ChevronRight className="h-3.5 w-3.5 text-text-muted" />
+                              ) : null}
                             </span>
                           </div>
-                          <span className="shrink-0 font-semibold text-text tabular-nums">
-                            {formatMoney(item.totalAmount, { hideZeroKopecks: true })}
-                          </span>
-                        </div>
-                        <div className="h-1.5 w-full overflow-hidden rounded-full bg-surface-subtle">
-                          <div
-                            className="h-full rounded-full"
-                            style={{
-                              width: `${Math.min(100, item.sharePercent)}%`,
-                              backgroundColor: item.color,
-                            }}
-                          />
-                        </div>
-                      </li>
-                    ))}
+                          <div className="h-1.5 w-full overflow-hidden rounded-full bg-surface-subtle">
+                            <div
+                              className="h-full rounded-full"
+                              style={{
+                                width: `${Math.min(100, item.sharePercent)}%`,
+                                backgroundColor: item.color,
+                              }}
+                            />
+                          </div>
+                        </>
+                      );
+
+                      return (
+                        <li key={item.categoryId ?? 'none'}>
+                          {item.categoryId ? (
+                            <Link
+                              to={`/transactions?month=${encodeURIComponent(month)}&type=${breakdownType}&categoryId=${encodeURIComponent(item.categoryId)}`}
+                              className="no-select -mx-2 block space-y-1 rounded-xl px-2 py-1.5 transition-colors hover:bg-surface-subtle/60"
+                            >
+                              {inner}
+                            </Link>
+                          ) : (
+                            <div className="space-y-1 py-1.5">{inner}</div>
+                          )}
+                        </li>
+                      );
+                    })}
                   </ul>
                 </div>
               )}

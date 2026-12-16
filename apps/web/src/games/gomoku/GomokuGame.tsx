@@ -19,6 +19,7 @@ import {
   Users,
 } from 'lucide-react';
 import { useMemo, useState } from 'react';
+import { ConfirmDialog } from '../../components/ConfirmDialog';
 import { apiFetch } from '../../lib/api';
 import { triggerHaptic } from '../../lib/haptics';
 import { useRealtimeStore } from '../../store/realtime';
@@ -60,6 +61,7 @@ export default function GomokuGame() {
     typeof window !== 'undefined' ? window.innerWidth < 768 : true,
   );
   const [pendingCell, setPendingCell] = useState<GomokuCoord | null>(null);
+  const [abandonOpen, setAbandonOpen] = useState(false);
   const [errorText, setErrorText] = useState<string | null>(null);
 
   const listQuery = useQuery({
@@ -366,7 +368,7 @@ export default function GomokuGame() {
                   <button
                     type="button"
                     disabled={abandonMut.isPending}
-                    onClick={() => abandonMut.mutate(activeMatch.id)}
+                    onClick={() => setAbandonOpen(true)}
                     className="no-select inline-flex items-center gap-1 rounded-lg border border-border px-2 py-1 text-[11px] font-medium text-text-muted hover:bg-surface-subtle hover:text-text"
                   >
                     <Flag className="h-3 w-3" />
@@ -523,6 +525,20 @@ export default function GomokuGame() {
           </div>
         </section>
       ) : null}
+
+      <ConfirmDialog
+        open={abandonOpen}
+        onOpenChange={setAbandonOpen}
+        title="Сдаться в этой партии?"
+        description="Текущая партия «5 в ряд» будет завершена."
+        confirmLabel="Сдаться"
+        danger
+        pending={abandonMut.isPending}
+        onConfirm={() => {
+          if (!activeMatch) return;
+          abandonMut.mutate(activeMatch.id, { onSettled: () => setAbandonOpen(false) });
+        }}
+      />
     </div>
   );
 }

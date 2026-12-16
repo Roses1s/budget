@@ -22,6 +22,7 @@ import {
 } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { AdaptiveOverlay } from '../../components/AdaptiveOverlay';
+import { ConfirmDialog } from '../../components/ConfirmDialog';
 import { apiFetch } from '../../lib/api';
 import { triggerHaptic } from '../../lib/haptics';
 import { useRealtimeStore } from '../../store/realtime';
@@ -83,6 +84,7 @@ export default function QuizGame() {
     pickRandomDraftQuestions(5),
   );
   const [builderError, setBuilderError] = useState<string | null>(null);
+  const [abandonOpen, setAbandonOpen] = useState(false);
 
   const listQuery = useQuery({
     queryKey: QUIZ_LIST_KEY,
@@ -368,7 +370,7 @@ export default function QuizGame() {
                 <button
                   type="button"
                   disabled={abandonMut.isPending}
-                  onClick={() => abandonMut.mutate(activeMatch.id)}
+                  onClick={() => setAbandonOpen(true)}
                   className="no-select inline-flex items-center gap-1 rounded-lg border border-border px-2.5 py-1 text-[11px] font-medium text-text-muted hover:bg-surface-subtle hover:text-text"
                 >
                   <Flag className="h-3 w-3" />
@@ -687,6 +689,20 @@ export default function QuizGame() {
           </button>
         </form>
       </AdaptiveOverlay>
+
+      <ConfirmDialog
+        open={abandonOpen}
+        onOpenChange={setAbandonOpen}
+        title="Отменить раунд викторины?"
+        description="Текущий раунд будет отменён и перенесён в архив."
+        confirmLabel="Отменить раунд"
+        danger
+        pending={abandonMut.isPending}
+        onConfirm={() => {
+          if (!activeMatch) return;
+          abandonMut.mutate(activeMatch.id, { onSettled: () => setAbandonOpen(false) });
+        }}
+      />
     </div>
   );
 }
