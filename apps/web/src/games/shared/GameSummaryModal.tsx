@@ -21,6 +21,7 @@ interface GameSummaryModalProps {
   onPrimaryAction?: () => void;
 }
 
+/** Общая модалка итогов партии с метриками, забором желания в купон и кнопкой реванша в 1 тап. */
 export function GameSummaryModal({
   open,
   onClose,

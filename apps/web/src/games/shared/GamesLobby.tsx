@@ -11,6 +11,10 @@ interface GamesLobbyProps {
   compactHeading?: boolean;
 }
 
+/**
+ * Единое лобби мини-игр (используется и на `/games`, и во вкладке «Вместе → Игры»):
+ * блок «Ждут твоего хода», карточка «Общий счёт пары» и каталог всех 5 игр.
+ */
 export function GamesLobby({ compactHeading = false }: GamesLobbyProps) {
   const attentionQuery = useGamesAttentionQuery(true);
   const overviewQuery = useQuery({

@@ -9,6 +9,7 @@ interface GameReactionBarProps {
   onSend: (text: string) => void;
 }
 
+/** Панель быстрых текстовых реакций и показа последней фразы партнёра в PvP-партиях. */
 export function GameReactionBar({
   phrases,
   lastReaction,

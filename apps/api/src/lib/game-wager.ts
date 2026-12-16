@@ -1,3 +1,7 @@
+/**
+ * Бэкенд-хелперы для PvP-ставок на желание (подбор иконки купона)
+ * и преобразования внутренних быстрых реакций в клиентский DTO.
+ */
 import { type CouponIcon, type GameReactionDto } from '@budget/shared';
 import { type GameMatchRow, type UserRow } from '../db/schema.js';
 

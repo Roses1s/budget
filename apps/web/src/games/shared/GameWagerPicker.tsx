@@ -8,6 +8,7 @@ interface GameWagerPickerProps {
   label?: string;
 }
 
+/** Поле ввода и быстрые пресеты желания на кону (после победы конвертируется в купон). */
 export function GameWagerPicker({
   value,
   onChange,

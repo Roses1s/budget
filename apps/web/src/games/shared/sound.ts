@@ -1,3 +1,7 @@
+/**
+ * Единый WebAudio-синтезатор и хранение настройки звука (`tv-games-sound`) для всех 5 мини-игр.
+ * Сохраняет обратную совместимость со старыми ключами Морского боя и УНО.
+ */
 const SOUND_STORAGE_KEY = 'tv-games-sound';
 const LEGACY_KEYS = ['tv-battleship-sound', 'tv_uno_sound_v1'] as const;
 

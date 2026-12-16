@@ -752,7 +752,7 @@ export default function GomokuGame() {
           <Grid3x3 className="mx-auto h-7 w-7 text-accent" />
           <div className="mt-2 text-sm font-semibold text-text">Сыграем в «5 в ряд»?</div>
           <p className="mt-1 text-xs text-text-muted">
-            Классическая стратегия 15×15 — онлайн друг с другом или против бота.
+            Поле 11×11 (быстрое) или 15×15 (классика) — онлайн друг с другом или против бота.
           </p>
         </div>
       )}

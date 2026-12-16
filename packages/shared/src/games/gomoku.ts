@@ -1,3 +1,8 @@
+/**
+ * Движок, бот и схемы для «5 в ряд» (Гомоку).
+ * Поддерживает поля 11×11 и 15×15 (для старых записей без `boardSize` применяется 15×15)
+ * и хранит пошаговую историю ходов `moveHistory` для разбора партии.
+ */
 import { z } from 'zod';
 import { gameWagerFieldSchema, type GameReactionDto } from './overview.js';
 

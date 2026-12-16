@@ -1,3 +1,7 @@
+/**
+ * Общие схемы, DTO и пресеты для всех 5 мини-игр:
+ * ставки на желание, быстрые PvP-реакции и агрегированный счёт пары (`/api/games/overview`).
+ */
 import { z } from 'zod';
 import { type GameSlug } from './attention.js';
 

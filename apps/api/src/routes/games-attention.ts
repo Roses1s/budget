@@ -1,3 +1,8 @@
+/**
+ * Единые эндпоинты лобби мини-игр:
+ * - `GET /api/games/attention` — бейджи ожидания и список «Ждут твоего хода» (`pendingItems`).
+ * - `GET /api/games/overview` — общий PvP-счёт пары (всё время, текущий месяц, серия побед, по играм).
+ */
 import {
   type GameOverviewPerGameDto,
   type GamesAttentionItem,
