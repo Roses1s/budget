@@ -2,6 +2,7 @@ import {
   WORDLE_MAX_ATTEMPTS,
   createWordleMatchSchema,
   evaluateWordleGuess,
+  gameReactionInputSchema,
   normalizeRuWord,
   pickDailyWord,
   pickRandomWord,
@@ -16,11 +17,16 @@ import { and, desc, eq, ne, or } from 'drizzle-orm';
 import { type FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { type AppDb } from '../db/index.js';
-import { gameMatches, users, type GameMatchRow, type UserRow } from '../db/schema.js';
+import { coupons, gameMatches, users, type GameMatchRow, type UserRow } from '../db/schema.js';
 import { type AppEnv } from '../env.js';
 import { generateId } from '../lib/crypto.js';
 import { currentMoscowDate } from '../lib/date.js';
 import { HttpError } from '../lib/errors.js';
+import {
+  pickCouponIconForWager,
+  toGameReactionDto,
+  type InternalGameReaction,
+} from '../lib/game-wager.js';
 import { createRequireAuth } from '../plugins/auth.js';
 import { type PushService } from '../push/service.js';
 import { type RealtimeHub } from '../realtime/hub.js';
@@ -35,6 +41,9 @@ interface WordleInternalState {
   dailyDate: string | null;
   attempts: WordleAttemptDto[];
   wonByGuesser: boolean | null;
+  wager?: string | null;
+  wagerCouponId?: string | null;
+  lastReaction?: InternalGameReaction | null;
 }
 
 function parseState(raw: string): WordleInternalState {
@@ -71,6 +80,7 @@ function toWordleDto(
 
   const isPlaying = row.status === 'playing';
   const revealSecret = role === 'setter' || !isPlaying;
+  const myRole: 'p1' | 'p2' = row.player1Id === viewerId ? 'p1' : 'p2';
 
   return {
     id: row.id,
@@ -87,6 +97,9 @@ function toWordleDto(
     canGuess: isPlaying && role === 'guesser' && state.attempts.length < WORDLE_MAX_ATTEMPTS,
     wonByGuesser: state.wonByGuesser,
     winnerId: resolveWinnerUserId(row),
+    wager: state.wager ?? null,
+    wagerCouponId: state.wagerCouponId ?? null,
+    lastReaction: toGameReactionDto(state.lastReaction, myRole, row, usersMap),
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
     finishedAt: row.finishedAt,
@@ -203,6 +216,8 @@ export function registerWordleRoutes(
       secretWord = pickRandomWord();
     }
 
+    const cleanWager = input.mode === 'pvp' && input.wager?.trim() ? input.wager.trim() : null;
+
     const state: WordleInternalState = {
       variant: input.mode,
       secretWord,
@@ -210,6 +225,9 @@ export function registerWordleRoutes(
       dailyDate,
       attempts: [],
       wonByGuesser: null,
+      wager: cleanWager,
+      wagerCouponId: null,
+      lastReaction: null,
     };
 
     const id = generateId('gm');
@@ -374,6 +392,106 @@ export function registerWordleRoutes(
       const updated = db.select().from(gameMatches).where(eq(gameMatches.id, id)).get()!;
       const usersMap = loadUsersMap(db);
       return { match: toWordleDto(updated, userId, usersMap) };
+    },
+  );
+
+  app.post(
+    '/api/games/wordle/matches/:id/reaction',
+    { preHandler: [requireAuth] },
+    async (request) => {
+      const { id } = idParamSchema.parse(request.params);
+      const { text } = gameReactionInputSchema.parse(request.body);
+      const userId = request.currentUser.id;
+      const row = getParticipantMatch(db, id, userId);
+
+      if (row.mode !== 'pvp') {
+        throw new HttpError(400, 'Реакции доступны только в игре с партнёром');
+      }
+
+      const myRole: 'p1' | 'p2' = row.player1Id === userId ? 'p1' : 'p2';
+      const ts = now();
+      const state = parseState(row.stateJson);
+      state.lastReaction = { by: myRole, text, at: ts };
+
+      db.update(gameMatches)
+        .set({ stateJson: JSON.stringify(state), updatedAt: ts })
+        .where(eq(gameMatches.id, id))
+        .run();
+
+      hub?.broadcastSync({ entities: ['games'], actorId: userId });
+
+      const updated = db.select().from(gameMatches).where(eq(gameMatches.id, id)).get()!;
+      const usersMap = loadUsersMap(db);
+      return { match: toWordleDto(updated, userId, usersMap) };
+    },
+  );
+
+  app.post(
+    '/api/games/wordle/matches/:id/claim-wager',
+    { preHandler: [requireAuth] },
+    async (request) => {
+      const { id } = idParamSchema.parse(request.params);
+      const userId = request.currentUser.id;
+      const row = getParticipantMatch(db, id, userId);
+
+      if (row.mode !== 'pvp' || row.status !== 'finished') {
+        throw new HttpError(400, 'Купон можно получить только после завершения PvP-партии');
+      }
+      const winnerId = resolveWinnerUserId(row);
+      if (winnerId !== userId) {
+        throw new HttpError(403, 'Забрать желание может только победитель');
+      }
+      const loserId = row.player1Id === userId ? row.player2Id : row.player1Id;
+      if (!loserId) throw new HttpError(400, 'Партнёр не найден');
+
+      const ts = now();
+      const couponId = generateId('cp');
+      let wagerText = '';
+
+      const updated = db.transaction((tx) => {
+        const fresh = tx.select().from(gameMatches).where(eq(gameMatches.id, id)).get()!;
+        const state = parseState(fresh.stateJson);
+        if (!state.wager) throw new HttpError(400, 'Эта партия была без желания на кону');
+        if (state.wagerCouponId) throw new HttpError(409, 'Купон за эту партию уже получен');
+
+        wagerText = state.wager;
+        tx.insert(coupons)
+          .values({
+            id: couponId,
+            title: wagerText,
+            description: 'Выиграно в «5 букв»',
+            icon: pickCouponIconForWager(wagerText),
+            fromUserId: loserId,
+            toUserId: userId,
+            status: 'active',
+            redeemedAt: null,
+            fulfilledAt: null,
+            createdAt: ts,
+            updatedAt: ts,
+          })
+          .run();
+
+        state.wagerCouponId = couponId;
+        tx.update(gameMatches)
+          .set({ stateJson: JSON.stringify(state), updatedAt: ts })
+          .where(eq(gameMatches.id, id))
+          .run();
+
+        return tx.select().from(gameMatches).where(eq(gameMatches.id, id)).get()!;
+      });
+
+      hub?.broadcastSync({ entities: ['games', 'together'], actorId: userId });
+      push?.notifyPartner({
+        actorId: userId,
+        category: 'games',
+        title: '5 букв · купон',
+        body: `${request.currentUser.name} забрал(а) выигрышный купон: «${wagerText}»`,
+        url: '/together?tab=coupons',
+        tag: `game:wordle:wager:${id}`,
+      });
+
+      const usersMap = loadUsersMap(db);
+      return { match: toWordleDto(updated, userId, usersMap), couponId };
     },
   );
 }

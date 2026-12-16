@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { gameWagerFieldSchema, type GameReactionDto } from './overview.js';
 
 export const WORDLE_WORD_LENGTH = 5;
 export const WORDLE_MAX_ATTEMPTS = 6;
@@ -584,6 +585,7 @@ export const createWordleMatchSchema = z
     secretWord: z.string().optional(),
     /** Optional gentle hint from setter */
     hint: z.string().trim().max(80, 'Подсказка — до 80 символов').optional(),
+    wager: gameWagerFieldSchema,
   })
   .superRefine((val, ctx) => {
     if (val.mode === 'pvp') {
@@ -622,6 +624,9 @@ export interface WordleMatchDto {
   canGuess: boolean;
   wonByGuesser: boolean | null;
   winnerId: string | null;
+  wager: string | null;
+  wagerCouponId: string | null;
+  lastReaction: GameReactionDto | null;
   createdAt: number;
   updatedAt: number;
   finishedAt: number | null;

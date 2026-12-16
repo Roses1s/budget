@@ -39,6 +39,7 @@ import { useNavigate, useSearchParams } from 'react-router-dom';
 import { ConfirmDialog } from '../../components/ConfirmDialog';
 import { triggerHaptic } from '../../lib/haptics';
 import { useRealtimeStore } from '../../store/realtime';
+import { PartnerOnlineBadge } from '../shared/PartnerOnlineBadge';
 import { BattleshipBoard } from './BattleshipBoard';
 import { BattleshipSetup } from './BattleshipSetup';
 import { BattleshipSummaryModal } from './BattleshipSummaryModal';
@@ -502,6 +503,11 @@ export function BattleshipGame() {
           </button>
 
           <div className="flex items-center gap-2">
+            {match &&
+            match.mode === 'pvp' &&
+            (match.status === 'setup' || match.status === 'playing') ? (
+              <PartnerOnlineBadge partnerName={match.opponentName} />
+            ) : null}
             {match && (match.status === 'setup' || match.status === 'playing') ? (
               <button
                 type="button"

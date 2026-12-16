@@ -1,21 +1,11 @@
-const SOUND_STORAGE_KEY = 'tv-battleship-sound';
+import { readGameSoundEnabled, saveGameSoundEnabled } from '../shared/sound';
 
 export function readSoundEnabled(): boolean {
-  try {
-    const raw = localStorage.getItem(SOUND_STORAGE_KEY);
-    if (raw === '0') return false;
-  } catch {
-    // ignore storage restrictions
-  }
-  return true;
+  return readGameSoundEnabled();
 }
 
 export function saveSoundEnabled(enabled: boolean): void {
-  try {
-    localStorage.setItem(SOUND_STORAGE_KEY, enabled ? '1' : '0');
-  } catch {
-    // ignore
-  }
+  saveGameSoundEnabled(enabled);
 }
 
 let sharedCtx: AudioContext | null = null;

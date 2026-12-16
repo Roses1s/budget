@@ -1,4 +1,4 @@
-const SOUND_STORAGE_KEY = 'tv_uno_sound_v1';
+import { readGameSoundEnabled, saveGameSoundEnabled } from '../shared/sound';
 
 let audioCtx: AudioContext | null = null;
 
@@ -16,20 +16,11 @@ function getAudioContext(): AudioContext | null {
 }
 
 export function readUnoSoundEnabled(): boolean {
-  try {
-    const raw = window.localStorage.getItem(SOUND_STORAGE_KEY);
-    return raw === null ? true : raw === '1';
-  } catch {
-    return true;
-  }
+  return readGameSoundEnabled();
 }
 
 export function saveUnoSoundEnabled(enabled: boolean): void {
-  try {
-    window.localStorage.setItem(SOUND_STORAGE_KEY, enabled ? '1' : '0');
-  } catch {
-    // ignore
-  }
+  saveGameSoundEnabled(enabled);
 }
 
 export type UnoSoundKind = 'play' | 'draw' | 'action' | 'uno' | 'win' | 'lose';

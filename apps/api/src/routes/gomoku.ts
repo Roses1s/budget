@@ -3,6 +3,7 @@ import {
   chooseGomokuBotMove,
   createEmptyGomokuBoard,
   createGomokuMatchSchema,
+  gameReactionInputSchema,
   gomokuMoveSchema,
   isGomokuBoardFull,
   type GomokuCell,
@@ -17,10 +18,15 @@ import { and, desc, eq, ne, or } from 'drizzle-orm';
 import { type FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { type AppDb } from '../db/index.js';
-import { gameMatches, users, type GameMatchRow, type UserRow } from '../db/schema.js';
+import { coupons, gameMatches, users, type GameMatchRow, type UserRow } from '../db/schema.js';
 import { type AppEnv } from '../env.js';
 import { generateId } from '../lib/crypto.js';
 import { HttpError } from '../lib/errors.js';
+import {
+  pickCouponIconForWager,
+  toGameReactionDto,
+  type InternalGameReaction,
+} from '../lib/game-wager.js';
 import { createRequireAuth } from '../plugins/auth.js';
 import { type PushService } from '../push/service.js';
 import { type RealtimeHub } from '../realtime/hub.js';
@@ -36,6 +42,10 @@ interface GomokuInternalState {
   winningLine: GomokuCoord[] | null;
   winnerSymbol: 1 | 2 | null;
   isDraw: boolean;
+  wager?: string | null;
+  wagerCouponId?: string | null;
+  lastReaction?: InternalGameReaction | null;
+  rematchMatchId?: string | null;
 }
 
 function parseState(raw: string): GomokuInternalState {
@@ -83,6 +93,10 @@ function toGomokuDto(
     winnerId: resolveWinnerUserId(row),
     winnerSymbol: state.winnerSymbol,
     isDraw: state.isDraw,
+    wager: state.wager ?? null,
+    wagerCouponId: state.wagerCouponId ?? null,
+    lastReaction: toGameReactionDto(state.lastReaction, myRole, row, usersMap),
+    rematchMatchId: state.rematchMatchId ?? null,
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
     finishedAt: row.finishedAt,
@@ -185,6 +199,8 @@ export function registerGomokuRoutes(
       player2Id = partner.id;
     }
 
+    const cleanWager = input.mode === 'pvp' && input.wager?.trim() ? input.wager.trim() : null;
+
     const state: GomokuInternalState = {
       board: createEmptyGomokuBoard(),
       botDifficulty: input.mode === 'bot' ? input.botDifficulty : null,
@@ -193,6 +209,10 @@ export function registerGomokuRoutes(
       winningLine: null,
       winnerSymbol: null,
       isDraw: false,
+      wager: cleanWager,
+      wagerCouponId: null,
+      lastReaction: null,
+      rematchMatchId: null,
     };
 
     const id = generateId('gm');
@@ -373,6 +393,194 @@ export function registerGomokuRoutes(
       const updated = db.select().from(gameMatches).where(eq(gameMatches.id, id)).get()!;
       const usersMap = loadUsersMap(db);
       return { match: toGomokuDto(updated, userId, usersMap) };
+    },
+  );
+
+  app.post(
+    '/api/games/gomoku/matches/:id/reaction',
+    { preHandler: [requireAuth] },
+    async (request) => {
+      const { id } = idParamSchema.parse(request.params);
+      const { text } = gameReactionInputSchema.parse(request.body);
+      const userId = request.currentUser.id;
+      const row = getParticipantMatch(db, id, userId);
+
+      if (row.mode !== 'pvp') {
+        throw new HttpError(400, 'Реакции доступны только в игре с партнёром');
+      }
+
+      const myRole: 'p1' | 'p2' = row.player1Id === userId ? 'p1' : 'p2';
+      const ts = now();
+      const state = parseState(row.stateJson);
+      state.lastReaction = { by: myRole, text, at: ts };
+
+      db.update(gameMatches)
+        .set({ stateJson: JSON.stringify(state), updatedAt: ts })
+        .where(eq(gameMatches.id, id))
+        .run();
+
+      hub?.broadcastSync({ entities: ['games'], actorId: userId });
+
+      const updated = db.select().from(gameMatches).where(eq(gameMatches.id, id)).get()!;
+      const usersMap = loadUsersMap(db);
+      return { match: toGomokuDto(updated, userId, usersMap) };
+    },
+  );
+
+  app.post(
+    '/api/games/gomoku/matches/:id/claim-wager',
+    { preHandler: [requireAuth] },
+    async (request) => {
+      const { id } = idParamSchema.parse(request.params);
+      const userId = request.currentUser.id;
+      const row = getParticipantMatch(db, id, userId);
+
+      if (row.mode !== 'pvp' || row.status !== 'finished') {
+        throw new HttpError(400, 'Купон можно получить только после завершения PvP-партии');
+      }
+      const winnerId = resolveWinnerUserId(row);
+      if (winnerId !== userId) {
+        throw new HttpError(403, 'Забрать желание может только победитель');
+      }
+      const loserId = row.player1Id === userId ? row.player2Id : row.player1Id;
+      if (!loserId) throw new HttpError(400, 'Партнёр не найден');
+
+      const ts = now();
+      const couponId = generateId('cp');
+      let wagerText = '';
+
+      const updated = db.transaction((tx) => {
+        const fresh = tx.select().from(gameMatches).where(eq(gameMatches.id, id)).get()!;
+        const state = parseState(fresh.stateJson);
+        if (!state.wager) throw new HttpError(400, 'Эта партия была без желания на кону');
+        if (state.wagerCouponId) throw new HttpError(409, 'Купон за эту партию уже получен');
+
+        wagerText = state.wager;
+        tx.insert(coupons)
+          .values({
+            id: couponId,
+            title: wagerText,
+            description: 'Выиграно в «5 в ряд»',
+            icon: pickCouponIconForWager(wagerText),
+            fromUserId: loserId,
+            toUserId: userId,
+            status: 'active',
+            redeemedAt: null,
+            fulfilledAt: null,
+            createdAt: ts,
+            updatedAt: ts,
+          })
+          .run();
+
+        state.wagerCouponId = couponId;
+        tx.update(gameMatches)
+          .set({ stateJson: JSON.stringify(state), updatedAt: ts })
+          .where(eq(gameMatches.id, id))
+          .run();
+
+        return tx.select().from(gameMatches).where(eq(gameMatches.id, id)).get()!;
+      });
+
+      hub?.broadcastSync({ entities: ['games', 'together'], actorId: userId });
+      push?.notifyPartner({
+        actorId: userId,
+        category: 'games',
+        title: '5 в ряд · купон',
+        body: `${request.currentUser.name} забрал(а) выигрышный купон: «${wagerText}»`,
+        url: '/together?tab=coupons',
+        tag: `game:gomoku:wager:${id}`,
+      });
+
+      const usersMap = loadUsersMap(db);
+      return { match: toGomokuDto(updated, userId, usersMap), couponId };
+    },
+  );
+
+  app.post(
+    '/api/games/gomoku/matches/:id/rematch',
+    { preHandler: [requireAuth] },
+    async (request, reply) => {
+      const { id } = idParamSchema.parse(request.params);
+      const userId = request.currentUser.id;
+      const row = getParticipantMatch(db, id, userId);
+
+      if (row.status !== 'finished' && row.status !== 'abandoned') {
+        throw new HttpError(400, 'Реванш доступен после окончания партии');
+      }
+
+      const prevState = parseState(row.stateJson);
+      const usersMap = loadUsersMap(db);
+      if (prevState.rematchMatchId) {
+        const existing = db
+          .select()
+          .from(gameMatches)
+          .where(eq(gameMatches.id, prevState.rematchMatchId))
+          .get();
+        if (existing) {
+          return { match: toGomokuDto(existing, userId, usersMap) };
+        }
+      }
+
+      const ts = now();
+      const newId = generateId('gm');
+      // Swap who goes first in PvP rematch!
+      const nextP1 = row.mode === 'pvp' && row.player2Id ? row.player2Id : row.player1Id;
+      const nextP2 = row.mode === 'pvp' ? row.player1Id : null;
+
+      const nextState: GomokuInternalState = {
+        board: createEmptyGomokuBoard(),
+        botDifficulty: prevState.botDifficulty,
+        moveCount: 0,
+        lastMove: null,
+        winningLine: null,
+        winnerSymbol: null,
+        isDraw: false,
+        wager: row.mode === 'pvp' ? (prevState.wager ?? null) : null,
+        wagerCouponId: null,
+        lastReaction: null,
+        rematchMatchId: null,
+      };
+
+      db.transaction((tx) => {
+        tx.insert(gameMatches)
+          .values({
+            id: newId,
+            gameId: GAME_ID,
+            mode: row.mode,
+            status: 'playing',
+            player1Id: nextP1,
+            player2Id: nextP2,
+            turnPlayer: 'p1',
+            winnerRole: null,
+            stateJson: JSON.stringify(nextState),
+            createdAt: ts,
+            updatedAt: ts,
+            finishedAt: null,
+          })
+          .run();
+
+        prevState.rematchMatchId = newId;
+        tx.update(gameMatches)
+          .set({ stateJson: JSON.stringify(prevState), updatedAt: ts })
+          .where(eq(gameMatches.id, id))
+          .run();
+      });
+
+      hub?.broadcastSync({ entities: ['games'], actorId: userId });
+
+      if (row.mode === 'pvp') {
+        push?.notifyPartner({
+          actorId: userId,
+          category: 'games',
+          title: '5 в ряд · реванш',
+          body: `${request.currentUser.name} зовёт на реванш!`,
+          url: '/games/gomoku',
+          tag: `game:gomoku:${newId}`,
+        });
+      }
+
+      const created = db.select().from(gameMatches).where(eq(gameMatches.id, newId)).get()!;
+      return reply.code(201).send({ match: toGomokuDto(created, userId, usersMap) });
     },
   );
 }

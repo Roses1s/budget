@@ -3,7 +3,6 @@ import {
   IMPORTANT_DATE_ICONS,
   pluralizeRuDays,
   pluralizeRuYears,
-  type GameSlug,
   type ImportantDateDto,
   type ImportantDateIcon,
   type ImportantDateKind,
@@ -12,7 +11,6 @@ import * as Switch from '@radix-ui/react-switch';
 import {
   Calendar,
   Check,
-  ChevronRight,
   Dices,
   Gamepad2,
   Gift,
@@ -26,15 +24,14 @@ import {
   Trash2,
 } from 'lucide-react';
 import { useMemo, useState } from 'react';
-import { Link, useSearchParams } from 'react-router-dom';
+import { useSearchParams } from 'react-router-dom';
 import { AdaptiveOverlay } from '../components/AdaptiveOverlay';
 import { CouponsSection } from '../components/together/CouponsSection';
 import { IdeasSection } from '../components/together/IdeasSection';
 import { WishlistSection } from '../components/together/WishlistSection';
 import { type TransactionDraft } from '../components/TransactionFormOverlay';
-import { GAME_MODULES } from '../games/registry';
+import { GamesLobby } from '../games/shared/GamesLobby';
 import { useMeQuery } from '../hooks/useAuth';
-import { useGamesAttentionQuery } from '../hooks/useGamesAttention';
 import {
   useAddShoppingItemMutation,
   useClearCheckedShoppingMutation,
@@ -89,8 +86,6 @@ export function TogetherPage({ onRecordShoppingExpense, gamesBadgeCount = 0 }: T
   const activeTab = parseTab(searchParams.get('tab'));
   const { data: me } = useMeQuery();
   const myId = me?.user.id ?? '';
-  const gamesAttention = useGamesAttentionQuery(activeTab === 'games');
-  const gamesById = gamesAttention.data?.byGame;
 
   const together = useTogetherQuery();
   const createNote = useCreateFridgeNoteMutation();
@@ -900,60 +895,7 @@ export function TogetherPage({ onRecordShoppingExpense, gamesBadgeCount = 0 }: T
       {activeTab === 'coupons' && data ? <CouponsSection coupons={data.coupons} /> : null}
 
       {/* TAB 7: MINI-GAMES HUB */}
-      {activeTab === 'games' ? (
-        <div className="space-y-4">
-          <div>
-            <h2 className="text-sm font-semibold text-text">Мини-игры для двоих</h2>
-            <p className="text-xs text-text-muted">Играйте друг с другом онлайн или против бота</p>
-          </div>
-
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-            {GAME_MODULES.map((game) => {
-              const Icon = game.icon;
-              const badgeCount = gamesById?.[game.id as GameSlug] ?? 0;
-              return (
-                <Link
-                  key={game.id}
-                  to={`/games/${game.id}`}
-                  onClick={() => triggerHaptic(8)}
-                  className="no-select group flex items-center justify-between gap-4 rounded-2xl border border-border bg-surface p-4 transition-colors hover:border-accent hover:bg-surface-subtle/40"
-                >
-                  <div className="flex min-w-0 items-center gap-3.5">
-                    <span
-                      className="relative flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl text-white"
-                      style={{ backgroundColor: game.accentColor }}
-                    >
-                      <Icon className="h-6 w-6" />
-                      {badgeCount > 0 ? (
-                        <span className="absolute -right-1 -top-1 flex h-5 min-w-[20px] items-center justify-center rounded-full bg-expense px-1 text-[10px] font-bold text-white shadow">
-                          {badgeCount}
-                        </span>
-                      ) : null}
-                    </span>
-                    <div className="min-w-0">
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        <span className="truncate text-base font-semibold text-text">
-                          {game.title}
-                        </span>
-                        <span className="shrink-0 rounded-md bg-surface-subtle px-1.5 py-0.5 text-[11px] font-medium text-text-muted">
-                          {game.playersLabel}
-                        </span>
-                        {badgeCount > 0 ? (
-                          <span className="shrink-0 rounded-full bg-expense px-1.5 py-0.5 text-[10px] font-semibold text-white">
-                            Ваш ход
-                          </span>
-                        ) : null}
-                      </div>
-                      <p className="mt-0.5 text-xs text-text-muted">{game.subtitle}</p>
-                    </div>
-                  </div>
-                  <ChevronRight className="h-5 w-5 shrink-0 text-text-muted transition-transform group-hover:translate-x-0.5 group-hover:text-text" />
-                </Link>
-              );
-            })}
-          </div>
-        </div>
-      ) : null}
+      {activeTab === 'games' ? <GamesLobby compactHeading /> : null}
 
       {/* Important date create/edit overlay */}
       <AdaptiveOverlay

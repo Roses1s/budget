@@ -1,5 +1,6 @@
 import {
   WORDLE_MAX_ATTEMPTS,
+  WORDLE_QUICK_PHRASES,
   WORDLE_WORD_LENGTH,
   isValidRuFiveLetterWord,
   normalizeRuWord,
@@ -16,19 +17,28 @@ import {
   CornerDownLeft,
   Delete,
   Flag,
+  Gift,
   Loader2,
   RefreshCw,
   Shuffle,
   Sparkles,
   Trophy,
   Users,
+  Volume2,
+  VolumeX,
 } from 'lucide-react';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AdaptiveOverlay } from '../../components/AdaptiveOverlay';
 import { ConfirmDialog } from '../../components/ConfirmDialog';
+import { useMeQuery } from '../../hooks/useAuth';
 import { apiFetch } from '../../lib/api';
 import { triggerHaptic } from '../../lib/haptics';
 import { useRealtimeStore } from '../../store/realtime';
+import { GameReactionBar } from '../shared/GameReactionBar';
+import { GameSummaryModal } from '../shared/GameSummaryModal';
+import { GameWagerPicker } from '../shared/GameWagerPicker';
+import { PartnerOnlineBadge } from '../shared/PartnerOnlineBadge';
+import { playGameSound, readGameSoundEnabled, saveGameSoundEnabled } from '../shared/sound';
 
 const WORDLE_LIST_KEY = ['games', 'wordle', 'matches'] as const;
 
@@ -94,6 +104,8 @@ function keyClass(state: WordleLetterState | undefined): string {
 
 export default function WordleGame() {
   const qc = useQueryClient();
+  const { data: me } = useMeQuery();
+  const myId = me?.user.id ?? '';
   const wsStatus = useRealtimeStore((s) => s.status);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [draft, setDraft] = useState('');
@@ -103,8 +115,20 @@ export default function WordleGame() {
   const [pvpOpen, setPvpOpen] = useState(false);
   const [pvpWord, setPvpWord] = useState('');
   const [pvpHint, setPvpHint] = useState('');
+  const [pvpWager, setPvpWager] = useState('');
   const [pvpError, setPvpError] = useState<string | null>(null);
   const [abandonOpen, setAbandonOpen] = useState(false);
+  const [soundEnabled, setSoundEnabled] = useState<boolean>(() => readGameSoundEnabled());
+  const [summaryOpen, setSummaryOpen] = useState(false);
+  const announcedFinishIdRef = useRef<string | null>(null);
+
+  const toggleSound = () => {
+    setSoundEnabled((prev) => {
+      const next = !prev;
+      saveGameSoundEnabled(next);
+      return next;
+    });
+  };
 
   const listQuery = useQuery({
     queryKey: WORDLE_LIST_KEY,
@@ -158,6 +182,7 @@ export default function WordleGame() {
       setPvpOpen(false);
       setPvpWord('');
       setPvpHint('');
+      setPvpWager('');
       setPvpError(null);
       triggerHaptic(20);
     },
@@ -182,20 +207,25 @@ export default function WordleGame() {
       void qc.invalidateQueries({ queryKey: ['games', 'attention'] });
       if (res.match.status === 'finished') {
         void qc.invalidateQueries({ queryKey: WORDLE_LIST_KEY });
+        void qc.invalidateQueries({ queryKey: ['games', 'overview'] });
       }
       setDraft('');
       setErrorText(null);
       if (res.match.wonByGuesser === true) {
+        playGameSound('win', soundEnabled);
         triggerHaptic(30);
       } else if (res.match.wonByGuesser === false) {
+        playGameSound('lose', soundEnabled);
         triggerHaptic(20);
       } else {
+        playGameSound('reveal', soundEnabled);
         triggerHaptic(10);
       }
     },
     onError: (err) => {
       setErrorText(err instanceof Error ? err.message : 'Не удалось отправить слово');
       void qc.invalidateQueries({ queryKey: WORDLE_LIST_KEY });
+      playGameSound('error', soundEnabled);
       triggerHaptic(30);
     },
   });
@@ -214,6 +244,43 @@ export default function WordleGame() {
       triggerHaptic(10);
     },
   });
+
+  const reactionMut = useMutation({
+    mutationFn: ({ id, text }: { id: string; text: string }) =>
+      apiFetch<{ match: WordleMatchDto }>(`/api/games/wordle/matches/${id}/reaction`, {
+        method: 'POST',
+        body: JSON.stringify({ text }),
+      }),
+    onSuccess: (res) => {
+      qc.setQueryData<WordleListResponse>(WORDLE_LIST_KEY, (prev) =>
+        applyWordleMatchToCache(prev, res.match),
+      );
+      playGameSound('reaction', soundEnabled);
+    },
+  });
+
+  const claimWagerMut = useMutation({
+    mutationFn: (id: string) =>
+      apiFetch<{ match: WordleMatchDto; couponId: string }>(
+        `/api/games/wordle/matches/${id}/claim-wager`,
+        { method: 'POST' },
+      ),
+    onSuccess: (res) => {
+      qc.setQueryData<WordleListResponse>(WORDLE_LIST_KEY, (prev) =>
+        applyWordleMatchToCache(prev, res.match),
+      );
+      void qc.invalidateQueries({ queryKey: ['together'] });
+      playGameSound('win', soundEnabled);
+    },
+  });
+
+  useEffect(() => {
+    if (!activeMatch) return;
+    if (activeMatch.status === 'finished' && announcedFinishIdRef.current !== activeMatch.id) {
+      announcedFinishIdRef.current = activeMatch.id;
+      setSummaryOpen(true);
+    }
+  }, [activeMatch]);
 
   const canType = Boolean(activeMatch?.canGuess && !guessMut.isPending);
 
@@ -293,6 +360,7 @@ export default function WordleGame() {
       mode: 'pvp',
       secretWord: norm,
       hint: pvpHint.trim() || undefined,
+      wager: pvpWager.trim(),
     });
   };
 
@@ -308,14 +376,24 @@ export default function WordleGame() {
             Загадывайте 5-буквенные слова друг другу или угадывайте слово дня
           </p>
         </div>
-        {stats && stats.played > 0 ? (
-          <div className="flex items-center gap-1.5 rounded-xl border border-border bg-surface px-2.5 py-1.5 text-xs text-text-secondary">
-            <Trophy className="h-3.5 w-3.5 text-warning" />
-            <span className="tabular-nums">
-              Угадано {stats.guessed} · Партий {stats.played}
-            </span>
-          </div>
-        ) : null}
+        <div className="flex items-center gap-2">
+          {stats && stats.played > 0 ? (
+            <div className="flex items-center gap-1.5 rounded-xl border border-border bg-surface px-2.5 py-1.5 text-xs text-text-secondary">
+              <Trophy className="h-3.5 w-3.5 text-warning" />
+              <span className="tabular-nums">
+                Угадано {stats.guessed} · Партий {stats.played}
+              </span>
+            </div>
+          ) : null}
+          <button
+            type="button"
+            onClick={toggleSound}
+            aria-label={soundEnabled ? 'Выключить звук' : 'Включить звук'}
+            className="no-select inline-flex h-8 w-8 items-center justify-center rounded-xl border border-border bg-surface text-text-secondary hover:bg-surface-subtle hover:text-text"
+          >
+            {soundEnabled ? <Volume2 className="h-4 w-4" /> : <VolumeX className="h-4 w-4" />}
+          </button>
+        </div>
       </div>
 
       {/* Quick Start Actions */}
@@ -334,7 +412,7 @@ export default function WordleGame() {
         <button
           type="button"
           disabled={createMut.isPending}
-          onClick={() => createMut.mutate({ mode: 'daily' })}
+          onClick={() => createMut.mutate({ mode: 'daily', wager: '' })}
           className="no-select flex items-center justify-center gap-2 rounded-xl border border-border bg-surface px-3.5 py-2.5 text-xs font-medium text-text hover:bg-surface-subtle disabled:opacity-50"
         >
           <Calendar className="h-4 w-4 text-accent" />
@@ -343,7 +421,7 @@ export default function WordleGame() {
         <button
           type="button"
           disabled={createMut.isPending}
-          onClick={() => createMut.mutate({ mode: 'bot' })}
+          onClick={() => createMut.mutate({ mode: 'bot', wager: '' })}
           className="no-select flex items-center justify-center gap-2 rounded-xl border border-border bg-surface px-3.5 py-2.5 text-xs font-medium text-text hover:bg-surface-subtle disabled:opacity-50"
         >
           <Shuffle className="h-4 w-4 text-accent" />
@@ -420,7 +498,16 @@ export default function WordleGame() {
             </div>
 
             {activeMatch.status === 'playing' ? (
-              <div className="flex items-center gap-1.5">
+              <div className="flex flex-wrap items-center gap-1.5">
+                {activeMatch.mode === 'pvp' ? (
+                  <PartnerOnlineBadge
+                    partnerName={
+                      activeMatch.role === 'guesser'
+                        ? activeMatch.setterName
+                        : activeMatch.guesserName
+                    }
+                  />
+                ) : null}
                 {guessMut.isPending ? (
                   <span className="inline-flex items-center gap-1 text-xs font-medium text-accent">
                     <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -452,8 +539,38 @@ export default function WordleGame() {
                   <span>Завершить</span>
                 </button>
               </div>
+            ) : activeMatch.status === 'finished' ? (
+              <button
+                type="button"
+                onClick={() => setSummaryOpen(true)}
+                className="no-select inline-flex items-center gap-1 rounded-lg border border-border px-2.5 py-1.5 text-xs font-medium text-text-secondary hover:bg-surface-subtle"
+              >
+                <Trophy className="h-3.5 w-3.5 text-warning" />
+                <span>Итог</span>
+              </button>
             ) : null}
           </div>
+
+          {activeMatch.wager ? (
+            <div className="mb-3 flex items-center justify-between gap-2 rounded-xl border border-accent/35 bg-accent-soft/50 px-3 py-2 text-xs">
+              <span className="inline-flex min-w-0 items-center gap-1.5 text-text">
+                <Gift className="h-3.5 w-3.5 shrink-0 text-accent" />
+                <span className="truncate">
+                  <strong className="font-semibold text-accent">На кону:</strong>{' '}
+                  {activeMatch.wager}
+                </span>
+              </span>
+              {activeMatch.status === 'finished' && activeMatch.winnerId === myId ? (
+                <button
+                  type="button"
+                  onClick={() => setSummaryOpen(true)}
+                  className="shrink-0 font-semibold text-accent hover:underline"
+                >
+                  {activeMatch.wagerCouponId ? 'Купон получен' : 'Забрать →'}
+                </button>
+              ) : null}
+            </div>
+          ) : null}
 
           {/* Result banner */}
           {activeMatch.status === 'finished' ? (
@@ -561,6 +678,17 @@ export default function WordleGame() {
             <p className="text-center text-xs text-text-muted">
               Ждём попыток от {activeMatch.guesserName ?? 'партнёра'} — поле обновится само.
             </p>
+          ) : null}
+
+          {activeMatch.mode === 'pvp' ? (
+            <div className="mt-4 border-t border-border pt-3">
+              <GameReactionBar
+                phrases={WORDLE_QUICK_PHRASES}
+                lastReaction={activeMatch.lastReaction}
+                pending={reactionMut.isPending}
+                onSend={(text) => reactionMut.mutate({ id: activeMatch.id, text })}
+              />
+            </div>
           ) : null}
         </section>
       ) : (
@@ -679,6 +807,8 @@ export default function WordleGame() {
             />
           </div>
 
+          <GameWagerPicker value={pvpWager} onChange={setPvpWager} />
+
           <button
             type="submit"
             disabled={createMut.isPending}
@@ -702,6 +832,61 @@ export default function WordleGame() {
           abandonMut.mutate(activeMatch.id, { onSettled: () => setAbandonOpen(false) });
         }}
       />
+
+      {activeMatch && activeMatch.status === 'finished' ? (
+        <GameSummaryModal
+          open={summaryOpen}
+          onClose={() => setSummaryOpen(false)}
+          outcome={
+            activeMatch.mode === 'pvp'
+              ? activeMatch.winnerId === myId
+                ? 'win'
+                : 'lose'
+              : activeMatch.wonByGuesser
+                ? 'win'
+                : 'lose'
+          }
+          title={
+            activeMatch.wonByGuesser
+              ? `Слово «${activeMatch.secretWord ?? ''}» отгадано!`
+              : `Слово «${activeMatch.secretWord ?? ''}» не отгадано`
+          }
+          subtitle={
+            activeMatch.mode === 'pvp'
+              ? activeMatch.winnerId === myId
+                ? 'Победа в дуэли слов!'
+                : `В этот раз победил(а) ${activeMatch.role === 'guesser' ? (activeMatch.setterName ?? 'партнёр') : (activeMatch.guesserName ?? 'партнёр')}`
+              : activeMatch.mode === 'daily'
+                ? `Слово дня (${activeMatch.dailyDate ?? ''})`
+                : 'Тренировка со словарём'
+          }
+          metrics={[
+            {
+              label: 'Попыток',
+              value: `${activeMatch.attempts.length} из ${activeMatch.maxAttempts}`,
+            },
+            { label: 'Слово', value: activeMatch.secretWord ?? '—' },
+          ]}
+          wager={activeMatch.wager}
+          wagerCouponId={activeMatch.wagerCouponId}
+          canClaimWager={activeMatch.mode === 'pvp' && activeMatch.winnerId === myId}
+          claimPending={claimWagerMut.isPending}
+          onClaimWager={() => claimWagerMut.mutate(activeMatch.id)}
+          primaryActionLabel={
+            activeMatch.mode === 'pvp' ? 'Загадать ответное слово' : 'Новое слово'
+          }
+          primaryActionPending={createMut.isPending}
+          onPrimaryAction={() => {
+            setSummaryOpen(false);
+            if (activeMatch.mode === 'pvp') {
+              setPvpError(null);
+              setPvpOpen(true);
+            } else {
+              createMut.mutate({ mode: 'bot', wager: '' });
+            }
+          }}
+        />
+      ) : null}
     </div>
   );
 }

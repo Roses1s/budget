@@ -1,14 +1,19 @@
 import {
-  type GameSlug,
+  type GameOverviewPerGameDto,
   type GamesAttentionItem,
   type GamesAttentionResponse,
+  type GamesOverviewResponse,
+  type GameSlug,
 } from '@budget/shared';
 import { and, desc, eq, inArray, or } from 'drizzle-orm';
 import { type FastifyInstance } from 'fastify';
 import { type AppDb } from '../db/index.js';
 import { gameMatches, users, type UserRow } from '../db/schema.js';
 import { type AppEnv } from '../env.js';
+import { currentMoscowDate } from '../lib/date.js';
 import { createRequireAuth } from '../plugins/auth.js';
+
+const ALL_SLUGS: readonly GameSlug[] = ['battleship', 'uno', 'wordle', 'gomoku', 'quiz'];
 
 const GAME_TITLES: Record<GameSlug, string> = {
   battleship: 'Морской бой',
@@ -146,11 +151,123 @@ export function registerGamesAttentionRoutes(
 
     const pendingCount =
       byGame.battleship + byGame.wordle + byGame.gomoku + byGame.quiz + byGame.uno;
+    const orderedItems = [
+      ...pvpPendingItems,
+      ...anyPendingItems.filter((item) => !pvpPendingItems.some((p) => p.matchId === item.matchId)),
+    ];
     const response: GamesAttentionResponse = {
       pendingCount,
       byGame,
-      pendingItem: pvpPendingItems[0] ?? anyPendingItems[0] ?? null,
+      pendingItem: orderedItems[0] ?? null,
+      pendingItems: orderedItems,
     };
+    return response;
+  });
+
+  app.get('/api/games/overview', { preHandler: [requireAuth] }, async (request) => {
+    const userId = request.currentUser.id;
+    const allUsers = db.select().from(users).all();
+    const usersMap = new Map<string, UserRow>();
+    let partner: UserRow | null = null;
+    for (const u of allUsers) {
+      usersMap.set(u.id, u);
+      if (u.id !== userId) partner = u;
+    }
+
+    const finishedPvpRows = db
+      .select()
+      .from(gameMatches)
+      .where(
+        and(
+          eq(gameMatches.mode, 'pvp'),
+          eq(gameMatches.status, 'finished'),
+          or(eq(gameMatches.player1Id, userId), eq(gameMatches.player2Id, userId)),
+        ),
+      )
+      .orderBy(desc(gameMatches.finishedAt), desc(gameMatches.updatedAt))
+      .all();
+
+    const byGame = {} as Record<GameSlug, GameOverviewPerGameDto>;
+    for (const slug of ALL_SLUGS) {
+      byGame[slug] = {
+        gameId: slug,
+        myWins: 0,
+        partnerWins: 0,
+        draws: 0,
+        totalFinished: 0,
+      };
+    }
+
+    const thisMonthPrefix = currentMoscowDate(now()).slice(0, 7); // YYYY-MM
+    const allTime = { myWins: 0, partnerWins: 0, draws: 0, total: 0 };
+    const thisMonth = { myWins: 0, partnerWins: 0, draws: 0, total: 0 };
+
+    let streakLeader: 'me' | 'partner' | null = null;
+    let streakCount = 0;
+    let streakClosed = false;
+
+    for (const row of finishedPvpRows) {
+      if (!isKnownSlug(row.gameId)) continue;
+      const myRole: 'p1' | 'p2' = row.player1Id === userId ? 'p1' : 'p2';
+      const outcome: 'me' | 'partner' | 'draw' =
+        row.winnerRole === myRole
+          ? 'me'
+          : row.winnerRole === 'p1' || row.winnerRole === 'p2'
+            ? 'partner'
+            : 'draw';
+
+      const bucket = byGame[row.gameId];
+      bucket.totalFinished += 1;
+      allTime.total += 1;
+
+      const ts = row.finishedAt ?? row.updatedAt;
+      const inThisMonth = currentMoscowDate(ts).slice(0, 7) === thisMonthPrefix;
+      if (inThisMonth) thisMonth.total += 1;
+
+      if (outcome === 'me') {
+        bucket.myWins += 1;
+        allTime.myWins += 1;
+        if (inThisMonth) thisMonth.myWins += 1;
+      } else if (outcome === 'partner') {
+        bucket.partnerWins += 1;
+        allTime.partnerWins += 1;
+        if (inThisMonth) thisMonth.partnerWins += 1;
+      } else {
+        bucket.draws += 1;
+        allTime.draws += 1;
+        if (inThisMonth) thisMonth.draws += 1;
+      }
+
+      if (!streakClosed) {
+        if (outcome === 'draw') {
+          streakClosed = true;
+        } else if (streakLeader === null) {
+          streakLeader = outcome;
+          streakCount = 1;
+        } else if (streakLeader === outcome) {
+          streakCount += 1;
+        } else {
+          streakClosed = true;
+        }
+      }
+    }
+
+    const response: GamesOverviewResponse = {
+      myName: request.currentUser.name,
+      partnerName: partner?.name ?? null,
+      allTime,
+      thisMonth,
+      currentStreak:
+        streakLeader && streakCount >= 2
+          ? {
+              leader: streakLeader,
+              name: streakLeader === 'me' ? request.currentUser.name : (partner?.name ?? 'Партнёр'),
+              count: streakCount,
+            }
+          : null,
+      byGame,
+    };
+
     return response;
   });
 }

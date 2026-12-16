@@ -2,6 +2,7 @@ import {
   QUIZ_MAX_QUESTIONS,
   QUIZ_MIN_QUESTIONS,
   QUIZ_QUESTION_BANK,
+  QUIZ_QUICK_PHRASES,
   type CreateQuizMatchInput,
   type QuizListResponse,
   type QuizMatchDto,
@@ -11,6 +12,7 @@ import {
   Check,
   CheckCircle2,
   Flag,
+  Gift,
   HeartHandshake,
   Plus,
   RefreshCw,
@@ -18,14 +20,22 @@ import {
   Sparkles,
   Trash2,
   Trophy,
+  Volume2,
+  VolumeX,
   XCircle,
 } from 'lucide-react';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { AdaptiveOverlay } from '../../components/AdaptiveOverlay';
 import { ConfirmDialog } from '../../components/ConfirmDialog';
+import { useMeQuery } from '../../hooks/useAuth';
 import { apiFetch } from '../../lib/api';
 import { triggerHaptic } from '../../lib/haptics';
 import { useRealtimeStore } from '../../store/realtime';
+import { GameReactionBar } from '../shared/GameReactionBar';
+import { GameSummaryModal } from '../shared/GameSummaryModal';
+import { GameWagerPicker } from '../shared/GameWagerPicker';
+import { PartnerOnlineBadge } from '../shared/PartnerOnlineBadge';
+import { playGameSound, readGameSoundEnabled, saveGameSoundEnabled } from '../shared/sound';
 
 const QUIZ_LIST_KEY = ['games', 'quiz', 'matches'] as const;
 
@@ -72,6 +82,8 @@ function pickRandomDraftQuestions(count = 5): DraftQuestion[] {
 
 export default function QuizGame() {
   const qc = useQueryClient();
+  const { data: me } = useMeQuery();
+  const myId = me?.user.id ?? '';
   const wsStatus = useRealtimeStore((s) => s.status);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [answersMap, setAnswersMap] = useState<Record<string, (number | null)[]>>({});
@@ -80,11 +92,23 @@ export default function QuizGame() {
   // Builder overlay state
   const [builderOpen, setBuilderOpen] = useState(false);
   const [quizTitle, setQuizTitle] = useState('');
+  const [quizWager, setQuizWager] = useState('');
   const [draftQuestions, setDraftQuestions] = useState<DraftQuestion[]>(() =>
     pickRandomDraftQuestions(5),
   );
   const [builderError, setBuilderError] = useState<string | null>(null);
   const [abandonOpen, setAbandonOpen] = useState(false);
+  const [soundEnabled, setSoundEnabled] = useState<boolean>(() => readGameSoundEnabled());
+  const [summaryOpen, setSummaryOpen] = useState(false);
+  const announcedFinishIdRef = useRef<string | null>(null);
+
+  const toggleSound = () => {
+    setSoundEnabled((prev) => {
+      const next = !prev;
+      saveGameSoundEnabled(next);
+      return next;
+    });
+  };
 
   const listQuery = useQuery({
     queryKey: QUIZ_LIST_KEY,
@@ -136,6 +160,7 @@ export default function QuizGame() {
       setBuilderOpen(false);
       setBuilderError(null);
       setQuizTitle('');
+      setQuizWager('');
       triggerHaptic(20);
     },
     onError: (err) => {
@@ -156,12 +181,16 @@ export default function QuizGame() {
       );
       void qc.invalidateQueries({ queryKey: ['games', 'attention'] });
       void qc.invalidateQueries({ queryKey: QUIZ_LIST_KEY });
+      void qc.invalidateQueries({ queryKey: ['games', 'overview'] });
       setErrorText(null);
-      triggerHaptic((res.match.percent ?? 0) >= 60 ? 30 : 12);
+      const won = (res.match.percent ?? 0) >= 60;
+      playGameSound(won ? 'win' : 'lose', soundEnabled);
+      triggerHaptic(won ? 30 : 12);
     },
     onError: (err) => {
       setErrorText(err instanceof Error ? err.message : 'Не удалось отправить ответы');
       void qc.invalidateQueries({ queryKey: QUIZ_LIST_KEY });
+      playGameSound('error', soundEnabled);
       triggerHaptic(30);
     },
   });
@@ -180,9 +209,47 @@ export default function QuizGame() {
     },
   });
 
+  const reactionMut = useMutation({
+    mutationFn: ({ id, text }: { id: string; text: string }) =>
+      apiFetch<{ match: QuizMatchDto }>(`/api/games/quiz/matches/${id}/reaction`, {
+        method: 'POST',
+        body: JSON.stringify({ text }),
+      }),
+    onSuccess: (res) => {
+      qc.setQueryData<QuizListResponse>(QUIZ_LIST_KEY, (prev) =>
+        applyQuizMatchToCache(prev, res.match),
+      );
+      playGameSound('reaction', soundEnabled);
+    },
+  });
+
+  const claimWagerMut = useMutation({
+    mutationFn: (id: string) =>
+      apiFetch<{ match: QuizMatchDto; couponId: string }>(
+        `/api/games/quiz/matches/${id}/claim-wager`,
+        { method: 'POST' },
+      ),
+    onSuccess: (res) => {
+      qc.setQueryData<QuizListResponse>(QUIZ_LIST_KEY, (prev) =>
+        applyQuizMatchToCache(prev, res.match),
+      );
+      void qc.invalidateQueries({ queryKey: ['together'] });
+      playGameSound('win', soundEnabled);
+    },
+  });
+
+  useEffect(() => {
+    if (!activeMatch) return;
+    if (activeMatch.status === 'finished' && announcedFinishIdRef.current !== activeMatch.id) {
+      announcedFinishIdRef.current = activeMatch.id;
+      setSummaryOpen(true);
+    }
+  }, [activeMatch]);
+
   const openBuilder = () => {
     setDraftQuestions(pickRandomDraftQuestions(5));
     setQuizTitle('');
+    setQuizWager('');
     setBuilderError(null);
     setBuilderOpen(true);
   };
@@ -236,6 +303,7 @@ export default function QuizGame() {
     }
     createMut.mutate({
       title: quizTitle.trim() || undefined,
+      wager: quizWager.trim(),
       questions: draftQuestions.map((q) => ({
         prompt: q.prompt.trim(),
         options: q.options.map((o) => o.trim()),
@@ -300,6 +368,14 @@ export default function QuizGame() {
           ) : null}
           <button
             type="button"
+            onClick={toggleSound}
+            aria-label={soundEnabled ? 'Выключить звук' : 'Включить звук'}
+            className="no-select inline-flex h-10 w-10 items-center justify-center rounded-xl border border-border bg-surface text-text-secondary hover:bg-surface-subtle hover:text-text"
+          >
+            {soundEnabled ? <Volume2 className="h-4 w-4" /> : <VolumeX className="h-4 w-4" />}
+          </button>
+          <button
+            type="button"
             onClick={openBuilder}
             className="no-select inline-flex h-10 items-center gap-1.5 rounded-xl bg-accent px-3.5 text-xs font-semibold text-accent-fg hover:opacity-95"
           >
@@ -351,7 +427,12 @@ export default function QuizGame() {
               </p>
             </div>
             {activeMatch.status === 'playing' ? (
-              <div className="flex items-center gap-1.5">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <PartnerOnlineBadge
+                  partnerName={
+                    activeMatch.role === 'author' ? activeMatch.guesserName : activeMatch.authorName
+                  }
+                />
                 <button
                   type="button"
                   disabled={listQuery.isFetching}
@@ -378,16 +459,49 @@ export default function QuizGame() {
                 </button>
               </div>
             ) : (
-              <button
-                type="button"
-                onClick={openBuilder}
-                className="no-select inline-flex items-center gap-1 rounded-lg bg-accent-soft px-3 py-1.5 text-xs font-semibold text-accent hover:opacity-90"
-              >
-                <Sparkles className="h-3.5 w-3.5" />
-                <span>Поменяться ролями</span>
-              </button>
+              <div className="flex items-center gap-1.5">
+                {activeMatch.status === 'finished' ? (
+                  <button
+                    type="button"
+                    onClick={() => setSummaryOpen(true)}
+                    className="no-select inline-flex items-center gap-1 rounded-lg border border-border px-2.5 py-1.5 text-xs font-medium text-text-secondary hover:bg-surface-subtle"
+                  >
+                    <Trophy className="h-3.5 w-3.5 text-warning" />
+                    <span>Итог</span>
+                  </button>
+                ) : null}
+                <button
+                  type="button"
+                  onClick={openBuilder}
+                  className="no-select inline-flex items-center gap-1 rounded-lg bg-accent-soft px-3 py-1.5 text-xs font-semibold text-accent hover:opacity-90"
+                >
+                  <Sparkles className="h-3.5 w-3.5" />
+                  <span>Поменяться ролями</span>
+                </button>
+              </div>
             )}
           </div>
+
+          {activeMatch.wager ? (
+            <div className="flex items-center justify-between gap-2 rounded-xl border border-accent/35 bg-accent-soft/50 px-3 py-2 text-xs">
+              <span className="inline-flex min-w-0 items-center gap-1.5 text-text">
+                <Gift className="h-3.5 w-3.5 shrink-0 text-accent" />
+                <span className="truncate">
+                  <strong className="font-semibold text-accent">На кону:</strong>{' '}
+                  {activeMatch.wager}
+                </span>
+              </span>
+              {activeMatch.status === 'finished' && activeMatch.winnerId === myId ? (
+                <button
+                  type="button"
+                  onClick={() => setSummaryOpen(true)}
+                  className="shrink-0 font-semibold text-accent hover:underline"
+                >
+                  {activeMatch.wagerCouponId ? 'Купон получен' : 'Забрать →'}
+                </button>
+              ) : null}
+            </div>
+          ) : null}
 
           {/* Finished score summary */}
           {activeMatch.status === 'finished' && activeMatch.percent !== null ? (
@@ -490,6 +604,15 @@ export default function QuizGame() {
               появятся сразу!
             </p>
           ) : null}
+
+          <div className="border-t border-border pt-3">
+            <GameReactionBar
+              phrases={QUIZ_QUICK_PHRASES}
+              lastReaction={activeMatch.lastReaction}
+              pending={reactionMut.isPending}
+              onSend={(text) => reactionMut.mutate({ id: activeMatch.id, text })}
+            />
+          </div>
         </section>
       ) : (
         <div className="rounded-2xl border border-dashed border-border bg-surface/60 p-8 text-center">
@@ -680,6 +803,8 @@ export default function QuizGame() {
             </button>
           ) : null}
 
+          <GameWagerPicker value={quizWager} onChange={setQuizWager} />
+
           <button
             type="submit"
             disabled={createMut.isPending}
@@ -703,6 +828,37 @@ export default function QuizGame() {
           abandonMut.mutate(activeMatch.id, { onSettled: () => setAbandonOpen(false) });
         }}
       />
+
+      {activeMatch && activeMatch.status === 'finished' ? (
+        <GameSummaryModal
+          open={summaryOpen}
+          onClose={() => setSummaryOpen(false)}
+          outcome={activeMatch.winnerId === myId ? 'win' : 'lose'}
+          title={
+            activeMatch.percent !== null
+              ? `Результат: ${activeMatch.correctCount} из ${activeMatch.totalCount} (${activeMatch.percent}%)`
+              : 'Раунд завершён'
+          }
+          subtitle={activeMatch.verdict ?? activeMatch.title}
+          metrics={[
+            {
+              label: 'Угадано',
+              value: `${activeMatch.correctCount ?? 0} из ${activeMatch.totalCount}`,
+            },
+            { label: 'Совпадение', value: `${activeMatch.percent ?? 0}%` },
+          ]}
+          wager={activeMatch.wager}
+          wagerCouponId={activeMatch.wagerCouponId}
+          canClaimWager={activeMatch.winnerId === myId}
+          claimPending={claimWagerMut.isPending}
+          onClaimWager={() => claimWagerMut.mutate(activeMatch.id)}
+          primaryActionLabel="Поменяться ролями"
+          onPrimaryAction={() => {
+            setSummaryOpen(false);
+            openBuilder();
+          }}
+        />
+      ) : null}
     </div>
   );
 }

@@ -13,4 +13,5 @@ export interface GamesAttentionResponse {
   pendingCount: number;
   byGame: Record<GameSlug, number>;
   pendingItem: GamesAttentionItem | null;
+  pendingItems: GamesAttentionItem[];
 }

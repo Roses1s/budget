@@ -199,4 +199,100 @@ describe('Wave 4 Mini-Games API (Wordle, Gomoku, Couple Quiz & Attention)', () =
     expect(finished.winnerId).toBe(tanyaId);
     expect(finished.questions.map((q) => q.correctIndex)).toEqual([0, 1, 1]);
   });
+
+  it('supports Wave A: overall pair scoreboard, wagers -> coupons, reactions, and Gomoku rematch swap', async () => {
+    // Start a PvP Gomoku match with a wager
+    const createRes = await harness.app.inject({
+      method: 'POST',
+      url: '/api/games/gomoku/matches',
+      headers: { cookie: vanyaCookie },
+      payload: { mode: 'pvp', wager: 'Кофе в постель' },
+    });
+    expect(createRes.statusCode).toBe(201);
+    const gm = (createRes.json() as { match: GomokuMatchDto }).match;
+    expect(gm.wager).toBe('Кофе в постель');
+
+    // Send a reaction
+    const reactRes = await harness.app.inject({
+      method: 'POST',
+      url: `/api/games/gomoku/matches/${gm.id}/reaction`,
+      headers: { cookie: tanyaCookie },
+      payload: { text: 'Хитрый ход!' },
+    });
+    expect(reactRes.statusCode).toBe(200);
+    const gmReacted = (reactRes.json() as { match: GomokuMatchDto }).match;
+    expect(gmReacted.lastReaction?.text).toBe('Хитрый ход!');
+
+    // Vanya wins 5-in-a-row horizontally
+    for (let i = 0; i < 4; i += 1) {
+      await harness.app.inject({
+        method: 'POST',
+        url: `/api/games/gomoku/matches/${gm.id}/move`,
+        headers: { cookie: vanyaCookie },
+        payload: { x: i, y: 0 },
+      });
+      await harness.app.inject({
+        method: 'POST',
+        url: `/api/games/gomoku/matches/${gm.id}/move`,
+        headers: { cookie: tanyaCookie },
+        payload: { x: i, y: 1 },
+      });
+    }
+    const winRes = await harness.app.inject({
+      method: 'POST',
+      url: `/api/games/gomoku/matches/${gm.id}/move`,
+      headers: { cookie: vanyaCookie },
+      payload: { x: 4, y: 0 },
+    });
+    expect(winRes.statusCode).toBe(200);
+    const finished = (winRes.json() as { match: GomokuMatchDto }).match;
+    expect(finished.status).toBe('finished');
+
+    // Winner claims wager as a coupon
+    const claimRes = await harness.app.inject({
+      method: 'POST',
+      url: `/api/games/gomoku/matches/${gm.id}/claim-wager`,
+      headers: { cookie: vanyaCookie },
+    });
+    expect(claimRes.statusCode).toBe(200);
+    const claimed = claimRes.json() as { match: GomokuMatchDto; couponId: string };
+    expect(claimed.couponId).toBeTruthy();
+    expect(claimed.match.wagerCouponId).toBe(claimed.couponId);
+
+    // Rematch swaps first mover (Tanya becomes p1 / X!)
+    const rematchRes = await harness.app.inject({
+      method: 'POST',
+      url: `/api/games/gomoku/matches/${gm.id}/rematch`,
+      headers: { cookie: vanyaCookie },
+    });
+    expect(rematchRes.statusCode).toBe(201);
+    const rematch = (rematchRes.json() as { match: GomokuMatchDto }).match;
+    expect(rematch.mySymbol).toBe(2); // Vanya is now O, Tanya goes first as X!
+
+    // Check /api/games/attention includes pendingItems for Tanya
+    const attRes = await harness.app.inject({
+      method: 'GET',
+      url: '/api/games/attention',
+      headers: { cookie: tanyaCookie },
+    });
+    expect(attRes.statusCode).toBe(200);
+    const att = attRes.json() as { pendingCount: number; pendingItems: Array<{ matchId: string }> };
+    expect(att.pendingCount).toBeGreaterThanOrEqual(1);
+    expect(att.pendingItems.some((item) => item.matchId === rematch.id)).toBe(true);
+
+    // Check /api/games/overview aggregates pair score
+    const ovRes = await harness.app.inject({
+      method: 'GET',
+      url: '/api/games/overview',
+      headers: { cookie: vanyaCookie },
+    });
+    expect(ovRes.statusCode).toBe(200);
+    const ov = ovRes.json() as {
+      allTime: { myWins: number; partnerWins: number; total: number };
+      byGame: { gomoku: { myWins: number } };
+    };
+    expect(ov.allTime.myWins).toBe(1);
+    expect(ov.allTime.partnerWins).toBe(0);
+    expect(ov.byGame.gomoku.myWins).toBe(1);
+  });
 });

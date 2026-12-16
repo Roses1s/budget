@@ -44,6 +44,7 @@ import { ConfirmDialog } from '../../components/ConfirmDialog';
 import { useHistoryDismiss } from '../../hooks/useHistoryDismiss';
 import { triggerHaptic } from '../../lib/haptics';
 import { useRealtimeStore } from '../../store/realtime';
+import { PartnerOnlineBadge } from '../shared/PartnerOnlineBadge';
 import {
   useClaimUnoWagerMutation,
   useCreateUnoMatchMutation,
@@ -730,6 +731,9 @@ export function UnoGame() {
 
             {match ? (
               <>
+                {match.mode === 'pvp' && match.status === 'playing' ? (
+                  <PartnerOnlineBadge partnerName={match.opponentName} />
+                ) : null}
                 <span className="inline-flex items-center gap-1.5 rounded-xl border border-border bg-surface px-3 py-2 text-xs font-medium text-text-secondary">
                   <span>{MODE_LABELS[match.mode]}</span>
                   {match.rules === 'stack' ? (

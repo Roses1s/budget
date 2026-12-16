@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { gameWagerFieldSchema, type GameReactionDto } from './overview.js';
 
 export const GOMOKU_SIZE = 15;
 export const GOMOKU_WIN_LENGTH = 5;
@@ -233,6 +234,7 @@ export function chooseGomokuBotMove(
 export const createGomokuMatchSchema = z.object({
   mode: gomokuModeSchema,
   botDifficulty: gomokuDifficultySchema.optional().default('medium'),
+  wager: gameWagerFieldSchema,
 });
 
 export const gomokuMoveSchema = z.object({
@@ -263,6 +265,10 @@ export interface GomokuMatchDto {
   winnerId: string | null;
   winnerSymbol: 1 | 2 | null;
   isDraw: boolean;
+  wager: string | null;
+  wagerCouponId: string | null;
+  lastReaction: GameReactionDto | null;
+  rematchMatchId: string | null;
   createdAt: number;
   updatedAt: number;
   finishedAt: number | null;

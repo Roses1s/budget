@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { gameWagerFieldSchema, type GameReactionDto } from './overview.js';
 
 export const QUIZ_MIN_QUESTIONS = 3;
 export const QUIZ_MAX_QUESTIONS = 7;
@@ -202,6 +203,7 @@ export const quizQuestionInputSchema = z
 
 export const createQuizMatchSchema = z.object({
   title: z.string().trim().min(1).max(60).optional(),
+  wager: gameWagerFieldSchema,
   questions: z
     .array(quizQuestionInputSchema)
     .min(QUIZ_MIN_QUESTIONS, `Минимум ${QUIZ_MIN_QUESTIONS} вопроса`)
@@ -267,6 +269,9 @@ export interface QuizMatchDto {
   percent: number | null;
   verdict: string | null;
   winnerId: string | null;
+  wager: string | null;
+  wagerCouponId: string | null;
+  lastReaction: GameReactionDto | null;
   createdAt: number;
   updatedAt: number;
   finishedAt: number | null;
