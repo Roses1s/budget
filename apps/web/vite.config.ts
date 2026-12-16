@@ -1,16 +1,28 @@
+import { readFileSync } from 'node:fs';
+import { dirname, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 import { VitePWA } from 'vite-plugin-pwa';
 
+const __dirname = dirname(fileURLToPath(import.meta.url));
+const apiPkg = JSON.parse(readFileSync(resolve(__dirname, '../api/package.json'), 'utf8')) as {
+  version?: string;
+};
+const appVersion = apiPkg.version ?? '0.0.0';
+
 export default defineConfig({
+  define: {
+    __APP_VERSION__: JSON.stringify(appVersion),
+  },
   plugins: [
     react(),
     VitePWA({
       strategies: 'injectManifest',
       srcDir: 'src',
       filename: 'sw.ts',
-      registerType: 'autoUpdate',
-      injectRegister: 'auto',
+      registerType: 'prompt',
+      injectRegister: false,
       includeAssets: [
         'icons/apple-touch-icon-180.png',
         'icons/favicon.svg',

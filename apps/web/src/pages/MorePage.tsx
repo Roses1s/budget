@@ -9,6 +9,7 @@ import {
   Mail,
   Monitor,
   Pencil,
+  RefreshCw,
   Server,
   ShieldAlert,
   Smartphone,
@@ -38,6 +39,12 @@ import {
 import { useHealthQuery } from '../hooks/useHealth';
 import { useLayoutMode } from '../hooks/useLayoutMode';
 import { usePwaInstall } from '../hooks/usePwaInstall';
+import {
+  applyAppUpdate,
+  checkForAppUpdate,
+  CLIENT_APP_VERSION,
+  useAppUpdateStore,
+} from '../lib/appUpdate';
 import { supportsHaptics, triggerHaptic } from '../lib/haptics';
 import { COLOR_PALETTE } from '../lib/icons';
 import { usePreferencesStore } from '../store/preferences';
@@ -122,6 +129,10 @@ export function MorePage() {
   const realtimeStatus = useRealtimeStore((s) => s.status);
   const partnerOnline = useRealtimeStore((s) => s.partnerOnline);
   const hasVibration = supportsHaptics();
+  const updateAvailable = useAppUpdateStore((s) => s.updateKey !== null);
+  const isApplyingUpdate = useAppUpdateStore((s) => s.isApplying);
+  const isCheckingUpdate = useAppUpdateStore((s) => s.isChecking);
+  const [manualCheckHint, setManualCheckHint] = useState<string | null>(null);
 
   const updateProfile = useUpdateProfileMutation();
   const changeEmail = useChangeEmailMutation();
@@ -553,7 +564,50 @@ export function MorePage() {
             <dd className="text-right font-medium text-text">
               {mode === 'mobile' ? 'Мобильный' : mode === 'tablet' ? 'Планшет' : 'Десктоп'}
             </dd>
+            <dt className="text-text-muted">Версия приложения</dt>
+            <dd className="text-right font-medium text-text">v{CLIENT_APP_VERSION}</dd>
           </dl>
+
+          <div className="mt-3 border-t border-border pt-3">
+            {updateAvailable ? (
+              <button
+                type="button"
+                disabled={isApplyingUpdate}
+                onClick={() => {
+                  triggerHaptic(10);
+                  void applyAppUpdate();
+                }}
+                className="no-select flex min-h-[40px] w-full items-center justify-center gap-2 rounded-xl bg-accent px-3.5 text-xs font-semibold text-accent-fg active:scale-[0.98] disabled:opacity-60"
+              >
+                <RefreshCw className={`h-3.5 w-3.5 ${isApplyingUpdate ? 'animate-spin' : ''}`} />
+                <span>{isApplyingUpdate ? 'Обновляем…' : 'Обновить приложение'}</span>
+              </button>
+            ) : (
+              <button
+                type="button"
+                disabled={isCheckingUpdate}
+                onClick={() => {
+                  triggerHaptic(6);
+                  setManualCheckHint(null);
+                  void checkForAppUpdate({ force: true }).then((result) => {
+                    if (result === 'up-to-date') {
+                      setManualCheckHint('У вас актуальная версия');
+                      setTimeout(() => setManualCheckHint(null), 4000);
+                    } else if (result === 'error') {
+                      setManualCheckHint('Не удалось проверить обновления');
+                      setTimeout(() => setManualCheckHint(null), 4000);
+                    }
+                  });
+                }}
+                className="no-select flex min-h-[40px] w-full items-center justify-center gap-2 rounded-xl border border-border bg-bg px-3.5 text-xs font-medium text-text-secondary hover:text-text active:scale-[0.98] disabled:opacity-60"
+              >
+                <RefreshCw className={`h-3.5 w-3.5 ${isCheckingUpdate ? 'animate-spin' : ''}`} />
+                <span>
+                  {isCheckingUpdate ? 'Проверяем…' : (manualCheckHint ?? 'Проверить обновления')}
+                </span>
+              </button>
+            )}
+          </div>
         </section>
       </div>
 

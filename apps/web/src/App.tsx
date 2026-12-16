@@ -11,12 +11,15 @@ import {
 } from 'react-router-dom';
 import { FridgeNoteBanner } from './components/FridgeNoteBanner';
 import { TransactionFormOverlay, type TransactionDraft } from './components/TransactionFormOverlay';
+import { UpdateBanner } from './components/UpdateBanner';
 import { useMeQuery } from './hooks/useAuth';
 import { useGamesAttentionQuery } from './hooks/useGamesAttention';
+import { useHealthQuery } from './hooks/useHealth';
 import { useLayoutMode } from './hooks/useLayoutMode';
 import { usePushAutoSync } from './hooks/usePush';
 import { useRealtimeSync } from './hooks/useRealtimeSync';
 import { useTogetherQuery } from './hooks/useTogether';
+import { initAppUpdateWatcher, reportServerVersion } from './lib/appUpdate';
 import { DesktopShell } from './layouts/DesktopShell';
 import { MobileShell } from './layouts/MobileShell';
 import { AccountsPage } from './pages/AccountsPage';
@@ -47,6 +50,7 @@ function LazyFallback() {
 export function App() {
   const mode = useLayoutMode();
   const meQuery = useMeQuery();
+  const healthQuery = useHealthQuery();
   const { pathname } = useLocation();
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
@@ -249,6 +253,16 @@ export function App() {
     setTxOverlayOpen(true);
   }, []);
 
+  useEffect(() => {
+    initAppUpdateWatcher();
+  }, []);
+
+  useEffect(() => {
+    if (healthQuery.data?.version) {
+      reportServerVersion(healthQuery.data.version);
+    }
+  }, [healthQuery.data?.version]);
+
   if (meQuery.isLoading) {
     return (
       <div className="flex h-[100dvh] w-full items-center justify-center bg-bg text-sm text-text-muted">
@@ -258,7 +272,17 @@ export function App() {
   }
 
   if (!meQuery.data) {
-    return <LoginPage />;
+    return (
+      <>
+        <LoginPage />
+        <div
+          className="pointer-events-none fixed left-1/2 top-3 z-50 flex w-[calc(100%-24px)] max-w-md -translate-x-1/2 flex-col gap-2"
+          style={{ marginTop: 'env(safe-area-inset-top, 0px)' }}
+        >
+          <UpdateBanner />
+        </div>
+      </>
+    );
   }
 
   const routes = (
@@ -349,6 +373,7 @@ export function App() {
         className="pointer-events-none fixed left-1/2 top-3 z-50 flex w-[calc(100%-24px)] max-w-md -translate-x-1/2 flex-col gap-2"
         style={{ marginTop: 'env(safe-area-inset-top, 0px)' }}
       >
+        <UpdateBanner />
         <FridgeNoteBanner note={togetherQuery.data?.currentNote ?? null} />
         {couponToast ? (
           <div

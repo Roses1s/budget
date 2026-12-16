@@ -1,5 +1,6 @@
 import { RefreshCw } from 'lucide-react';
 import { Component, type ErrorInfo, type ReactNode } from 'react';
+import { applyAppUpdate } from '../lib/appUpdate';
 
 const CHUNK_RELOAD_KEY = 'budget_last_chunk_reload_at';
 const CHUNK_RELOAD_COOLDOWN_MS = 30_000;
@@ -46,7 +47,7 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
         const now = Date.now();
         if (!Number.isFinite(lastReload) || now - lastReload > CHUNK_RELOAD_COOLDOWN_MS) {
           window.sessionStorage.setItem(CHUNK_RELOAD_KEY, String(now));
-          window.location.reload();
+          void applyAppUpdate();
         }
       } catch {
         // ignore storage errors and fall back to manual reload button
@@ -55,7 +56,7 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
   }
 
   private handleReload = () => {
-    window.location.reload();
+    void applyAppUpdate();
   };
 
   private handleGoHome = () => {

@@ -11,8 +11,17 @@ declare const self: ServiceWorkerGlobalScope & {
   __WB_MANIFEST: Array<PrecacheEntry | string>;
 };
 
-void self.skipWaiting();
 clientsClaim();
+
+self.addEventListener('message', (event: ExtendableMessageEvent) => {
+  if (
+    event.data &&
+    typeof event.data === 'object' &&
+    (event.data as { type?: unknown }).type === 'SKIP_WAITING'
+  ) {
+    void self.skipWaiting();
+  }
+});
 
 cleanupOutdatedCaches();
 precacheAndRoute(self.__WB_MANIFEST);

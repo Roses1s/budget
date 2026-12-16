@@ -1,6 +1,7 @@
 import { type SyncEntity, type WsServerMessage } from '@budget/shared';
 import { useQueryClient } from '@tanstack/react-query';
 import { useEffect, useRef } from 'react';
+import { checkForAppUpdate } from '../lib/appUpdate';
 import { useRealtimeStore } from '../store/realtime';
 import { AUTH_ME_KEY } from './useAuth';
 
@@ -158,6 +159,8 @@ export function useRealtimeSync(enabled: boolean): void {
         // Catch up any moves / sync events that happened while socket was disconnected
         if (isReconnect) {
           invalidateAllSyncQueries();
+          void qc.invalidateQueries({ queryKey: ['health'] });
+          void checkForAppUpdate({ force: true, silent: true });
         }
 
         heartbeatTimer = setInterval(() => {

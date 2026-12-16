@@ -2,13 +2,13 @@
 
 ## Сейчас
 
-- **Статус:** стабильный релиз в продакшене (`v1.11.0`, `/api/health` → `{"status":"ok","version":"1.11.0","stage":"mvp"}`).
+- **Статус:** стабильный релиз в продакшене (`v1.12.0`, `/api/health` → `{"status":"ok","version":"1.12.0","stage":"mvp"}`).
 - **Актуальная рабочая ветка:** `arena/b3cf3be5-budget` (в `main` ничего не вливается; автодеплой работает с любой ветки `arena/**`).
 - **Домен:** `https://tanyavanya.ru` (оба пользователя созданы, приложение проверено и работает на Samsung Galaxy A55 и iPhone 11).
 - **Последняя проверенная сборка:**
-  - Начальный JS-бандл: **191,97 КБ gzip** (`index` 161,87 + `react` 15,67 + `query` 14,43; `<= 200 КБ` лимит), CSS: **7,67 КБ gzip**, Service Worker (`sw.js`): **6,14 КБ gzip**.
-  - Ленивые чанки: `AnalyticsPage` (Chart.js + мини-Wrapped) **65,00 КБ**, `TogetherPage` (включая «Идеи для свиданий», свайпы и 47 пресетов) **25,44 КБ**, `FaqPage` **4,29 КБ**, `GamesPage` **1,13 КБ**, `BattleshipGame` **15,85 КБ**, `WordleGame` **7,70 КБ**, `GomokuGame` **3,90 КБ**, `QuizGame` **7,63 КБ** gzip.
-  - Автотесты: **66/66 Vitest** (`@budget/shared` 20, `@budget/web` 2, `@budget/api` 44) + **6/6 Playwright E2E** (`iphone-11` WebKit `414×896`, `android-a55` Chromium `412×915` + `360/390/414 px`, `desktop` Chromium `1280×720`) + **0 уязвимостей** в `pnpm audit --prod`.
+  - Начальный JS-бандл: **194,09 КБ gzip** (`index` 163,99 + `react` 15,67 + `query` 14,43; `<= 200 КБ` лимит), CSS: **7,67 КБ gzip**, Service Worker (`sw.js`): **6,16 КБ gzip**.
+  - Ленивые чанки: `AnalyticsPage` (Chart.js + мини-Wrapped) **65,00 КБ**, `TogetherPage` (включая «Идеи для свиданий», свайпы и 47 пресетов) **25,44 КБ**, `FaqPage` **4,29 КБ**, `GamesPage` **1,13 КБ**, `BattleshipGame` **15,85 КБ**, `WordleGame` **7,70 КБ**, `GomokuGame` **3,91 КБ**, `QuizGame` **7,63 КБ** gzip.
+  - Автотесты: **70/70 Vitest** (`@budget/shared` 20, `@budget/web` 6, `@budget/api` 44) + **6/6 Playwright E2E** (`iphone-11` WebKit `414×896`, `android-a55` Chromium `412×915` + `360/390/414 px`, `desktop` Chromium `1280×720`) + **0 уязвимостей** в `pnpm audit --prod`.
 
 ### Реализованные модули
 
