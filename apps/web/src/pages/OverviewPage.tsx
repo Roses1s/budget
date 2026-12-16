@@ -1,12 +1,20 @@
-import { formatMoney, type AccountDto, type TransactionDto } from '@budget/shared';
+import {
+  computeImportantDateMetrics,
+  formatMoney,
+  pluralizeRuDays,
+  type AccountDto,
+  type TransactionDto,
+} from '@budget/shared';
 import {
   ArrowDownLeft,
   ArrowLeftRight,
   ArrowUpRight,
+  CalendarHeart,
   Check,
   ChevronDown,
   ChevronRight,
   Lock,
+  PieChart,
   Plus,
   Wallet,
 } from 'lucide-react';
@@ -15,7 +23,8 @@ import { Link } from 'react-router-dom';
 import { AdaptiveOverlay } from '../components/AdaptiveOverlay';
 import { useOverviewQuery } from '../hooks/useBudgetData';
 import { useLayoutMode } from '../hooks/useLayoutMode';
-import { formatRuMonthTitle, formatRuShortDate } from '../lib/date';
+import { useTogetherQuery } from '../hooks/useTogether';
+import { formatRuMonthTitle, formatRuShortDate, todayIso } from '../lib/date';
 import { triggerHaptic } from '../lib/haptics';
 import { ACCOUNT_TYPE_ICONS, ACCOUNT_TYPE_LABELS, CategoryIcon } from '../lib/icons';
 import { usePreferencesStore } from '../store/preferences';
@@ -33,6 +42,23 @@ export function OverviewPage({ onEditTransaction, onQuickAdd }: OverviewPageProp
   const [pickerOpen, setPickerOpen] = useState(false);
 
   const overview = useOverviewQuery(undefined, overviewAccountId);
+  const togetherQuery = useTogetherQuery();
+
+  const upcomingDate = useMemo(() => {
+    const dates = togetherQuery.data?.dates ?? [];
+    if (dates.length === 0) return null;
+    const today = todayIso();
+    let best: { id: string; title: string; daysLeft: number } | null = null;
+    for (const d of dates) {
+      const m = computeImportantDateMetrics(d.date, d.kind, d.repeatYearly, today);
+      const daysLeft = d.kind === 'since' ? m.nextAnniversaryInDays : m.daysDelta;
+      if (daysLeft === null || daysLeft < 0 || daysLeft > 14) continue;
+      if (!best || daysLeft < best.daysLeft) {
+        best = { id: d.id, title: d.title, daysLeft };
+      }
+    }
+    return best;
+  }, [togetherQuery.data?.dates]);
 
   // If a previously saved account was archived or deleted, silently reset back to "Общий баланс"
   useEffect(() => {
@@ -222,6 +248,90 @@ export function OverviewPage({ onEditTransaction, onQuickAdd }: OverviewPageProp
           </section>
         </div>
       </div>
+
+      {/* Compact monthly budget progress strip (only when budgets are set & viewing total balance) */}
+      {!selectedAccount && data.budgetSummary && data.budgetSummary.totalLimit > 0
+        ? (() => {
+            const { totalLimit, totalSpent, overCount } = data.budgetSummary;
+            const pct = Math.round((totalSpent / totalLimit) * 100);
+            const status =
+              totalSpent > totalLimit
+                ? 'over'
+                : totalSpent * 100 >= totalLimit * 80
+                  ? 'warning'
+                  : 'ok';
+            const barClass =
+              status === 'over' ? 'bg-expense' : status === 'warning' ? 'bg-warning' : 'bg-income';
+            const pillClass =
+              status === 'over'
+                ? 'bg-expense-soft text-expense'
+                : status === 'warning'
+                  ? 'bg-warning-soft text-warning'
+                  : 'bg-income-soft text-income';
+
+            return (
+              <Link
+                to="/budget"
+                onClick={() => triggerHaptic(6)}
+                className="no-select block rounded-card border border-border bg-surface px-4 py-3 transition-colors hover:border-accent"
+              >
+                <div className="flex items-center justify-between gap-2 text-xs">
+                  <span className="inline-flex min-w-0 items-center gap-1.5 font-medium text-text">
+                    <PieChart className="h-3.5 w-3.5 shrink-0 text-accent" />
+                    <span className="truncate">Бюджет · {monthLabel}</span>
+                  </span>
+                  <div className="flex shrink-0 items-center gap-2 tabular-nums">
+                    <span className="text-text-secondary">
+                      {formatMoney(totalSpent, { hideZeroKopecks: true })} из{' '}
+                      {formatMoney(totalLimit, { hideZeroKopecks: true })}
+                    </span>
+                    <span
+                      className={`rounded-full px-1.5 py-0.5 text-[10px] font-semibold ${pillClass}`}
+                    >
+                      {pct}%
+                    </span>
+                  </div>
+                </div>
+                <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-surface-subtle">
+                  <div
+                    className={`h-full rounded-full transition-all ${barClass}`}
+                    style={{ width: `${Math.min(100, pct)}%` }}
+                  />
+                </div>
+                {overCount > 0 ? (
+                  <div className="mt-1.5 text-[11px] font-medium text-expense">
+                    Превышен лимит по {overCount} {overCount === 1 ? 'категории' : 'категориям'}
+                  </div>
+                ) : null}
+              </Link>
+            );
+          })()
+        : null}
+
+      {/* Upcoming important date reminder within 14 days (uses already-cached Together query) */}
+      {upcomingDate ? (
+        <Link
+          to="/together?tab=dates"
+          onClick={() => triggerHaptic(6)}
+          className="no-select flex items-center justify-between gap-3 rounded-card border border-accent/35 bg-accent-soft/50 px-4 py-2.5 text-xs transition-colors hover:bg-accent-soft/70"
+        >
+          <span className="inline-flex min-w-0 items-center gap-2 text-text">
+            <CalendarHeart className="h-4 w-4 shrink-0 text-accent" />
+            <span className="truncate">
+              <strong className="font-semibold text-accent">
+                {upcomingDate.daysLeft === 0
+                  ? 'Сегодня'
+                  : upcomingDate.daysLeft === 1
+                    ? 'Завтра'
+                    : `Через ${upcomingDate.daysLeft} ${pluralizeRuDays(upcomingDate.daysLeft)}`}
+                :
+              </strong>{' '}
+              {upcomingDate.title}
+            </span>
+          </span>
+          <ChevronRight className="h-4 w-4 shrink-0 text-accent" />
+        </Link>
+      ) : null}
 
       {/* Recent transactions card */}
       <section className="rounded-card border border-border bg-surface p-4">

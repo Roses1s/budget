@@ -22,20 +22,26 @@ import { useTogetherQuery } from './hooks/useTogether';
 import { initAppUpdateWatcher, reportServerVersion } from './lib/appUpdate';
 import { DesktopShell } from './layouts/DesktopShell';
 import { MobileShell } from './layouts/MobileShell';
-import { AccountsPage } from './pages/AccountsPage';
-import { BudgetPage } from './pages/BudgetPage';
-import { CategoriesPage } from './pages/CategoriesPage';
-import { GoalsPage } from './pages/GoalsPage';
 import { LoginPage } from './pages/LoginPage';
-import { MorePage } from './pages/MorePage';
 import { OverviewPage } from './pages/OverviewPage';
 import { TransactionsPage } from './pages/TransactionsPage';
 import { applyThemeToDom, usePreferencesStore } from './store/preferences';
 
-// Lazy-load AnalyticsPage (Chart.js), GamesPage, TogetherPage, and FaqPage so initial JS stays well under 200 KB gzip
+// Keep Home (OverviewPage) & TransactionsPage eager; lazy-load secondary screens so initial JS stays super lean
+const AccountsPage = lazy(() =>
+  import('./pages/AccountsPage').then((m) => ({ default: m.AccountsPage })),
+);
 const AnalyticsPage = lazy(() => import('./pages/AnalyticsPage'));
+const BudgetPage = lazy(() =>
+  import('./pages/BudgetPage').then((m) => ({ default: m.BudgetPage })),
+);
+const CategoriesPage = lazy(() =>
+  import('./pages/CategoriesPage').then((m) => ({ default: m.CategoriesPage })),
+);
 const FaqPage = lazy(() => import('./pages/FaqPage'));
 const GamesPage = lazy(() => import('./pages/GamesPage'));
+const GoalsPage = lazy(() => import('./pages/GoalsPage').then((m) => ({ default: m.GoalsPage })));
+const MorePage = lazy(() => import('./pages/MorePage').then((m) => ({ default: m.MorePage })));
 const TogetherPage = lazy(() => import('./pages/TogetherPage'));
 
 function LazyFallback() {
@@ -295,13 +301,38 @@ export function App() {
         path="/transactions"
         element={<TransactionsPage onEditTransaction={openEditTransaction} />}
       />
-      <Route path="/accounts" element={<AccountsPage />} />
-      <Route path="/categories" element={<CategoriesPage />} />
+      <Route
+        path="/accounts"
+        element={
+          <Suspense fallback={<LazyFallback />}>
+            <AccountsPage />
+          </Suspense>
+        }
+      />
+      <Route
+        path="/categories"
+        element={
+          <Suspense fallback={<LazyFallback />}>
+            <CategoriesPage />
+          </Suspense>
+        }
+      />
       <Route
         path="/budget"
-        element={<BudgetPage onRecordPurchaseExpense={openExpenseWithDraft} />}
+        element={
+          <Suspense fallback={<LazyFallback />}>
+            <BudgetPage onRecordPurchaseExpense={openExpenseWithDraft} />
+          </Suspense>
+        }
       />
-      <Route path="/goals" element={<GoalsPage />} />
+      <Route
+        path="/goals"
+        element={
+          <Suspense fallback={<LazyFallback />}>
+            <GoalsPage />
+          </Suspense>
+        }
+      />
       <Route
         path="/analytics"
         element={
@@ -345,7 +376,14 @@ export function App() {
           </Suspense>
         }
       />
-      <Route path="/more" element={<MorePage />} />
+      <Route
+        path="/more"
+        element={
+          <Suspense fallback={<LazyFallback />}>
+            <MorePage />
+          </Suspense>
+        }
+      />
       <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>
   );
@@ -420,8 +458,8 @@ export function App() {
                 const targetMatchId = turnToast.matchId;
                 setTurnToast(null);
                 navigate(
-                  targetGameId === 'battleship'
-                    ? `/games/battleship?match=${targetMatchId}`
+                  targetGameId === 'battleship' || targetGameId === 'uno'
+                    ? `/games/${targetGameId}?match=${targetMatchId}`
                     : `/games/${targetGameId}`,
                 );
               }}

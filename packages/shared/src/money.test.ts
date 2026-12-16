@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { formatMoney, parseMoneyToKopecks } from './money.js';
+import { formatMoney, parseMoneyExpressionToKopecks, parseMoneyToKopecks } from './money.js';
 
 describe('money utilities', () => {
   it('formats integer kopecks in ru-RU without float errors', () => {
@@ -20,5 +20,23 @@ describe('money utilities', () => {
     expect(parseMoneyToKopecks('-10')).toBeNull();
     expect(parseMoneyToKopecks('')).toBeNull();
     expect(parseMoneyToKopecks('abc')).toBeNull();
+  });
+
+  it('evaluates receipt +/- expressions strictly in integer kopecks', () => {
+    expect(parseMoneyExpressionToKopecks('350')).toEqual({ kopecks: 35000, isExpression: false });
+    expect(parseMoneyExpressionToKopecks('350+420')).toEqual({
+      kopecks: 77000,
+      isExpression: true,
+    });
+    expect(parseMoneyExpressionToKopecks('1 200,50 − 150.25 + 9,75')).toEqual({
+      kopecks: 106000,
+      isExpression: true,
+    });
+    expect(parseMoneyExpressionToKopecks('0,1+0,2')).toEqual({ kopecks: 30, isExpression: true });
+    expect(parseMoneyExpressionToKopecks('350+')).toBeNull();
+    expect(parseMoneyExpressionToKopecks('100-150')).toBeNull();
+    expect(parseMoneyExpressionToKopecks('100-100')).toBeNull();
+    expect(parseMoneyExpressionToKopecks('+100')).toBeNull();
+    expect(parseMoneyExpressionToKopecks('100++50')).toBeNull();
   });
 });

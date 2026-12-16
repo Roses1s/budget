@@ -3,6 +3,7 @@ import {
   listTransactionsQuerySchema,
   updateTransactionSchema,
   type CreateTransactionInput,
+  type OverviewBudgetSummaryDto,
   type OverviewResponse,
   type TransactionDto,
   type TransactionsListResponse,
@@ -14,6 +15,7 @@ import { z } from 'zod';
 import { type AppDb } from '../db/index.js';
 import {
   accounts,
+  budgets,
   categories,
   transactions,
   users,
@@ -255,8 +257,12 @@ export function registerTransactionRoutes(
 
     const whereClause = and(...conditions);
 
-    const totalRow = db
-      .select({ total: sql<number>`COUNT(*)` })
+    const summaryRow = db
+      .select({
+        total: sql<number>`COUNT(*)`,
+        income: sql<number>`COALESCE(SUM(CASE WHEN ${transactions.type} = 'income' THEN ${transactions.amount} ELSE 0 END), 0)`,
+        expense: sql<number>`COALESCE(SUM(CASE WHEN ${transactions.type} = 'expense' THEN ${transactions.amount} ELSE 0 END), 0)`,
+      })
       .from(transactions)
       .innerJoin(fromAcc, eq(transactions.accountId, fromAcc.id))
       .leftJoin(toAcc, eq(transactions.toAccountId, toAcc.id))
@@ -264,7 +270,9 @@ export function registerTransactionRoutes(
       .where(whereClause)
       .get();
 
-    const total = Number(totalRow?.total ?? 0);
+    const total = Number(summaryRow?.total ?? 0);
+    const summaryIncome = Number(summaryRow?.income ?? 0);
+    const summaryExpense = Number(summaryRow?.expense ?? 0);
 
     const rows = db
       .select({
@@ -317,6 +325,11 @@ export function registerTransactionRoutes(
       limit: query.limit,
       offset: query.offset,
       hasMore: query.offset + items.length < total,
+      summary: {
+        income: summaryIncome,
+        expense: summaryExpense,
+        net: summaryIncome - summaryExpense,
+      },
     };
     return response;
   });
@@ -635,6 +648,54 @@ export function registerTransactionRoutes(
       updatedAt: row.tx.updatedAt,
     }));
 
+    // Compute monthly budget progress summary (matching /api/budgets privacy rules)
+    const budgetRows = db
+      .select({
+        categoryId: budgets.categoryId,
+        limitAmount: budgets.limitAmount,
+      })
+      .from(budgets)
+      .where(eq(budgets.month, month))
+      .all();
+
+    let budgetSummary: OverviewBudgetSummaryDto | null = null;
+    if (budgetRows.length > 0) {
+      const spentRows = db
+        .select({
+          categoryId: transactions.categoryId,
+          spent: sql<number>`COALESCE(SUM(${transactions.amount}), 0)`,
+        })
+        .from(transactions)
+        .innerJoin(fromAcc, eq(transactions.accountId, fromAcc.id))
+        .where(
+          and(
+            eq(transactions.type, 'expense'),
+            gte(transactions.date, from),
+            lte(transactions.date, to),
+            or(eq(fromAcc.isPersonal, false), eq(fromAcc.ownerId, userId)),
+          ),
+        )
+        .groupBy(transactions.categoryId)
+        .all();
+
+      const spentMap = new Map<string, number>();
+      for (const row of spentRows) {
+        if (row.categoryId) spentMap.set(row.categoryId, Number(row.spent));
+      }
+
+      let totalLimit = 0;
+      let totalSpent = 0;
+      let overCount = 0;
+      for (const b of budgetRows) {
+        const spent = spentMap.get(b.categoryId) ?? 0;
+        totalLimit += b.limitAmount;
+        totalSpent += spent;
+        if (spent > b.limitAmount) overCount += 1;
+      }
+
+      budgetSummary = { totalLimit, totalSpent, overCount };
+    }
+
     const response: OverviewResponse = {
       month,
       selectedAccountId,
@@ -643,6 +704,7 @@ export function registerTransactionRoutes(
       personalBalance,
       monthIncome,
       monthExpense,
+      budgetSummary,
       accounts: visibleAccounts.map(toAccountDto),
       recentTransactions,
     };

@@ -123,17 +123,25 @@ export function TransactionsPage({ onEditTransaction }: TransactionsPageProps) {
   const txQuery = useInfiniteTransactionsQuery(filters);
   const allItems = useMemo(() => txQuery.data?.pages.flatMap((p) => p.items) ?? [], [txQuery.data]);
   const totalCount = txQuery.data?.pages[0]?.total ?? 0;
+  const summary = txQuery.data?.pages[0]?.summary ?? null;
 
-  // Group by date for dense mobile Zen-money list
+  // Group by date for dense mobile Zen-money list with per-day totals
   const groupedByDate = useMemo(() => {
-    const groups: Array<{ date: string; items: TransactionDto[] }> = [];
+    const groups: Array<{
+      date: string;
+      items: TransactionDto[];
+      dayExpense: number;
+      dayIncome: number;
+    }> = [];
     for (const item of allItems) {
-      const last = groups[groups.length - 1];
-      if (last && last.date === item.date) {
-        last.items.push(item);
-      } else {
-        groups.push({ date: item.date, items: [item] });
+      let group = groups[groups.length - 1];
+      if (!group || group.date !== item.date) {
+        group = { date: item.date, items: [], dayExpense: 0, dayIncome: 0 };
+        groups.push(group);
       }
+      group.items.push(item);
+      if (item.type === 'expense') group.dayExpense += item.amount;
+      else if (item.type === 'income') group.dayIncome += item.amount;
     }
     return groups;
   }, [allItems]);
@@ -357,6 +365,39 @@ export function TransactionsPage({ onEditTransaction }: TransactionsPageProps) {
           </section>
         )}
 
+        {/* Filtered summary strip (calculated across entire filtered query, not just page 1) */}
+        {summary && totalCount > 0 && (summary.income > 0 || summary.expense > 0) ? (
+          <section
+            aria-label="Итоги по выборке"
+            className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1.5 rounded-card border border-border bg-surface px-3.5 py-2.5 text-xs"
+          >
+            <span className="text-text-muted">
+              Найдено:{' '}
+              <strong className="tabular-nums font-semibold text-text">{totalCount}</strong>
+            </span>
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 tabular-nums">
+              {summary.income > 0 ? (
+                <span className="font-semibold text-income">
+                  {formatMoney(summary.income, { showSign: true, hideZeroKopecks: true })}
+                </span>
+              ) : null}
+              {summary.expense > 0 ? (
+                <span className="font-semibold text-expense">
+                  {formatMoney(-summary.expense, { hideZeroKopecks: true })}
+                </span>
+              ) : null}
+              {summary.income > 0 && summary.expense > 0 ? (
+                <span className="border-l border-border pl-3 font-semibold text-text">
+                  Итог:{' '}
+                  <span className={summary.net >= 0 ? 'text-income' : 'text-expense'}>
+                    {formatMoney(summary.net, { showSign: true, hideZeroKopecks: true })}
+                  </span>
+                </span>
+              ) : null}
+            </div>
+          </section>
+        ) : null}
+
         {/* Loading / Empty / Content */}
         {txQuery.isLoading ? (
           <div className="space-y-2.5">
@@ -382,8 +423,20 @@ export function TransactionsPage({ onEditTransaction }: TransactionsPageProps) {
                 key={group.date}
                 className="overflow-hidden rounded-card border border-border bg-surface"
               >
-                <div className="border-b border-border bg-surface-subtle px-3.5 py-1.5 text-[11px] font-semibold uppercase tracking-wide text-text-muted">
-                  {formatRuDateHeading(group.date)}
+                <div className="flex items-center justify-between gap-2 border-b border-border bg-surface-subtle px-3.5 py-1.5 text-[11px] font-semibold uppercase tracking-wide text-text-muted">
+                  <span>{formatRuDateHeading(group.date)}</span>
+                  <span className="flex items-center gap-2 normal-case tabular-nums">
+                    {group.dayIncome > 0 ? (
+                      <span className="text-income">
+                        {formatMoney(group.dayIncome, { showSign: true, hideZeroKopecks: true })}
+                      </span>
+                    ) : null}
+                    {group.dayExpense > 0 ? (
+                      <span className="text-text-secondary">
+                        {formatMoney(-group.dayExpense, { hideZeroKopecks: true })}
+                      </span>
+                    ) : null}
+                  </span>
                 </div>
                 <div className="divide-y divide-border">
                   {group.items.map((tx) => {

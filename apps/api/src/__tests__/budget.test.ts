@@ -323,7 +323,7 @@ describe('Accounts, Privacy (Personal/Shared), Categories, Transactions & Transf
         expect(res.statusCode).toBe(201);
       }
 
-      // Page 1: 50 items, hasMore = true
+      // Page 1: 50 items, hasMore = true — summary covers ALL 55 filtered rows (not just page 1!)
       const p1 = (
         await h.app.inject({
           method: 'GET',
@@ -334,6 +334,9 @@ describe('Accounts, Privacy (Personal/Shared), Categories, Transactions & Transf
       expect(p1.total).toBe(55);
       expect(p1.items).toHaveLength(50);
       expect(p1.hasMore).toBe(true);
+      expect(p1.summary.income).toBe(0);
+      expect(p1.summary.expense).toBe(((55 * 56) / 2) * 1000);
+      expect(p1.summary.net).toBe(-p1.summary.expense);
 
       // Page 2: 5 items, hasMore = false
       const p2 = (
@@ -356,6 +359,7 @@ describe('Accounts, Privacy (Personal/Shared), Categories, Transactions & Transf
       ).json<TransactionsListResponse>();
       expect(searchRes.total).toBe(1);
       expect(searchRes.items[0]?.categoryId).toBe(customCatId);
+      expect(searchRes.summary.expense).toBe(55 * 1000);
 
       // Filter by date range + category
       const filtered = (
@@ -582,6 +586,13 @@ describe('Accounts, Privacy (Personal/Shared), Categories, Transactions & Transf
       ]);
 
       // 2) Decision 1A: Tanya passing Vanya's personal accountId falls back to null and NEVER leaks personal data
+      await h.app.inject({
+        method: 'PUT',
+        url: '/api/budgets',
+        headers: { cookie: vanyaCookie },
+        payload: { month: '2026-12', categoryId: 'cat_exp_groceries', limitAmount: 15_000 },
+      });
+
       const tanyaAttempt = await h.app.inject({
         method: 'GET',
         url: `/api/overview?month=2026-12&accountId=${vanyaPersonal.id}`,
@@ -592,6 +603,11 @@ describe('Accounts, Privacy (Personal/Shared), Categories, Transactions & Transf
       expect(tanyaOverview.selectedAccountId).toBeNull();
       expect(tanyaAttempt.body).not.toContain('Тайный подарок');
       expect(tanyaOverview.monthExpense).toBe(17_000); // only shared cardA (10k) + cardB (7k)
+      expect(tanyaOverview.budgetSummary).toEqual({
+        totalLimit: 15_000,
+        totalSpent: 17_000,
+        overCount: 1,
+      });
 
       // 3) Archiving cardA causes graceful fallback to selectedAccountId: null
       await h.app.inject({

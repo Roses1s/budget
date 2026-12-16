@@ -2,13 +2,13 @@
 
 ## Сейчас
 
-- **Статус:** стабильный релиз в продакшене (`v1.16.0`, `/api/health` → `{"status":"ok","version":"1.16.0","stage":"mvp"}`).
+- **Статус:** стабильный релиз в продакшене (`v1.17.0`, `/api/health` → `{"status":"ok","version":"1.17.0","stage":"mvp"}`).
 - **Актуальная рабочая ветка:** `arena/b3cf3be5-budget` (в `main` ничего не вливается; автодеплой работает с любой ветки `arena/**`).
 - **Домен:** `https://tanyavanya.ru` (оба пользователя созданы, приложение проверено и работает на Samsung Galaxy A55 и iPhone 11).
 - **Последняя проверенная сборка:**
-  - Начальный JS-бандл: **194,11 КБ gzip** (`index` 164,01 + `react` 15,67 + `query` 14,43; `<= 200 КБ` лимит), CSS: **8,96 КБ gzip**, Service Worker (`sw.js`): **6,16 КБ gzip**.
-  - Ленивые чанки: `AnalyticsPage` (Chart.js + мини-Wrapped) **65,00 КБ**, `TogetherPage` (включая «Идеи для свиданий», свайпы и 47 пресетов) **25,32 КБ**, `FaqPage` **4,29 КБ**, `GamesPage` **1,13 КБ**, `BattleshipGame` **18,97 КБ**, `UnoGame` **15,67 КБ**, `WordleGame` **7,69 КБ**, `GomokuGame` **3,91 КБ**, `QuizGame` **7,63 КБ** gzip.
-  - Автотесты: **81/81 Vitest** (`@budget/shared` 27, `@budget/web` 6, `@budget/api` 48) + **6/6 Playwright E2E** (`iphone-11` WebKit `414×896`, `android-a55` Chromium `412×915` + `360/390/414 px`, `desktop` Chromium `1280×720`) + **0 уязвимостей** в `pnpm audit --prod`.
+  - Начальный JS-бандл: **172,47 КБ gzip** (`index` 142,37 + `react` 15,67 + `query` 14,43; `<= 200 КБ` лимит), CSS: **9,00 КБ gzip**, Service Worker (`sw.js`): **6,16 КБ gzip**.
+  - Ленивые чанки: `AnalyticsPage` (Chart.js + мини-Wrapped) **65,05 КБ**, `TogetherPage` (включая «Идеи для свиданий», свайпы и 47 пресетов) **23,22 КБ**, `MorePage` **10,87 КБ**, `BudgetPage` **10,01 КБ**, `GoalsPage` **5,17 КБ**, `FaqPage` **4,68 КБ**, `AccountsPage` **3,07 КБ**, `CategoriesPage` **2,60 КБ**, `GamesPage` **1,13 КБ**, `BattleshipGame` **19,02 КБ**, `UnoGame` **15,74 КБ**, `WordleGame` **7,72 КБ**, `QuizGame` **7,66 КБ**, `GomokuGame` **3,92 КБ** gzip.
+  - Автотесты: **82/82 Vitest** (`@budget/shared` 28, `@budget/web` 6, `@budget/api` 48) + **6/6 Playwright E2E** (`iphone-11` WebKit `414×896`, `android-a55` Chromium `412×915` + `360/390/414 px` вкл. УНО 2.0, `desktop` Chromium `1280×720`) + **0 уязвимостей** в `pnpm audit --prod`.
 
 ### Реализованные модули
 

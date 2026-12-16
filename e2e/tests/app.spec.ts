@@ -269,12 +269,26 @@ test.describe('Tanya & Vanya PWA — End-to-End', () => {
     await expect(page.getByText(buyTitle)).toBeVisible();
     await assertNoHorizontalOverflow(page);
 
-    // 10. Wave 4 Mini-Games: Wordle («5 букв»), Gomoku («5 в ряд»), Couple Quiz
+    // 10. Mini-Games: UNO 2.0, Wordle («5 букв»), Gomoku («5 в ряд»), Couple Quiz
     await page.goto('/games');
+    await expect(page.getByText('УНО', { exact: true })).toBeVisible();
     await expect(page.getByText('5 букв')).toBeVisible();
     await expect(page.getByText('5 в ряд')).toBeVisible();
     await expect(page.getByText('Как хорошо ты меня знаешь')).toBeVisible();
     await assertNoHorizontalOverflow(page);
+
+    // UNO 2.0 vs bot + mobile 360/414px layout check
+    await page.goto('/games/uno');
+    await page.getByRole('button', { name: /Бот · лёгкий/i }).click();
+    await expect(page.getByText('Ваши карты')).toBeVisible();
+    await assertNoHorizontalOverflow(page);
+    if (isMobile) {
+      for (const width of [360, 414]) {
+        await page.setViewportSize({ width, height: 844 });
+        await expect(page.getByText('Ваши карты')).toBeVisible();
+        await assertNoHorizontalOverflow(page);
+      }
+    }
 
     // Wordle daily word
     await page.goto('/games/wordle');

@@ -1,10 +1,10 @@
 import {
   formatMoney,
-  parseMoneyToKopecks,
+  parseMoneyExpressionToKopecks,
   type TransactionDto,
   type TransactionType,
 } from '@budget/shared';
-import { Lock, Trash2 } from 'lucide-react';
+import { Copy, Lock, Trash2 } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useMeQuery } from '../hooks/useAuth';
 import {
@@ -85,8 +85,10 @@ export function TransactionFormOverlay({
   const [categoryId, setCategoryId] = useState('');
   const [userId, setUserId] = useState('');
   const [comment, setComment] = useState('');
+  const [isDuplicating, setIsDuplicating] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
+  const amountInputRef = useRef<HTMLInputElement | null>(null);
 
   const accountsRef = useRef(accounts);
   const categoriesRef = useRef(allCategories);
@@ -132,6 +134,7 @@ export function TransactionFormOverlay({
     wasOpenRef.current = true;
     lastTxIdRef.current = txId;
 
+    setIsDuplicating(false);
     setError(null);
     setConfirmDeleteOpen(false);
 
@@ -200,9 +203,22 @@ export function TransactionFormOverlay({
     }
   }, [open, type, compatibleTargetAccounts, toAccountId]);
 
-  const parsedKopecks = parseMoneyToKopecks(amountRaw);
+  const effectiveEdit = Boolean(transaction) && !isDuplicating;
+  const parsedExpr = parseMoneyExpressionToKopecks(amountRaw);
+  const parsedKopecks = parsedExpr?.kopecks ?? null;
   const isValidAmount = parsedKopecks !== null && parsedKopecks > 0;
   const isBusy = createMut.isPending || updateMut.isPending || deleteMut.isPending;
+
+  const appendCalcOp = (op: '+' | '-') => {
+    triggerHaptic(6);
+    setAmountRaw((prev) => {
+      const trimmed = prev.trim();
+      if (!trimmed) return prev;
+      if (/[+-]$/.test(trimmed)) return `${trimmed.slice(0, -1)}${op}`;
+      return `${trimmed}${op}`;
+    });
+    requestAnimationFrame(() => amountInputRef.current?.focus());
+  };
 
   const canSubmit =
     !isBusy &&
@@ -236,7 +252,7 @@ export function TransactionFormOverlay({
     };
 
     try {
-      if (transaction) {
+      if (effectiveEdit && transaction) {
         await updateMut.mutateAsync({ id: transaction.id, data: payload });
       } else {
         await createMut.mutateAsync(payload);
@@ -246,6 +262,13 @@ export function TransactionFormOverlay({
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Не удалось сохранить операцию');
     }
+  };
+
+  const handleDuplicateToday = () => {
+    triggerHaptic(8);
+    setIsDuplicating(true);
+    setDate(todayIso());
+    setError(null);
   };
 
   const handleDelete = async () => {
@@ -267,7 +290,13 @@ export function TransactionFormOverlay({
       <AdaptiveOverlay
         open={open}
         onOpenChange={onOpenChange}
-        title={isEdit ? 'Редактировать операцию' : 'Новая операция'}
+        title={
+          effectiveEdit
+            ? 'Редактировать операцию'
+            : isDuplicating
+              ? 'Повтор операции'
+              : 'Новая операция'
+        }
         footer={
           <button
             type="submit"
@@ -278,7 +307,7 @@ export function TransactionFormOverlay({
             {isBusy
               ? 'Сохранение...'
               : isValidAmount && parsedKopecks !== null
-                ? `${isEdit ? 'Обновить' : 'Сохранить'} · ${formatMoney(parsedKopecks)}`
+                ? `${effectiveEdit ? 'Обновить' : 'Сохранить'} · ${formatMoney(parsedKopecks)}`
                 : 'Введите сумму'}
           </button>
         }
@@ -320,21 +349,61 @@ export function TransactionFormOverlay({
               })}
             </div>
 
-            {/* Amount */}
+            {/* Amount with +/- receipt mini-calculator */}
             <div>
-              <label htmlFor="tx-amount" className="block text-xs font-medium text-text-secondary">
-                Сумма (₽)
-              </label>
-              <input
-                id="tx-amount"
-                type="text"
-                inputMode="decimal"
-                autoComplete="off"
-                placeholder="0,00"
-                value={amountRaw}
-                onChange={(e) => setAmountRaw(e.target.value)}
-                className="tabular-nums mt-1.5 w-full rounded-xl border border-border bg-bg px-3.5 py-3 text-xl font-semibold text-text outline-none focus:border-accent"
-              />
+              <div className="flex items-center justify-between gap-2">
+                <label
+                  htmlFor="tx-amount"
+                  className="block text-xs font-medium text-text-secondary"
+                >
+                  Сумма (₽)
+                </label>
+                {parsedExpr?.isExpression ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      triggerHaptic(6);
+                      setAmountRaw(kopecksToInputString(parsedExpr.kopecks));
+                    }}
+                    className="no-select rounded-md bg-income-soft px-2 py-0.5 text-xs font-semibold tabular-nums text-income"
+                  >
+                    = {formatMoney(parsedExpr.kopecks)}
+                  </button>
+                ) : null}
+              </div>
+              <div className="mt-1.5 flex items-center gap-1.5">
+                <input
+                  ref={amountInputRef}
+                  id="tx-amount"
+                  type="text"
+                  inputMode="decimal"
+                  autoComplete="off"
+                  placeholder="0,00 или 350+420"
+                  value={amountRaw}
+                  onChange={(e) => setAmountRaw(e.target.value)}
+                  className="tabular-nums min-w-0 flex-1 rounded-xl border border-border bg-bg px-3.5 py-3 text-xl font-semibold text-text outline-none focus:border-accent"
+                />
+                <button
+                  type="button"
+                  aria-label="Прибавить сумму"
+                  title="Прибавить (+)"
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => appendCalcOp('+')}
+                  className="no-select flex h-[54px] w-11 shrink-0 items-center justify-center rounded-xl border border-border bg-surface text-lg font-semibold text-text-secondary transition-colors hover:border-accent hover:text-text active:bg-surface-subtle"
+                >
+                  +
+                </button>
+                <button
+                  type="button"
+                  aria-label="Вычесть сумму"
+                  title="Вычесть (−)"
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => appendCalcOp('-')}
+                  className="no-select flex h-[54px] w-11 shrink-0 items-center justify-center rounded-xl border border-border bg-surface text-lg font-semibold text-text-secondary transition-colors hover:border-accent hover:text-text active:bg-surface-subtle"
+                >
+                  −
+                </button>
+              </div>
             </div>
 
             {/* Account (from) */}
@@ -505,16 +574,27 @@ export function TransactionFormOverlay({
               </div>
             ) : null}
 
-            {isEdit ? (
-              <button
-                type="button"
-                disabled={isBusy}
-                onClick={() => setConfirmDeleteOpen(true)}
-                className="no-select flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl border border-border bg-surface text-xs font-medium text-expense active:bg-expense-soft"
-              >
-                <Trash2 className="h-4 w-4" />
-                Удалить операцию
-              </button>
+            {effectiveEdit ? (
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  disabled={isBusy}
+                  onClick={handleDuplicateToday}
+                  className="no-select flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl border border-border bg-surface px-3 text-xs font-medium text-text hover:bg-surface-subtle active:bg-surface-subtle"
+                >
+                  <Copy className="h-3.5 w-3.5 text-accent" />
+                  <span>Повторить сегодня</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={isBusy}
+                  onClick={() => setConfirmDeleteOpen(true)}
+                  className="no-select flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl border border-border bg-surface px-3 text-xs font-medium text-expense active:bg-expense-soft"
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                  <span>Удалить</span>
+                </button>
+              </div>
             ) : null}
           </form>
         )}

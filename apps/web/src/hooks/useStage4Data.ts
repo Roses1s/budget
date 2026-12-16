@@ -36,6 +36,7 @@ export function useUpsertBudgetMutation() {
       ),
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: ['budgets'] });
+      void qc.invalidateQueries({ queryKey: ['overview'] });
     },
   });
 }
@@ -49,6 +50,7 @@ export function useDeleteBudgetMutation() {
       }),
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: ['budgets'] });
+      void qc.invalidateQueries({ queryKey: ['overview'] });
     },
   });
 }
@@ -63,6 +65,7 @@ export function useCopyPreviousBudgetsMutation() {
       }),
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: ['budgets'] });
+      void qc.invalidateQueries({ queryKey: ['overview'] });
     },
   });
 }

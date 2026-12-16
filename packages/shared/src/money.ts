@@ -63,5 +63,52 @@ export function parseMoneyToKopecks(raw: string): number | null {
   return total;
 }
 
+export interface ParsedMoneyExpression {
+  kopecks: number;
+  isExpression: boolean;
+}
+
+/**
+ * Parses either a single monetary string ("1 234,56") or a simple +/- receipt expression
+ * ("350+420", "1200,50 - 150 + 25") strictly in integer kopecks (no floating-point rounding).
+ * Returns null if syntax is invalid, empty, or the resulting total is <= 0.
+ */
+export function parseMoneyExpressionToKopecks(raw: string): ParsedMoneyExpression | null {
+  const cleaned = raw
+    .replace(/[\s\u00A0\u202F₽]/g, '')
+    .replace(/[−–—]/g, '-')
+    .trim();
+  if (!cleaned) return null;
+
+  // Fast path: plain number
+  if (!/[+-]/.test(cleaned)) {
+    const kopecks = parseMoneyToKopecks(cleaned);
+    if (kopecks === null || kopecks <= 0) return null;
+    return { kopecks, isExpression: false };
+  }
+
+  // Must start with a number (no leading +/-) and alternate operator + number
+  const tokens = cleaned.split(/([+-])/).filter((t) => t.length > 0);
+  if (tokens.length < 3 || tokens.length % 2 === 0) return null;
+  if (tokens.length > 41) return null; // cap at 21 terms
+
+  const first = parseMoneyToKopecks(tokens[0]!);
+  if (first === null) return null;
+
+  let acc = first;
+  for (let i = 1; i < tokens.length; i += 2) {
+    const op = tokens[i];
+    const rhsRaw = tokens[i + 1];
+    if ((op !== '+' && op !== '-') || !rhsRaw) return null;
+    const rhs = parseMoneyToKopecks(rhsRaw);
+    if (rhs === null) return null;
+    acc = op === '+' ? acc + rhs : acc - rhs;
+    if (!Number.isSafeInteger(acc)) return null;
+  }
+
+  if (acc <= 0) return null;
+  return { kopecks: acc, isExpression: true };
+}
+
 // Keep unused formatter reference clean for future use if needed
 export { rubFormatter };

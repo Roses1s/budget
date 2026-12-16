@@ -173,7 +173,7 @@ export function registerBudgetRoutes(
     }
 
     hub?.broadcastSync({
-      entities: ['budgets'],
+      entities: ['budgets', 'overview'],
       actorId: request.currentUser.id,
     });
 
@@ -197,7 +197,7 @@ export function registerBudgetRoutes(
     db.delete(budgets).where(eq(budgets.id, id)).run();
 
     hub?.broadcastSync({
-      entities: ['budgets'],
+      entities: ['budgets', 'overview'],
       actorId: request.currentUser.id,
     });
 
@@ -253,7 +253,7 @@ export function registerBudgetRoutes(
 
     if (result.copiedCount > 0) {
       hub?.broadcastSync({
-        entities: ['budgets'],
+        entities: ['budgets', 'overview'],
         actorId: request.currentUser.id,
       });
     }

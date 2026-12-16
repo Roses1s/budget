@@ -116,12 +116,25 @@ export interface TransactionDto {
   updatedAt: number;
 }
 
+export interface TransactionsSummaryDto {
+  income: number;
+  expense: number;
+  net: number;
+}
+
 export interface TransactionsListResponse {
   items: TransactionDto[];
   total: number;
   limit: number;
   offset: number;
   hasMore: boolean;
+  summary: TransactionsSummaryDto;
+}
+
+export interface OverviewBudgetSummaryDto {
+  totalLimit: number;
+  totalSpent: number;
+  overCount: number;
 }
 
 export interface OverviewResponse {
@@ -132,6 +145,7 @@ export interface OverviewResponse {
   personalBalance: number;
   monthIncome: number;
   monthExpense: number;
+  budgetSummary: OverviewBudgetSummaryDto | null;
   accounts: AccountDto[];
   recentTransactions: TransactionDto[];
 }

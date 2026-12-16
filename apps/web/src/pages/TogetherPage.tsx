@@ -3,6 +3,7 @@ import {
   IMPORTANT_DATE_ICONS,
   pluralizeRuDays,
   pluralizeRuYears,
+  type GameSlug,
   type ImportantDateDto,
   type ImportantDateIcon,
   type ImportantDateKind,
@@ -33,6 +34,7 @@ import { WishlistSection } from '../components/together/WishlistSection';
 import { type TransactionDraft } from '../components/TransactionFormOverlay';
 import { GAME_MODULES } from '../games/registry';
 import { useMeQuery } from '../hooks/useAuth';
+import { useGamesAttentionQuery } from '../hooks/useGamesAttention';
 import {
   useAddShoppingItemMutation,
   useClearCheckedShoppingMutation,
@@ -87,6 +89,8 @@ export function TogetherPage({ onRecordShoppingExpense, gamesBadgeCount = 0 }: T
   const activeTab = parseTab(searchParams.get('tab'));
   const { data: me } = useMeQuery();
   const myId = me?.user.id ?? '';
+  const gamesAttention = useGamesAttentionQuery(activeTab === 'games');
+  const gamesById = gamesAttention.data?.byGame;
 
   const together = useTogetherQuery();
   const createNote = useCreateFridgeNoteMutation();
@@ -906,6 +910,7 @@ export function TogetherPage({ onRecordShoppingExpense, gamesBadgeCount = 0 }: T
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             {GAME_MODULES.map((game) => {
               const Icon = game.icon;
+              const badgeCount = gamesById?.[game.id as GameSlug] ?? 0;
               return (
                 <Link
                   key={game.id}
@@ -915,10 +920,15 @@ export function TogetherPage({ onRecordShoppingExpense, gamesBadgeCount = 0 }: T
                 >
                   <div className="flex min-w-0 items-center gap-3.5">
                     <span
-                      className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl text-white"
+                      className="relative flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl text-white"
                       style={{ backgroundColor: game.accentColor }}
                     >
                       <Icon className="h-6 w-6" />
+                      {badgeCount > 0 ? (
+                        <span className="absolute -right-1 -top-1 flex h-5 min-w-[20px] items-center justify-center rounded-full bg-expense px-1 text-[10px] font-bold text-white shadow">
+                          {badgeCount}
+                        </span>
+                      ) : null}
                     </span>
                     <div className="min-w-0">
                       <div className="flex flex-wrap items-center gap-1.5">
@@ -928,7 +938,7 @@ export function TogetherPage({ onRecordShoppingExpense, gamesBadgeCount = 0 }: T
                         <span className="shrink-0 rounded-md bg-surface-subtle px-1.5 py-0.5 text-[11px] font-medium text-text-muted">
                           {game.playersLabel}
                         </span>
-                        {game.id === 'battleship' && gamesBadgeCount > 0 ? (
+                        {badgeCount > 0 ? (
                           <span className="shrink-0 rounded-full bg-expense px-1.5 py-0.5 text-[10px] font-semibold text-white">
                             Ваш ход
                           </span>
@@ -941,18 +951,6 @@ export function TogetherPage({ onRecordShoppingExpense, gamesBadgeCount = 0 }: T
                 </Link>
               );
             })}
-
-            <div className="flex items-center gap-3.5 rounded-2xl border border-dashed border-border bg-bg/60 p-4">
-              <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-surface-subtle text-text-muted">
-                <Gamepad2 className="h-6 w-6" />
-              </span>
-              <div className="min-w-0">
-                <div className="text-sm font-medium text-text-secondary">Скоро новые игры</div>
-                <p className="mt-0.5 text-xs text-text-muted">
-                  «5 букв» (Wordle), «5 в ряд» (Гомоку) и викторина друг о друге.
-                </p>
-              </div>
-            </div>
           </div>
         </div>
       ) : null}
