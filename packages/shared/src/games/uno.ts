@@ -81,11 +81,24 @@ export const createUnoMatchSchema = z.object({
     .transform((v) => (v && v.length > 0 ? v : undefined)),
 });
 
-export const playUnoCardSchema = z.object({
-  cardId: z.string().min(1).max(32),
-  chosenColor: z.enum(UNO_COLORS).optional(),
-  callUno: z.boolean().optional(),
-});
+export const playUnoCardSchema = z
+  .object({
+    cardId: z.string().min(1).max(32).optional(),
+    cardIds: z.array(z.string().min(1).max(32)).min(1).max(8).optional(),
+    chosenColor: z.enum(UNO_COLORS).optional(),
+    callUno: z.boolean().optional(),
+  })
+  .refine((v) => Boolean(v.cardId) || Boolean(v.cardIds && v.cardIds.length > 0), {
+    message: 'Укажите карту для хода',
+  })
+  .refine((v) => !v.cardIds || new Set(v.cardIds).size === v.cardIds.length, {
+    message: 'Нельзя выбрать одну и ту же карту дважды',
+  })
+  .transform((v) => ({
+    cardIds: v.cardIds && v.cardIds.length > 0 ? v.cardIds : [v.cardId!],
+    chosenColor: v.chosenColor,
+    callUno: v.callUno,
+  }));
 
 export const unoCallSchema = z.object({
   action: z.enum(['declare', 'catch']),
@@ -105,6 +118,7 @@ export interface UnoEventEntry {
   by: 'me' | 'opponent';
   type: 'play' | 'draw' | 'pass' | 'uno' | 'catch' | 'penalty';
   card?: UnoCard;
+  cards?: UnoCard[];
   chosenColor?: UnoColor;
   count?: number;
   text: string;
@@ -114,8 +128,10 @@ export interface UnoEventEntry {
 export interface UnoBotStep {
   type: 'play' | 'draw' | 'pass' | 'uno' | 'catch' | 'penalty';
   card?: UnoCard;
+  cards?: UnoCard[];
   chosenColor?: UnoColor;
   count?: number;
+  humanPenaltyCount?: number;
   text: string;
   opponentCardCountAfter: number;
   activeColorAfter: UnoColor;
@@ -165,6 +181,7 @@ export interface UnoMatchStateDto {
   didIWin: boolean | null;
   moveCount: number;
   topCard: UnoCard;
+  previousTopCards: UnoCard[];
   activeColor: UnoColor;
   deckCount: number;
   pendingDraw: number;
@@ -310,6 +327,36 @@ export function canPlayUnoCard(
   return false;
 }
 
+/**
+ * Validates a 1-card play OR a multi-drop combo of matching number cards (0-9, any colors).
+ * The first card must legally match the discard pile; all subsequent cards must share its numeric value.
+ * The last card in the sequence determines the resulting active color.
+ */
+export function canPlayUnoCombo(
+  cards: readonly UnoCard[],
+  topCard: UnoCard,
+  activeColor: UnoColor,
+  pendingDraw: number,
+  pendingDrawType: UnoPendingDrawType | null,
+  rules: UnoRuleSet,
+): boolean {
+  if (cards.length === 0) return false;
+  const first = cards[0]!;
+  if (!canPlayUnoCard(first, topCard, activeColor, pendingDraw, pendingDrawType, rules)) {
+    return false;
+  }
+  if (cards.length === 1) return true;
+
+  // Multi-drop is allowed for numeric cards 0..9 only, and never while answering a stacked penalty
+  if (pendingDraw > 0) return false;
+  if (!isUnoNumberCard(first)) return false;
+  for (let i = 1; i < cards.length; i++) {
+    const c = cards[i]!;
+    if (!isUnoNumberCard(c) || c.value !== first.value) return false;
+  }
+  return true;
+}
+
 export function getPlayableUnoCardIds(
   hand: readonly UnoCard[],
   topCard: UnoCard,
@@ -418,6 +465,7 @@ export function pickBestColorForHand(
 export interface UnoBotDecision {
   action: 'play' | 'draw';
   cardId?: string;
+  cardIds?: string[];
   chosenColor?: UnoColor;
   callUno?: boolean;
 }
@@ -456,17 +504,16 @@ export function chooseUnoBotDecision(params: {
     return { action: 'draw' };
   }
 
-  const shouldCallUno =
-    hand.length === 2 ? (difficulty === 'hard' ? rng() < 0.9 : rng() < 0.65) : false;
-
   if (difficulty === 'easy') {
     const nonWild = playable.filter((c) => c.color !== 'wild');
     const pool = nonWild.length > 0 ? nonWild : playable;
     const picked = pool[Math.floor(rng() * pool.length)]!;
     const remaining = hand.filter((c) => c.id !== picked.id);
+    const shouldCallUno = remaining.length === 1 ? rng() < 0.65 : false;
     return {
       action: 'play',
       cardId: picked.id,
+      cardIds: [picked.id],
       chosenColor:
         picked.color === 'wild'
           ? rng() < 0.6
@@ -477,22 +524,51 @@ export function chooseUnoBotDecision(params: {
     };
   }
 
-  // Hard bot scoring: aggressive when opponent is close to winning, preserves Wild cards otherwise
+  // Hard bot scoring: evaluates single cards AND matching-number multi-drop combos!
   const colorCounts: Record<UnoColor, number> = { red: 0, yellow: 0, green: 0, blue: 0 };
   for (const c of hand) {
     if (c.color !== 'wild') colorCounts[c.color] += 1;
   }
 
   const oppLow = opponentCardCount <= 2;
-  const lastPlayWin = hand.length === 1;
 
-  let bestCard = playable[0]!;
+  let bestCombo: UnoCard[] = [playable[0]!];
   let bestScore = -Infinity;
 
   for (const card of playable) {
+    // Build combo if this is a numeric card and we have other copies of the same number
+    let combo: UnoCard[] = [card];
+    if (pendingDraw === 0 && isUnoNumberCard(card)) {
+      const siblings = hand.filter(
+        (c) => c.id !== card.id && isUnoNumberCard(c) && c.value === card.value,
+      );
+      if (siblings.length > 0) {
+        // Order siblings so the LAST card has the color most abundant in our remaining hand!
+        const remAfterCombo = hand.filter(
+          (c) => c.id !== card.id && !siblings.some((s) => s.id === c.id),
+        );
+        const remColorCounts: Record<UnoColor, number> = { red: 0, yellow: 0, green: 0, blue: 0 };
+        for (const r of remAfterCombo) {
+          if (r.color !== 'wild') remColorCounts[r.color] += 1;
+        }
+        const sortedSiblings = [...siblings].sort((a, b) => {
+          const ca = a.color === 'wild' ? 0 : remColorCounts[a.color];
+          const cb = b.color === 'wild' ? 0 : remColorCounts[b.color];
+          return ca - cb;
+        });
+        combo = [card, ...sortedSiblings];
+      }
+    }
+
+    const lastCard = combo[combo.length - 1]!;
+    const cardsLeft = hand.length - combo.length;
     let score = 0;
-    if (lastPlayWin) {
+
+    if (cardsLeft === 0) {
       score += 1000;
+    } else if (combo.length > 1) {
+      // Dumping 2-4 matching numbers in one turn is huge tempo!
+      score += 38 + combo.length * 24 + Number(card.value);
     } else if (card.value === 'wild4') {
       score += oppLow ? 85 : -35;
     } else if (card.value === 'wild') {
@@ -500,34 +576,38 @@ export function chooseUnoBotDecision(params: {
     } else if (card.value === 'draw2') {
       score += oppLow ? 95 : 42;
     } else if (card.value === 'skip' || card.value === 'reverse') {
-      // In 2-player UNO, skip & reverse grant an extra turn!
       score += oppLow ? 80 : 50;
     } else {
-      // Prefer higher numbers (reduce risk) & colors we hold more of
       score += 15 + Number(card.value) * 1.2;
     }
 
-    if (card.color !== 'wild') {
-      score += colorCounts[card.color] * 5;
-      // Switching to a color we have lots of via value match is strong
-      if (card.color !== activeColor && colorCounts[card.color] > colorCounts[activeColor]) {
+    if (lastCard.color !== 'wild') {
+      score += colorCounts[lastCard.color] * 5;
+      if (
+        lastCard.color !== activeColor &&
+        colorCounts[lastCard.color] > colorCounts[activeColor]
+      ) {
         score += 10;
       }
     }
 
-    // Small jitter for variety among equally strong cards
     score += rng() * 2;
     if (score > bestScore) {
       bestScore = score;
-      bestCard = card;
+      bestCombo = combo;
     }
   }
 
-  const remaining = hand.filter((c) => c.id !== bestCard.id);
+  const chosenIds = new Set(bestCombo.map((c) => c.id));
+  const remaining = hand.filter((c) => !chosenIds.has(c.id));
+  const firstBest = bestCombo[0]!;
+  const shouldCallUno = remaining.length === 1 ? rng() < 0.9 : false;
+
   return {
     action: 'play',
-    cardId: bestCard.id,
-    chosenColor: bestCard.color === 'wild' ? pickBestColorForHand(remaining, rng) : undefined,
+    cardId: firstBest.id,
+    cardIds: bestCombo.map((c) => c.id),
+    chosenColor: firstBest.color === 'wild' ? pickBestColorForHand(remaining, rng) : undefined,
     callUno: shouldCallUno,
   };
 }
@@ -538,4 +618,18 @@ export function formatUnoCardLabel(card: UnoCard, chosenColor?: UnoColor): strin
     return chosenColor ? `${val} → ${UNO_COLOR_LABELS[chosenColor]}` : val;
   }
   return `${val} (${UNO_COLOR_LABELS[card.color]})`;
+}
+
+export function formatUnoComboLabel(cards: readonly UnoCard[], chosenColor?: UnoColor): string {
+  if (cards.length <= 1) {
+    return cards[0] ? formatUnoCardLabel(cards[0], chosenColor) : '';
+  }
+  const first = cards[0]!;
+  const last = cards[cards.length - 1]!;
+  const allSameColor = cards.every((c) => c.color === first.color);
+  if (allSameColor && first.color !== 'wild') {
+    return `${cards.length}× «${first.value}» (${UNO_COLOR_LABELS[first.color]})`;
+  }
+  const lastColorLabel = last.color === 'wild' ? '' : UNO_COLOR_LABELS[last.color];
+  return `${cards.length}× «${first.value}» → ${lastColorLabel}`;
 }

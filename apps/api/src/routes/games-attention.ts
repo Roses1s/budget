@@ -107,9 +107,22 @@ export function registerGamesAttentionRoutes(
           actionLabel = 'Пройдите викторину';
         }
       } else if (row.gameId === 'uno') {
-        if (row.status === 'playing' && row.turnPlayer === myRole) {
-          needsAction = true;
-          actionLabel = 'Ваш ход';
+        if (row.status === 'playing') {
+          let oppVulnerable = false;
+          try {
+            const parsed = JSON.parse(row.stateJson) as { unoVulnerable?: string | null };
+            const oppRole = myRole === 'p1' ? 'p2' : 'p1';
+            oppVulnerable = parsed.unoVulnerable === oppRole;
+          } catch {
+            // ignore
+          }
+          if (row.turnPlayer === myRole) {
+            needsAction = true;
+            actionLabel = oppVulnerable ? 'Ваш ход · можно поймать на УНО!' : 'Ваш ход';
+          } else if (oppVulnerable) {
+            needsAction = true;
+            actionLabel = 'Поймайте на «УНО!» (+2)';
+          }
         }
       }
 

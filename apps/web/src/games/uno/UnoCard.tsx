@@ -65,6 +65,8 @@ interface UnoCardViewProps {
   selected?: boolean;
   playable?: boolean;
   dimmed?: boolean;
+  comboBadge?: string | null;
+  isNew?: boolean;
   onClick?: () => void;
   ariaLabel?: string;
 }
@@ -82,6 +84,8 @@ export function UnoCardView({
   selected = false,
   playable = false,
   dimmed = false,
+  comboBadge = null,
+  isNew = false,
   onClick,
   ariaLabel,
 }: UnoCardViewProps) {
@@ -171,10 +175,28 @@ export function UnoCardView({
         aria-label={ariaLabel}
         aria-pressed={selected}
         className={`no-select relative shrink-0 focus:outline-none ${
-          selected ? '-translate-y-4 z-20' : playable ? '-translate-y-1 hover:-translate-y-2' : ''
+          selected
+            ? 'z-30 -translate-y-4'
+            : playable
+              ? 'z-10 -translate-y-1 hover:z-20 hover:-translate-y-2'
+              : 'z-0'
         } transition-transform duration-150`}
       >
         {cardInner}
+        {comboBadge ? (
+          <span
+            className={`pointer-events-none absolute -right-1.5 -top-2 z-40 flex h-5 min-w-[20px] items-center justify-center rounded-full px-1 text-[10px] font-black text-white shadow ${
+              selected ? 'bg-accent ring-2 ring-white' : 'bg-zinc-900/90 ring-1 ring-white/80'
+            }`}
+          >
+            {comboBadge}
+          </span>
+        ) : null}
+        {isNew && !comboBadge ? (
+          <span className="pointer-events-none absolute -right-1 -top-1.5 z-40 rounded-full bg-warning px-1.5 py-0.5 text-[9px] font-extrabold text-white shadow">
+            NEW
+          </span>
+        ) : null}
       </button>
     );
   }

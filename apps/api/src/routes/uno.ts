@@ -1,10 +1,11 @@
 import {
   canPlayUnoCard,
+  canPlayUnoCombo,
   chooseUnoBotDecision,
   createUnoMatchSchema,
   dealInitialUnoHands,
   drawFromUnoDeck,
-  formatUnoCardLabel,
+  formatUnoComboLabel,
   getPlayableUnoCardIds,
   isUnoActionCard,
   playUnoCardSchema,
@@ -238,6 +239,10 @@ function sanitizeUnoStateForUser(
     didIWin: resolveWinnerFlag(row, role),
     moveCount: state.moveCount,
     topCard,
+    previousTopCards: state.discardPile.slice(
+      Math.max(0, state.discardPile.length - 3),
+      state.discardPile.length - 1,
+    ),
     activeColor: state.activeColor,
     deckCount: state.deck.length,
     pendingDraw: state.pendingDraw,
@@ -303,35 +308,43 @@ function summarizeUnoMatch(
   };
 }
 
-function applyPlayCard(
+function applyPlayCards(
   state: InternalUnoState,
   role: PlayerRole,
   actorName: string,
-  cardId: string,
+  cardIds: readonly string[],
   chosenColor: UnoColor | undefined,
   callUno: boolean | undefined,
   ts: number,
 ): {
   nextTurn: PlayerRole;
   finished: boolean;
-  playedCard: UnoCard;
+  playedCards: UnoCard[];
   nextColor: UnoColor;
   eventText: string;
+  penaltyDealt: number;
 } {
   const oppRole = otherRole(role);
   const hand = getHand(state, role);
-  const cardIdx = hand.findIndex((c) => c.id === cardId);
-  if (cardIdx < 0) throw new HttpError(400, 'Карта не найдена в руке');
-  const card = hand[cardIdx]!;
+  const handMap = new Map(hand.map((c) => [c.id, c]));
 
-  if (state.drawnCardId && state.drawnCardId !== card.id) {
-    throw new HttpError(400, 'После добора можно сыграть только вытянутую карту или спасовать');
+  const cards: UnoCard[] = [];
+  for (const id of cardIds) {
+    const found = handMap.get(id);
+    if (!found) throw new HttpError(400, 'Карта не найдена в руке');
+    cards.push(found);
+  }
+
+  if (state.drawnCardId) {
+    if (cards.length !== 1 || cards[0]!.id !== state.drawnCardId) {
+      throw new HttpError(400, 'После добора можно сыграть только вытянутую карту или спасовать');
+    }
   }
 
   const topCard = getTopCard(state);
   if (
-    !canPlayUnoCard(
-      card,
+    !canPlayUnoCombo(
+      cards,
       topCard,
       state.activeColor,
       state.pendingDraw,
@@ -339,10 +352,11 @@ function applyPlayCard(
       state.rules,
     )
   ) {
-    throw new HttpError(400, 'Эту карту сейчас нельзя выложить');
+    throw new HttpError(400, 'Эту комбинацию карт сейчас нельзя выложить');
   }
 
-  if (card.color === 'wild' && !chosenColor) {
+  const lastCard = cards[cards.length - 1]!;
+  if (lastCard.color === 'wild' && !chosenColor) {
     throw new HttpError(400, 'Выберите цвет для чёрной карты');
   }
 
@@ -351,19 +365,24 @@ function applyPlayCard(
     state.unoVulnerable = null;
   }
 
-  // Remove card from hand & place onto discard pile
-  const nextHand = hand.filter((c) => c.id !== card.id);
+  // Remove played cards from hand & push onto discard pile in exact user order
+  const playedIdSet = new Set(cardIds);
+  const nextHand = hand.filter((c) => !playedIdSet.has(c.id));
   setHand(state, role, nextHand);
-  state.discardPile.push(card);
+  for (const c of cards) {
+    state.discardPile.push(c);
+  }
   state.drawnCardId = null;
   state.moveCount += 1;
 
-  const nextColor: UnoColor = card.color === 'wild' ? chosenColor! : card.color;
+  const nextColor: UnoColor = lastCard.color === 'wild' ? chosenColor! : lastCard.color;
   state.activeColor = nextColor;
 
-  state.stats[role].cardsPlayed += 1;
-  if (isUnoActionCard(card)) {
-    state.stats[role].actionsPlayed += 1;
+  state.stats[role].cardsPlayed += cards.length;
+  for (const c of cards) {
+    if (isUnoActionCard(c)) {
+      state.stats[role].actionsPlayed += 1;
+    }
   }
 
   // Handle UNO declaration / vulnerability when dropping down to 1 card
@@ -380,7 +399,7 @@ function applyPlayCard(
     if (state.unoVulnerable === role) state.unoVulnerable = null;
   }
 
-  const cardLabel = formatUnoCardLabel(card, card.color === 'wild' ? nextColor : undefined);
+  const cardLabel = formatUnoComboLabel(cards, lastCard.color === 'wild' ? nextColor : undefined);
 
   // Check instant win
   if (nextHand.length === 0) {
@@ -390,26 +409,35 @@ function applyPlayCard(
     pushEvent(state, {
       by: role,
       type: 'play',
-      card,
-      chosenColor: card.color === 'wild' ? nextColor : undefined,
+      card: lastCard,
+      chosenColor: lastCard.color === 'wild' ? nextColor : undefined,
+      count: cards.length,
       text,
       at: ts,
     });
-    return { nextTurn: role, finished: true, playedCard: card, nextColor, eventText: text };
+    return {
+      nextTurn: role,
+      finished: true,
+      playedCards: cards,
+      nextColor,
+      eventText: text,
+      penaltyDealt: 0,
+    };
   }
 
   let nextTurn: PlayerRole = oppRole;
   let extraSuffix = '';
+  let penaltyDealt = 0;
 
-  if (card.value === 'skip' || card.value === 'reverse') {
+  if (cards.length === 1 && (lastCard.value === 'skip' || lastCard.value === 'reverse')) {
     // Official 2-player UNO rule: Reverse acts as Skip -> actor plays again!
     nextTurn = role;
     extraSuffix = ' · ещё один ход!';
-  } else if (card.value === 'draw2' || card.value === 'wild4') {
-    const addAmount = card.value === 'draw2' ? 2 : 4;
+  } else if (cards.length === 1 && (lastCard.value === 'draw2' || lastCard.value === 'wild4')) {
+    const addAmount = lastCard.value === 'draw2' ? 2 : 4;
     if (state.rules === 'stack') {
       state.pendingDraw += addAmount;
-      state.pendingDrawType = card.value;
+      state.pendingDrawType = lastCard.value;
       if (state.pendingDraw > state.stats.maxStack) {
         state.stats.maxStack = state.pendingDraw;
       }
@@ -420,6 +448,7 @@ function applyPlayCard(
       const drawRes = drawFromUnoDeck(state.deck, state.discardPile, addAmount);
       state.deck = drawRes.deck;
       state.discardPile = drawRes.discardPile;
+      penaltyDealt = drawRes.drawn.length;
       if (drawRes.drawn.length > 0) {
         setHand(state, oppRole, [...getHand(state, oppRole), ...drawRes.drawn]);
         state.stats[oppRole].cardsDrawn += drawRes.drawn.length;
@@ -439,13 +468,21 @@ function applyPlayCard(
   pushEvent(state, {
     by: role,
     type: 'play',
-    card,
-    chosenColor: card.color === 'wild' ? nextColor : undefined,
+    card: lastCard,
+    chosenColor: lastCard.color === 'wild' ? nextColor : undefined,
+    count: cards.length,
     text: eventText,
     at: ts,
   });
 
-  return { nextTurn, finished: false, playedCard: card, nextColor, eventText };
+  return {
+    nextTurn,
+    finished: false,
+    playedCards: cards,
+    nextColor,
+    eventText,
+    penaltyDealt,
+  };
 }
 
 function executeBotTurns(
@@ -476,6 +513,7 @@ function executeBotTurns(
       steps.push({
         type: 'catch',
         count: drawRes.drawn.length,
+        humanPenaltyCount: drawRes.drawn.length,
         text,
         opponentCardCountAfter: state.p2Hand.length,
         activeColorAfter: state.activeColor,
@@ -503,20 +541,30 @@ function executeBotTurns(
       opponentCardCount: state.p1Hand.length,
     });
 
-    if (decision.action === 'play' && decision.cardId) {
-      const res = applyPlayCard(
+    const botPlayIds =
+      decision.cardIds && decision.cardIds.length > 0
+        ? decision.cardIds
+        : decision.cardId
+          ? [decision.cardId]
+          : [];
+
+    if (decision.action === 'play' && botPlayIds.length > 0) {
+      const res = applyPlayCards(
         state,
         'p2',
         botName,
-        decision.cardId,
+        botPlayIds,
         decision.chosenColor,
         decision.callUno,
         ts + safety,
       );
+      const lastPlayed = res.playedCards[res.playedCards.length - 1]!;
       steps.push({
         type: 'play',
-        card: res.playedCard,
-        chosenColor: res.playedCard.color === 'wild' ? res.nextColor : undefined,
+        card: lastPlayed,
+        cards: res.playedCards,
+        chosenColor: lastPlayed.color === 'wild' ? res.nextColor : undefined,
+        humanPenaltyCount: res.penaltyDealt > 0 ? res.penaltyDealt : undefined,
         text: res.eventText,
         opponentCardCountAfter: state.p2Hand.length,
         activeColorAfter: state.activeColor,
@@ -624,20 +672,23 @@ function executeBotTurns(
         difficulty,
         opponentCardCount: state.p1Hand.length,
       });
-      const res = applyPlayCard(
+      const res = applyPlayCards(
         state,
         'p2',
         botName,
-        drawnCard.id,
+        [drawnCard.id],
         playChoice.chosenColor,
         state.p2Hand.length === 2 &&
           (difficulty === 'hard' ? Math.random() < 0.9 : Math.random() < 0.65),
         ts + safety + 1,
       );
+      const lastPlayed = res.playedCards[res.playedCards.length - 1]!;
       steps.push({
         type: 'play',
-        card: res.playedCard,
-        chosenColor: res.playedCard.color === 'wild' ? res.nextColor : undefined,
+        card: lastPlayed,
+        cards: res.playedCards,
+        chosenColor: lastPlayed.color === 'wild' ? res.nextColor : undefined,
+        humanPenaltyCount: res.penaltyDealt > 0 ? res.penaltyDealt : undefined,
         text: res.eventText,
         opponentCardCountAfter: state.p2Hand.length,
         activeColorAfter: state.activeColor,
@@ -892,11 +943,11 @@ export function registerUnoRoutes(
 
       const state = parseState(row);
       const ts = now();
-      const res = applyPlayCard(
+      const res = applyPlayCards(
         state,
         role,
         request.currentUser.name,
-        body.cardId,
+        body.cardIds,
         body.chosenColor,
         body.callUno,
         ts,

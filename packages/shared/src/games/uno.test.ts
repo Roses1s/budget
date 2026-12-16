@@ -1,12 +1,15 @@
 import { describe, expect, it } from 'vitest';
 import {
   canPlayUnoCard,
+  canPlayUnoCombo,
   chooseUnoBotDecision,
   createUnoDeck,
   dealInitialUnoHands,
   drawFromUnoDeck,
+  formatUnoComboLabel,
   getPlayableUnoCardIds,
   isUnoNumberCard,
+  playUnoCardSchema,
   sortUnoHand,
   type UnoCard,
 } from './uno.js';
@@ -122,5 +125,52 @@ describe('UNO engine (@budget/shared)', () => {
     });
     expect(decision.action).toBe('play');
     expect(decision.cardId).toBe('r_draw2_a');
+  });
+
+  it('validates matching-number multi-drop combos (any colors) and rejects action combos', () => {
+    const topRed7: UnoCard = { id: 'r_7_a', color: 'red', value: '7' };
+    const red1a: UnoCard = { id: 'r_1_a', color: 'red', value: '1' };
+    const red1b: UnoCard = { id: 'r_1_b', color: 'red', value: '1' };
+    const blue1: UnoCard = { id: 'b_1_a', color: 'blue', value: '1' };
+    const green2: UnoCard = { id: 'g_2_a', color: 'green', value: '2' };
+    const redSkip: UnoCard = { id: 'r_skip_a', color: 'red', value: 'skip' };
+    const blueSkip: UnoCard = { id: 'b_skip_a', color: 'blue', value: 'skip' };
+
+    // Valid: 2 red 1s + blue 1 on red 7 (first card matches red!)
+    expect(canPlayUnoCombo([red1a, red1b, blue1], topRed7, 'red', 0, null, 'classic')).toBe(true);
+    expect(formatUnoComboLabel([red1a, red1b])).toBe('2× «1» (красный)');
+    expect(formatUnoComboLabel([red1a, blue1])).toBe('2× «1» → синий');
+
+    // Invalid: first card does not match active color or value
+    expect(canPlayUnoCombo([blue1, red1a], topRed7, 'red', 0, null, 'classic')).toBe(false);
+    // Invalid: mixed numbers
+    expect(canPlayUnoCombo([red1a, green2], topRed7, 'red', 0, null, 'classic')).toBe(false);
+    // Invalid: action cards cannot multi-drop
+    expect(canPlayUnoCombo([redSkip, blueSkip], topRed7, 'red', 0, null, 'classic')).toBe(false);
+
+    // Schema normalizes cardId & cardIds and rejects duplicate card IDs
+    expect(playUnoCardSchema.parse({ cardId: 'r_1_a' }).cardIds).toEqual(['r_1_a']);
+    expect(playUnoCardSchema.parse({ cardIds: ['r_1_a', 'b_1_a'] }).cardIds).toEqual([
+      'r_1_a',
+      'b_1_a',
+    ]);
+    expect(playUnoCardSchema.safeParse({ cardIds: ['r_1_a', 'r_1_a'] }).success).toBe(false);
+
+    // Hard bot drops matching number combo all at once!
+    const botCombo = chooseUnoBotDecision({
+      hand: [red1a, red1b, blue1, { id: 'b_9_a', color: 'blue', value: '9' }],
+      topCard: topRed7,
+      activeColor: 'red',
+      pendingDraw: 0,
+      pendingDrawType: null,
+      rules: 'classic',
+      difficulty: 'hard',
+      opponentCardCount: 5,
+      rng: () => 0.2,
+    });
+    expect(botCombo.action).toBe('play');
+    expect(botCombo.cardIds).toHaveLength(3);
+    // Last card should be blue1 to match remaining blue 9!
+    expect(botCombo.cardIds?.[2]).toBe('b_1_a');
   });
 });

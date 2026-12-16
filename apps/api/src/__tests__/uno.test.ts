@@ -4,7 +4,9 @@ import {
   type UnoListResponse,
   type UnoMatchStateDto,
 } from '@budget/shared';
+import { eq } from 'drizzle-orm';
 import { describe, expect, it } from 'vitest';
+import { gameMatches } from '../db/schema.js';
 import { createTestHarness } from './test-helpers.js';
 
 const VANYA = { email: 'vanya@tanyavanya.ru', password: 'Password123!' };
@@ -282,6 +284,93 @@ describe('UNO API, Bot, PvP, Zero-Card-Leak & Wager Coupons (v1.15.0)', () => {
       expect(listRes.statusCode).toBe(200);
       const list = listRes.json<UnoListResponse>();
       expect(list.activeMatches.length + list.recentMatches.length).toBeGreaterThanOrEqual(1);
+    } finally {
+      await h.close();
+    }
+  });
+
+  it('supports matching-number multi-drop combos, previousTopCards, and honest UNO catch (+2)', async () => {
+    const h = await createTestHarness(true);
+    try {
+      const vanyaCookie = await h.loginAs(VANYA.email, VANYA.password);
+      const tanyaCookie = await h.loginAs(TANYA.email, TANYA.password);
+
+      const createRes = await h.app.inject({
+        method: 'POST',
+        url: '/api/games/uno/matches',
+        headers: { cookie: vanyaCookie },
+        payload: { mode: 'pvp', rules: 'classic' },
+      });
+      expect(createRes.statusCode).toBe(201);
+      const matchId = createRes.json<{ match: UnoMatchStateDto }>().match.id;
+
+      // Seed deterministic hand: Vanya has three '1's (red, red, blue) + green 9 (4 cards total)
+      // Dropping the three '1's in one combo leaves Vanya with 1 card -> forgets UNO -> Tanya catches (+2)!
+      const row = h.dbCtx.db.select().from(gameMatches).where(eq(gameMatches.id, matchId)).get()!;
+      const state = JSON.parse(row.stateJson) as Record<string, unknown>;
+      state.activeColor = 'red';
+      state.discardPile = [{ id: 'r_7_a', color: 'red', value: '7' }];
+      state.p1Hand = [
+        { id: 'r_1_a', color: 'red', value: '1' },
+        { id: 'r_1_b', color: 'red', value: '1' },
+        { id: 'b_1_a', color: 'blue', value: '1' },
+        { id: 'g_9_a', color: 'green', value: '9' },
+      ];
+      state.p2Hand = [
+        { id: 'b_4_a', color: 'blue', value: '4' },
+        { id: 'y_6_a', color: 'yellow', value: '6' },
+      ];
+      h.dbCtx.db
+        .update(gameMatches)
+        .set({ stateJson: JSON.stringify(state) })
+        .where(eq(gameMatches.id, matchId))
+        .run();
+
+      // Vanya plays all 3 '1's in one turn without calling UNO (callUno: false)
+      const comboRes = await h.app.inject({
+        method: 'POST',
+        url: `/api/games/uno/matches/${matchId}/play`,
+        headers: { cookie: vanyaCookie },
+        payload: { cardIds: ['r_1_a', 'r_1_b', 'b_1_a'], callUno: false },
+      });
+      expect(comboRes.statusCode).toBe(200);
+      const afterCombo = comboRes.json<{ match: UnoMatchStateDto }>().match;
+      expect(afterCombo.myHand).toHaveLength(1);
+      expect(afterCombo.activeColor).toBe('blue');
+      expect(afterCombo.topCard.id).toBe('b_1_a');
+      expect(afterCombo.previousTopCards.map((c) => c.id)).toEqual(['r_1_a', 'r_1_b']);
+      expect(afterCombo.canDeclareUno).toBe(true);
+
+      // Tanya sees canCatchOpponentUno = true AND attention label mentions catching on UNO!
+      const tanyaAtt = (
+        await h.app.inject({
+          method: 'GET',
+          url: '/api/games/attention',
+          headers: { cookie: tanyaCookie },
+        })
+      ).json<GamesAttentionResponse>();
+      expect(tanyaAtt.pendingItem?.actionLabel).toContain('УНО');
+
+      const tanyaState = (
+        await h.app.inject({
+          method: 'GET',
+          url: `/api/games/uno/matches/${matchId}`,
+          headers: { cookie: tanyaCookie },
+        })
+      ).json<{ match: UnoMatchStateDto }>().match;
+      expect(tanyaState.canCatchOpponentUno).toBe(true);
+
+      // Tanya catches Vanya (+2 penalty cards -> Vanya now has 3 cards!)
+      const catchRes = await h.app.inject({
+        method: 'POST',
+        url: `/api/games/uno/matches/${matchId}/uno`,
+        headers: { cookie: tanyaCookie },
+        payload: { action: 'catch' },
+      });
+      expect(catchRes.statusCode).toBe(200);
+      const afterCatch = catchRes.json<{ match: UnoMatchStateDto }>().match;
+      expect(afterCatch.opponentCardCount).toBe(3);
+      expect(afterCatch.canCatchOpponentUno).toBe(false);
     } finally {
       await h.close();
     }

@@ -79,12 +79,12 @@ export function usePlayUnoCardMutation() {
   return useMutation({
     mutationFn: ({
       matchId,
-      cardId,
+      cardIds,
       chosenColor,
       callUno,
     }: {
       matchId: string;
-      cardId: string;
+      cardIds: string[];
       chosenColor?: UnoColor;
       callUno?: boolean;
     }) =>
@@ -92,7 +92,7 @@ export function usePlayUnoCardMutation() {
         `/api/games/uno/matches/${matchId}/play`,
         {
           method: 'POST',
-          body: JSON.stringify({ cardId, chosenColor, callUno }),
+          body: JSON.stringify({ cardIds, chosenColor, callUno }),
         },
       ),
     onSuccess: (res) => {
