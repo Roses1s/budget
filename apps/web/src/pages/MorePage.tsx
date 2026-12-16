@@ -25,6 +25,7 @@ import { AdaptiveOverlay } from '../components/AdaptiveOverlay';
 import { ConfirmDialog } from '../components/ConfirmDialog';
 import { InstallPwaCard } from '../components/InstallPwaCard';
 import { PushSettingsCard } from '../components/PushSettingsCard';
+import { SecurityAccessCard } from '../components/SecurityAccessCard';
 import { ThemeSelector } from '../components/ThemeSelector';
 import {
   useChangeEmailMutation,
@@ -471,6 +472,9 @@ export function MorePage() {
             </span>
           </button>
         </section>
+
+        {/* Biometrics (Face ID / Fingerprint) & 4-digit PIN App Lock */}
+        {me?.user ? <SecurityAccessCard user={me.user} /> : null}
 
         {/* Active devices / sessions */}
         <section className="rounded-card border border-border bg-surface p-4">

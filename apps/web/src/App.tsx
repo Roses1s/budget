@@ -1,5 +1,5 @@
 import { type TransactionDto, type TransactionType } from '@budget/shared';
-import { Gamepad2, Ticket, X } from 'lucide-react';
+import { Gamepad2, Lock, Ticket, X } from 'lucide-react';
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Navigate,
@@ -9,6 +9,7 @@ import {
   useNavigate,
   useSearchParams,
 } from 'react-router-dom';
+import { AppLockScreen } from './components/AppLockScreen';
 import { FridgeNoteBanner } from './components/FridgeNoteBanner';
 import { TransactionFormOverlay, type TransactionDraft } from './components/TransactionFormOverlay';
 import { UpdateBanner } from './components/UpdateBanner';
@@ -25,6 +26,7 @@ import { MobileShell } from './layouts/MobileShell';
 import { LoginPage } from './pages/LoginPage';
 import { OverviewPage } from './pages/OverviewPage';
 import { TransactionsPage } from './pages/TransactionsPage';
+import { appLockTimeoutToMs, useAppLockStore } from './store/appLock';
 import { applyThemeToDom, usePreferencesStore } from './store/preferences';
 
 // Keep Home (OverviewPage) & TransactionsPage eager; lazy-load secondary screens so initial JS stays super lean
@@ -78,9 +80,46 @@ export function App() {
   const setTheme = usePreferencesStore((s) => s.setTheme);
   const setHapticsEnabled = usePreferencesStore((s) => s.setHapticsEnabled);
   const syncSystemTheme = usePreferencesStore((s) => s.syncSystemTheme);
+  const lockTimeout = useAppLockStore((s) => s.timeout);
+  const isAppLocked = useAppLockStore((s) => s.locked);
+  const privacyCurtain = useAppLockStore((s) => s.privacyCurtain);
+  const unlockedThisMount = useAppLockStore((s) => s.unlockedThisMount);
+  const unlockApp = useAppLockStore((s) => s.unlock);
   const syncedUserIdRef = useRef<string | null>(null);
   const prevPendingKeyRef = useRef<string | null>(null);
   const prevCouponKeyRef = useRef<string | null>(null);
+
+  const hasLockMethod = Boolean(
+    meQuery.data && (meQuery.data.user.hasPin || meQuery.data.user.passkeyCount > 0),
+  );
+  const requiresColdStartLock = hasLockMethod && lockTimeout !== 'off' && !unlockedThisMount;
+  const effectiveLocked = hasLockMethod && (isAppLocked || requiresColdStartLock);
+
+  // App Lock background timer + privacy curtain for OS app switcher
+  useEffect(() => {
+    if (!hasLockMethod || lockTimeout === 'off') {
+      useAppLockStore.getState().setPrivacyCurtain(false);
+      return;
+    }
+
+    const onVisibilityChange = () => {
+      const store = useAppLockStore.getState();
+      if (document.visibilityState === 'hidden') {
+        store.setHiddenAt(Date.now());
+        store.setPrivacyCurtain(true);
+      } else if (document.visibilityState === 'visible') {
+        store.setPrivacyCurtain(false);
+        const ms = appLockTimeoutToMs(store.timeout);
+        if (ms !== null && store.hiddenAt !== null && Date.now() - store.hiddenAt >= ms) {
+          store.lockNow();
+        }
+        store.setHiddenAt(null);
+      }
+    };
+
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    return () => document.removeEventListener('visibilitychange', onVisibilityChange);
+  }, [hasLockMethod, lockTimeout]);
 
   // Realtime WebSocket sync (/api/ws) + iOS background recovery when authenticated
   useRealtimeSync(Boolean(meQuery.data));
@@ -288,6 +327,19 @@ export function App() {
           <UpdateBanner />
         </div>
       </>
+    );
+  }
+
+  if (effectiveLocked) {
+    return <AppLockScreen user={meQuery.data.user} onUnlocked={unlockApp} />;
+  }
+
+  if (privacyCurtain) {
+    return (
+      <div className="fixed inset-0 z-50 flex flex-col items-center justify-center gap-2 bg-bg text-text-muted">
+        <Lock className="h-7 w-7 text-accent" />
+        <span className="text-xs font-medium">Таня и Ваня</span>
+      </div>
     );
   }
 

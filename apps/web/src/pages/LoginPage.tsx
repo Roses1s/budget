@@ -1,18 +1,48 @@
+import { Fingerprint, Loader2 } from 'lucide-react';
 import { useState } from 'react';
 import { useLoginMutation } from '../hooks/useAuth';
+import { usePasskeyLoginMutation } from '../hooks/useSecurity';
 import { triggerHaptic } from '../lib/haptics';
+import { isWebAuthnSupported, WebAuthnCancelledError } from '../lib/webauthn';
 
 export function LoginPage() {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [biometricError, setBiometricError] = useState<string | null>(null);
   const loginMut = useLoginMutation();
+  const passkeyLoginMut = usePasskeyLoginMutation();
+  const canBiometric = isWebAuthnSupported();
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!email.trim() || !password) return;
+    setBiometricError(null);
     triggerHaptic(10);
     loginMut.mutate({ email: email.trim(), password });
   };
+
+  const handlePasskeyLogin = async () => {
+    setBiometricError(null);
+    triggerHaptic(10);
+    try {
+      await passkeyLoginMut.mutateAsync(false);
+      triggerHaptic(20);
+    } catch (err) {
+      if (err instanceof WebAuthnCancelledError) return;
+      triggerHaptic(30);
+      setBiometricError(
+        err instanceof Error ? err.message : 'Не удалось выполнить вход по биометрии',
+      );
+    }
+  };
+
+  const activeError =
+    biometricError ??
+    (loginMut.isError
+      ? loginMut.error instanceof Error
+        ? loginMut.error.message
+        : 'Ошибка входа'
+      : null);
 
   return (
     <div className="safe-pt safe-pb safe-px flex h-[100dvh] w-full items-center justify-center bg-bg px-4 text-text">
@@ -31,7 +61,7 @@ export function LoginPage() {
               name="username"
               type="email"
               inputMode="email"
-              autoComplete="username"
+              autoComplete="username webauthn"
               autoCapitalize="none"
               autoCorrect="off"
               spellCheck={false}
@@ -61,22 +91,46 @@ export function LoginPage() {
             />
           </div>
 
-          {loginMut.isError ? (
+          {activeError ? (
             <div
               role="alert"
               className="rounded-xl bg-expense-soft p-3 text-xs font-medium text-expense"
             >
-              {loginMut.error instanceof Error ? loginMut.error.message : 'Ошибка входа'}
+              {activeError}
             </div>
           ) : null}
 
           <button
             type="submit"
-            disabled={loginMut.isPending || !email.trim() || !password}
+            disabled={loginMut.isPending || passkeyLoginMut.isPending || !email.trim() || !password}
             className="no-select flex min-h-[48px] w-full items-center justify-center rounded-xl bg-accent px-4 text-[15px] font-medium text-accent-fg active:opacity-90 disabled:opacity-45"
           >
             {loginMut.isPending ? 'Вход...' : 'Войти'}
           </button>
+
+          {canBiometric ? (
+            <>
+              <div className="flex items-center gap-3 text-[11px] text-text-muted">
+                <span className="h-px flex-1 bg-border" />
+                <span>или</span>
+                <span className="h-px flex-1 bg-border" />
+              </div>
+
+              <button
+                type="button"
+                disabled={passkeyLoginMut.isPending || loginMut.isPending}
+                onClick={() => void handlePasskeyLogin()}
+                className="no-select flex min-h-[46px] w-full items-center justify-center gap-2 rounded-xl border border-border bg-bg px-4 text-sm font-medium text-text transition-colors hover:bg-surface-subtle active:scale-[0.99] disabled:opacity-45"
+              >
+                {passkeyLoginMut.isPending ? (
+                  <Loader2 className="h-4 w-4 animate-spin text-accent" />
+                ) : (
+                  <Fingerprint className="h-4 w-4 text-accent" />
+                )}
+                <span>Войти по Face ID / отпечатку</span>
+              </button>
+            </>
+          ) : null}
         </form>
       </div>
     </div>

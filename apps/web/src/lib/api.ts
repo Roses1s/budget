@@ -2,6 +2,7 @@ export class ApiError extends Error {
   constructor(
     public readonly status: number,
     message: string,
+    public readonly code?: string,
   ) {
     super(message);
     this.name = 'ApiError';
@@ -58,13 +59,15 @@ export async function apiFetch<T>(path: string, init?: ApiFetchOptions): Promise
 
   if (!response.ok) {
     let message = `Ошибка ${response.status}`;
+    let code: string | undefined;
     try {
-      const data = (await response.json()) as { error?: string };
+      const data = (await response.json()) as { error?: string; code?: string };
       if (data.error) message = data.error;
+      if (typeof data.code === 'string') code = data.code;
     } catch {
       // Fallback to status text
     }
-    throw new ApiError(response.status, message);
+    throw new ApiError(response.status, message, code);
   }
 
   if (response.status === 204) {

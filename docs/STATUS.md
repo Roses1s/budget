@@ -2,7 +2,7 @@
 
 ## Сейчас
 
-- **Статус:** стабильный релиз в продакшене (`v1.20.0`, `/api/health` → `{"status":"ok","version":"1.20.0","stage":"mvp"}`).
+- **Статус:** стабильный релиз в продакшене (`v1.21.0`, `/api/health` → `{"status":"ok","version":"1.21.0","stage":"mvp"}`).
 - **Актуальная рабочая ветка:** `arena/b3cf3be5-budget` (в `main` ничего не вливается; автодеплой работает с любой ветки `arena/**`).
 - **Домен:** `https://tanyavanya.ru` (оба пользователя созданы, приложение проверено и работает на Samsung Galaxy A55 и iPhone 11).
 - **Последняя проверенная сборка (`v1.20.0`):**
@@ -14,7 +14,7 @@
 
 | Модуль                                                                                                                                                                                                                                                                                      | Статус | Ключевые файлы                                                                                                                                           |
 | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------ | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Аутентификация (Argon2id, 30д cookie-сессия, rate limit 5/15м, смена пароля, выход со всех устройств, CLI лимит 2 юзера)                                                                                                                                                                    | Готово | `apps/api/src/routes/auth.ts`, `apps/api/src/plugins/auth.ts`, `apps/api/src/cli/create-user.ts`                                                         |
+| Аутентификация и защита (Argon2id, 30д cookie-сессия, Face ID / отпечаток через WebAuthn Passkeys, 4-значный PIN + App Lock с защитной шторкой, rate limit, активные устройства, CLI лимит 2 юзера)                                                                                         | Готово | `apps/api/src/routes/{auth,security}.ts`, `apps/web/src/components/{AppLockScreen,SecurityAccessCard}.tsx`, `apps/web/src/lib/webauthn.ts`               |
 | Профиль и темы (`light`/`dark`/`system`/`amoled` без FOUC, haptics toggle)                                                                                                                                                                                                                  | Готово | `apps/web/index.html`, `apps/web/src/store/preferences.ts`, `apps/web/src/pages/MorePage.tsx`                                                            |
 | Счета (общие и личные `1A`, архив, переводы)                                                                                                                                                                                                                                                | Готово | `apps/api/src/routes/accounts.ts`, `apps/web/src/pages/AccountsPage.tsx`                                                                                 |
 | Категории (дефолты РФ + кастомные с Lucide-иконкой и цветом)                                                                                                                                                                                                                                | Готово | `apps/api/src/routes/categories.ts`, `apps/web/src/pages/CategoriesPage.tsx`                                                                             |
@@ -27,7 +27,7 @@
 | «Мы вдвоём» — Волны 1–2 (Записка-плашка, Покупки, Даты, Вишлист с тайной бронью, Идеи + Рулетка, Купоны)                                                                                                                                                                                    | Готово | `packages/shared/src/schemas/together.ts`, `apps/api/src/routes/together.ts`, `apps/web/src/pages/TogetherPage.tsx`, `apps/web/src/components/together/` |
 | Нативные Web Push уведомления (VAPID, 5 категорий, Android badge + iOS PWA, подавление при открытом экране по WS)                                                                                                                                                                           | Готово | `apps/api/src/push/service.ts`, `apps/api/src/routes/push.ts`, `apps/web/src/sw.ts`, `apps/web/src/components/PushSettingsCard.tsx`                      |
 
-### Миграции SQLite (Drizzle, 21 таблица)
+### Миграции SQLite (Drizzle, 22 таблицы)
 
 - `apps/api/drizzle/0000_core.sql` — `users`, `sessions`, `accounts`, `categories`, `transactions`.
 - `apps/api/drizzle/0001_budgets_goals.sql` — `budgets`, `goals`, `goal_contributions`.
@@ -37,6 +37,7 @@
 - `apps/api/drizzle/0005_finance_wave3.sql` — `planned_purchases`, `planned_purchase_votes`, `monthly_challenges`.
 - `apps/api/drizzle/0006_push.sql` — `push_subscriptions`, `push_preferences`.
 - `apps/api/drizzle/0007_date_ideas.sql` — `place_type`, `budget_tier`, `done_at` в `idea_items`.
+- `apps/api/drizzle/0008_security_passkeys_pin.sql` — `users.pin_hash` и таблица `webauthn_credentials`.
 
 ## Сервер и команды для владельца
 

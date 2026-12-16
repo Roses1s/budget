@@ -2,7 +2,7 @@ import { hexColorSchema, type PartnerDto, type UserDto } from '@budget/shared';
 import { count, eq } from 'drizzle-orm';
 import { z } from 'zod';
 import { type AppDb } from '../db/index.js';
-import { users, type UserRow } from '../db/schema.js';
+import { users, webauthnCredentials, type UserRow } from '../db/schema.js';
 import { generateId, hashPassword } from '../lib/crypto.js';
 
 export const MAX_USERS = 2;
@@ -32,7 +32,16 @@ export type CreateUserInput = z.infer<typeof createUserInputSchema>;
 
 const DEFAULT_AVATAR_COLORS = ['#2563eb', '#db2777'];
 
-export function toUserDto(row: UserRow): UserDto {
+export function getUserPasskeyCount(db: AppDb, userId: string): number {
+  const row = db
+    .select({ total: count() })
+    .from(webauthnCredentials)
+    .where(eq(webauthnCredentials.userId, userId))
+    .get();
+  return row?.total ?? 0;
+}
+
+export function toUserDto(row: UserRow, passkeyCount = 0): UserDto {
   return {
     id: row.id,
     email: row.email,
@@ -40,6 +49,8 @@ export function toUserDto(row: UserRow): UserDto {
     avatarColor: row.avatarColor,
     theme: row.theme,
     hapticsEnabled: row.hapticsEnabled,
+    hasPin: Boolean(row.pinHash),
+    passkeyCount,
   };
 }
 

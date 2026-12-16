@@ -4,6 +4,7 @@ export const users = sqliteTable('users', {
   id: text('id').primaryKey(),
   email: text('email').notNull().unique(),
   passwordHash: text('password_hash').notNull(),
+  pinHash: text('pin_hash'),
   name: text('name').notNull(),
   avatarColor: text('avatar_color').notNull().default('#2563eb'),
   theme: text('theme', { enum: ['system', 'light', 'dark', 'amoled'] })
@@ -416,7 +417,31 @@ export const pushPreferences = sqliteTable('push_preferences', {
   updatedAt: integer('updated_at').notNull(),
 });
 
+export const webauthnCredentials = sqliteTable(
+  'webauthn_credentials',
+  {
+    id: text('id').primaryKey(),
+    userId: text('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    credentialId: text('credential_id').notNull().unique(),
+    publicKey: text('public_key').notNull(), // base64-encoded COSE public key
+    counter: integer('counter').notNull().default(0),
+    transports: text('transports').notNull().default('[]'), // JSON string[]
+    deviceType: text('device_type').notNull().default('singleDevice'),
+    backedUp: integer('backed_up', { mode: 'boolean' }).notNull().default(false),
+    deviceName: text('device_name').notNull().default('Устройство'),
+    createdAt: integer('created_at').notNull(),
+    lastUsedAt: integer('last_used_at').notNull(),
+  },
+  (table) => [
+    uniqueIndex('uq_webauthn_credentials_credential_id').on(table.credentialId),
+    index('idx_webauthn_credentials_user_id').on(table.userId),
+  ],
+);
+
 export type UserRow = typeof users.$inferSelect;
+export type WebAuthnCredentialRow = typeof webauthnCredentials.$inferSelect;
 export type SessionRow = typeof sessions.$inferSelect;
 export type AccountRow = typeof accounts.$inferSelect;
 export type CategoryRow = typeof categories.$inferSelect;

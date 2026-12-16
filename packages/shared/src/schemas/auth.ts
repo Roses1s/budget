@@ -38,6 +38,55 @@ export const changeEmailSchema = z.object({
 
 export type ChangeEmailInput = z.infer<typeof changeEmailSchema>;
 
+export const pinCodeSchema = z
+  .string()
+  .regex(/^\d{4}$/, 'Код-пароль должен состоять ровно из 4 цифр');
+
+export const setPinSchema = z.object({
+  pin: pinCodeSchema,
+  currentPassword: z.string().min(1, 'Введите текущий пароль').max(128),
+});
+
+export type SetPinInput = z.infer<typeof setPinSchema>;
+
+export const removePinSchema = z.object({
+  currentPassword: z.string().min(1, 'Введите текущий пароль').max(128),
+});
+
+export type RemovePinInput = z.infer<typeof removePinSchema>;
+
+export const verifyPinSchema = z.object({
+  pin: pinCodeSchema,
+});
+
+export type VerifyPinInput = z.infer<typeof verifyPinSchema>;
+
+export const renamePasskeySchema = z.object({
+  deviceName: z.string().trim().min(1, 'Введите название устройства').max(60),
+});
+
+export type RenamePasskeyInput = z.infer<typeof renamePasskeySchema>;
+
+export const appLockTimeoutSchema = z.enum(['off', 'immediate', '1m', '5m']);
+export type AppLockTimeout = z.infer<typeof appLockTimeoutSchema>;
+
+export interface PasskeyDto {
+  id: string;
+  deviceName: string;
+  deviceType: string;
+  backedUp: boolean;
+  createdAt: number;
+  lastUsedAt: number;
+}
+
+export interface PasskeysResponse {
+  passkeys: PasskeyDto[];
+}
+
+export interface VerifyPinResponse {
+  ok: true;
+}
+
 export interface UserDto {
   id: string;
   email: string;
@@ -45,6 +94,8 @@ export interface UserDto {
   avatarColor: string;
   theme: z.infer<typeof themePreferenceSchema>;
   hapticsEnabled: boolean;
+  hasPin: boolean;
+  passkeyCount: number;
 }
 
 export interface PartnerDto {

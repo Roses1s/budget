@@ -20,6 +20,7 @@ import { registerGoalRoutes } from './routes/goals.js';
 import { registerGomokuRoutes } from './routes/gomoku.js';
 import { registerPushRoutes } from './routes/push.js';
 import { registerQuizRoutes } from './routes/quiz.js';
+import { registerSecurityRoutes } from './routes/security.js';
 import { registerTogetherRoutes } from './routes/together.js';
 import { registerTransactionRoutes } from './routes/transactions.js';
 import { registerUnoRoutes } from './routes/uno.js';
@@ -93,13 +94,14 @@ export function buildApp({
   app.get('/api/health', async () => {
     return {
       status: 'ok',
-      version: '1.20.0',
+      version: '1.21.0',
       stage: 'mvp',
       time: new Date().toISOString(),
     };
   });
 
   registerAuthRoutes(app, { db, env, loginRateLimiter: limiter, hub, push, now });
+  registerSecurityRoutes(app, { db, env, loginRateLimiter: limiter, now });
   registerPushRoutes(app, { db, env, push, now });
   registerAccountRoutes(app, { db, env, hub, now });
   registerCategoryRoutes(app, { db, env, hub, now });

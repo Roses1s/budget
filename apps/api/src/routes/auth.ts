@@ -22,7 +22,7 @@ import {
 } from '../plugins/auth.js';
 import { type PushService } from '../push/service.js';
 import { type RealtimeHub } from '../realtime/hub.js';
-import { toPartnerDto, toUserDto } from '../services/users.js';
+import { getUserPasskeyCount, toPartnerDto, toUserDto } from '../services/users.js';
 
 export interface AuthRoutesDeps {
   db: AppDb;
@@ -127,7 +127,7 @@ export function registerAuthRoutes(app: FastifyInstance, deps: AuthRoutesDeps): 
     setSessionCookie(reply, token, env);
 
     return {
-      user: toUserDto(user),
+      user: toUserDto(user, getUserPasskeyCount(db, user.id)),
       partner: getPartner(db, user.id),
     };
   });
@@ -150,7 +150,7 @@ export function registerAuthRoutes(app: FastifyInstance, deps: AuthRoutesDeps): 
 
   app.get('/api/auth/me', { preHandler: [requireAuth] }, async (request) => {
     return {
-      user: toUserDto(request.currentUser),
+      user: toUserDto(request.currentUser, getUserPasskeyCount(db, request.currentUser.id)),
       partner: getPartner(db, request.currentUser.id),
     };
   });
@@ -231,7 +231,7 @@ export function registerAuthRoutes(app: FastifyInstance, deps: AuthRoutesDeps): 
       actorId: request.currentUser.id,
     });
 
-    return { user: toUserDto(updated) };
+    return { user: toUserDto(updated, getUserPasskeyCount(db, updated.id)) };
   });
 
   app.post('/api/profile/password', { preHandler: [requireAuth] }, async (request, reply) => {
@@ -341,6 +341,6 @@ export function registerAuthRoutes(app: FastifyInstance, deps: AuthRoutesDeps): 
       actorId: request.currentUser.id,
     });
 
-    return { user: toUserDto(updated) };
+    return { user: toUserDto(updated, getUserPasskeyCount(db, updated.id)) };
   });
 }

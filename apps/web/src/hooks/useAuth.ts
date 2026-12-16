@@ -9,6 +9,7 @@ import {
 } from '@budget/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ApiError, apiFetch } from '../lib/api';
+import { useAppLockStore } from '../store/appLock';
 import { usePreferencesStore } from '../store/preferences';
 
 export const AUTH_ME_KEY = ['auth', 'me'] as const;
@@ -44,6 +45,7 @@ export function useLoginMutation() {
         body: JSON.stringify(input),
       }),
     onSuccess: (data) => {
+      useAppLockStore.getState().markFreshlyUnlocked();
       queryClient.setQueryData(AUTH_ME_KEY, data);
       void queryClient.invalidateQueries();
     },
@@ -55,6 +57,7 @@ export function useLogoutMutation() {
   return useMutation({
     mutationFn: () => apiFetch<void>('/api/auth/logout', { method: 'POST' }),
     onSuccess: () => {
+      useAppLockStore.getState().resetOnLogout();
       usePreferencesStore.getState().setOverviewAccountId(null);
       queryClient.clear();
       queryClient.setQueryData(AUTH_ME_KEY, null);
@@ -67,6 +70,7 @@ export function useLogoutAllMutation() {
   return useMutation({
     mutationFn: () => apiFetch<void>('/api/auth/logout-all', { method: 'POST' }),
     onSuccess: () => {
+      useAppLockStore.getState().resetOnLogout();
       usePreferencesStore.getState().setOverviewAccountId(null);
       queryClient.clear();
       queryClient.setQueryData(AUTH_ME_KEY, null);
