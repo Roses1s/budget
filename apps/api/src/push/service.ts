@@ -11,7 +11,7 @@ import {
 } from '@budget/shared';
 import { and, desc, eq, ne } from 'drizzle-orm';
 import crypto from 'node:crypto';
-import webpush from 'web-push';
+import { sendNotification } from 'web-push';
 import { type AppDb } from '../db/index.js';
 import { pushPreferences, pushSubscriptions, users } from '../db/schema.js';
 import { type AppEnv } from '../env.js';
@@ -192,7 +192,7 @@ export class PushService {
         privateKey: this.vapidPrivateKey,
       };
       this.transport = async (target, payload) => {
-        await webpush.sendNotification(
+        await sendNotification(
           {
             endpoint: target.endpoint,
             keys: { p256dh: target.p256dh, auth: target.auth },
