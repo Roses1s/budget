@@ -7,7 +7,7 @@ async function login(page: Page, creds: { email: string; password: string }) {
   await page.goto('/');
   await page.getByLabel('Email').fill(creds.email);
   await page.getByLabel('Пароль').fill(creds.password);
-  await page.getByRole('button', { name: 'Войти' }).click();
+  await page.getByRole('button', { name: 'Войти', exact: true }).click();
   await expect(page.getByText('Общий баланс')).toBeVisible();
 }
 
