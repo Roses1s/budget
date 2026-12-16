@@ -262,13 +262,16 @@ export const ideaItems = sqliteTable(
   'idea_items',
   {
     id: text('id').primaryKey(),
-    category: text('category', { enum: ['movie', 'place', 'weekend'] }).notNull(),
+    category: text('category', { enum: ['date', 'movie', 'place', 'weekend'] }).notNull(),
     title: text('title').notNull(),
     note: text('note').notNull().default(''),
+    placeType: text('place_type', { enum: ['home', 'city', 'nature'] }),
+    budgetTier: text('budget_tier', { enum: ['free', 'budget', 'special'] }),
     addedById: text('added_by_id')
       .notNull()
       .references(() => users.id, { onDelete: 'restrict' }),
     isDone: integer('is_done', { mode: 'boolean' }).notNull().default(false),
+    doneAt: integer('done_at'),
     createdAt: integer('created_at').notNull(),
     updatedAt: integer('updated_at').notNull(),
   },

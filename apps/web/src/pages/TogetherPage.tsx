@@ -888,7 +888,9 @@ export function TogetherPage({ onRecordShoppingExpense, gamesBadgeCount = 0 }: T
       {activeTab === 'wishlist' && data ? <WishlistSection items={data.wishlistItems} /> : null}
 
       {/* TAB 5: IDEAS & ROULETTE */}
-      {activeTab === 'ideas' && data ? <IdeasSection ideas={data.ideas} /> : null}
+      {activeTab === 'ideas' && data ? (
+        <IdeasSection ideas={data.ideas} onRecordExpense={onRecordShoppingExpense} />
+      ) : null}
 
       {/* TAB 6: WISH COUPONS */}
       {activeTab === 'coupons' && data ? <CouponsSection coupons={data.coupons} /> : null}

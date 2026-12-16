@@ -616,4 +616,103 @@ describe('Web Push notifications (v1.10.0)', () => {
     });
     expect(stateRes.json().subscriptions).toHaveLength(0);
   });
+
+  it('pushes partner on new date ideas with 10s cooldown and on parallel swipe dedup match', async () => {
+    const h = await createPushHarness();
+    cleanups.push(h.close);
+
+    const vanya = await h.loginAs('vanya@tanyavanya.ru', 'Password123!');
+    const tanya = await h.loginAs('tanya@tanyavanya.ru', 'Password456!');
+
+    await h.app.inject({
+      method: 'POST',
+      url: '/api/push/subscriptions',
+      headers: { cookie: vanya },
+      payload: VALID_VANYA_SUB,
+    });
+    await h.app.inject({
+      method: 'POST',
+      url: '/api/push/subscriptions',
+      headers: { cookie: tanya },
+      payload: VALID_TANYA_SUB,
+    });
+
+    // 1) First new date idea by Vanya -> pushes Tanya
+    const res1 = await h.app.inject({
+      method: 'POST',
+      url: '/api/together/ideas',
+      headers: { cookie: vanya },
+      payload: {
+        category: 'date',
+        title: 'Вечер настолок при свечах',
+        note: '',
+        placeType: 'home',
+        budgetTier: 'free',
+      },
+    });
+    expect(res1.statusCode).toBe(201);
+    const idea1Id = res1.json().ideas[0].id as string;
+    await flushMicrotasks();
+
+    expect(h.delivered).toHaveLength(1);
+    expect(h.delivered[0]!.target.endpoint).toBe(VALID_TANYA_SUB.endpoint);
+    expect(h.delivered[0]!.payload.title).toBe('Идея для свидания');
+    expect(h.delivered[0]!.payload.url).toBe('/together?tab=ideas&cat=date');
+    expect(h.delivered[0]!.payload.tag).toBe('idea:new:date');
+
+    // 2) Second date idea by Vanya within 10s -> suppressed by anti-spam cooldown
+    h.advanceTime(4_000);
+    await h.app.inject({
+      method: 'POST',
+      url: '/api/together/ideas',
+      headers: { cookie: vanya },
+      payload: {
+        category: 'date',
+        title: 'Дегустация кофе в новой кофейне',
+        note: '',
+        placeType: 'city',
+        budgetTier: 'budget',
+      },
+    });
+    await flushMicrotasks();
+    expect(h.delivered).toHaveLength(1);
+
+    // 3) After 10s cooldown -> pushes Tanya again
+    h.advanceTime(7_000);
+    await h.app.inject({
+      method: 'POST',
+      url: '/api/together/ideas',
+      headers: { cookie: vanya },
+      payload: {
+        category: 'date',
+        title: 'Прогулка у воды на закате',
+        note: '',
+        placeType: 'nature',
+        budgetTier: 'free',
+      },
+    });
+    await flushMicrotasks();
+    expect(h.delivered).toHaveLength(2);
+    expect(h.delivered[1]!.payload.body).toContain('Прогулка у воды на закате');
+
+    // 4) Tanya swipes the same date idea from catalog -> smart dedup triggers instant match push to Vanya!
+    await h.app.inject({
+      method: 'POST',
+      url: '/api/together/ideas',
+      headers: { cookie: tanya },
+      payload: {
+        category: 'date',
+        title: 'вечер настолок при свечах',
+        note: '',
+        placeType: 'home',
+        budgetTier: 'free',
+      },
+    });
+    await flushMicrotasks();
+    expect(h.delivered).toHaveLength(3);
+    expect(h.delivered[2]!.target.endpoint).toBe(VALID_VANYA_SUB.endpoint);
+    expect(h.delivered[2]!.payload.title).toBe('Оба хотят! ✨');
+    expect(h.delivered[2]!.payload.url).toBe('/together?tab=ideas&cat=date');
+    expect(h.delivered[2]!.payload.tag).toBe(`idea:match:${idea1Id}`);
+  });
 });

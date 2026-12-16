@@ -161,8 +161,14 @@ export interface WishlistItemDto {
   updatedAt: number;
 }
 
-export const IDEA_CATEGORIES = ['movie', 'place', 'weekend'] as const;
+export const IDEA_CATEGORIES = ['date', 'movie', 'place', 'weekend'] as const;
 export type IdeaCategory = (typeof IDEA_CATEGORIES)[number];
+
+export const IDEA_PLACE_TYPES = ['home', 'city', 'nature'] as const;
+export type IdeaPlaceType = (typeof IDEA_PLACE_TYPES)[number];
+
+export const IDEA_BUDGET_TIERS = ['free', 'budget', 'special'] as const;
+export type IdeaBudgetTier = (typeof IDEA_BUDGET_TIERS)[number];
 
 export const IDEA_VOTES = ['want', 'later'] as const;
 export type IdeaVoteValue = (typeof IDEA_VOTES)[number];
@@ -171,6 +177,8 @@ export const createIdeaItemSchema = z.object({
   category: z.enum(IDEA_CATEGORIES),
   title: z.string().trim().min(1, 'Введите название идеи').max(120, 'Максимум 120 символов'),
   note: z.string().trim().max(300, 'Максимум 300 символов').optional().default(''),
+  placeType: z.enum(IDEA_PLACE_TYPES).nullable().optional().default(null),
+  budgetTier: z.enum(IDEA_BUDGET_TIERS).nullable().optional().default(null),
 });
 
 export type CreateIdeaItemInput = z.infer<typeof createIdeaItemSchema>;
@@ -179,6 +187,8 @@ export const updateIdeaItemSchema = z.object({
   category: z.enum(IDEA_CATEGORIES).optional(),
   title: z.string().trim().min(1).max(120).optional(),
   note: z.string().trim().max(300).optional(),
+  placeType: z.enum(IDEA_PLACE_TYPES).nullable().optional(),
+  budgetTier: z.enum(IDEA_BUDGET_TIERS).nullable().optional(),
   isDone: z.boolean().optional(),
 });
 
@@ -195,9 +205,12 @@ export interface IdeaItemDto {
   category: IdeaCategory;
   title: string;
   note: string;
+  placeType: IdeaPlaceType | null;
+  budgetTier: IdeaBudgetTier | null;
   addedById: string;
   addedByName: string;
   isDone: boolean;
+  doneAt: number | null;
   myVote: IdeaVoteValue | null;
   partnerVote: IdeaVoteValue | null;
   partnerName: string | null;

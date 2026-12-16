@@ -190,4 +190,84 @@ describe('Together Wave 2 API (Wishlist zero-spoiler, Ideas + Roulette votes, Wi
     expect(fulfilled.status).toBe('fulfilled');
     expect(fulfilled.fulfilledAt).toBeTruthy();
   });
+
+  it('supports date ideas metadata, doneAt history, and smart case-insensitive deduplication with instant match', async () => {
+    harness = await createTestHarness();
+    const vanyaCookie = await harness.loginAs('vanya@tanyavanya.ru', 'Password123!');
+    const tanyaCookie = await harness.loginAs('tanya@tanyavanya.ru', 'Password456!');
+
+    // Vanya adds a date idea with placeType + budgetTier
+    const createRes = await harness.app.inject({
+      method: 'POST',
+      url: '/api/together/ideas',
+      headers: { cookie: vanyaCookie },
+      payload: {
+        category: 'date',
+        title: 'Пикник на закате',
+        note: 'Взять плед и термос',
+        placeType: 'nature',
+        budgetTier: 'free',
+      },
+    });
+    expect(createRes.statusCode).toBe(201);
+    const afterCreate = createRes.json() as TogetherSummaryDto;
+    expect(afterCreate.ideas).toHaveLength(1);
+    const idea = afterCreate.ideas[0]!;
+    expect(idea.category).toBe('date');
+    expect(idea.placeType).toBe('nature');
+    expect(idea.budgetTier).toBe('free');
+    expect(idea.myVote).toBe('want');
+    expect(idea.isMatch).toBe(false);
+    expect(idea.doneAt).toBeNull();
+
+    // Tanya adds the same title in different case/spacing -> deduplicates & triggers instant match!
+    const dupRes = await harness.app.inject({
+      method: 'POST',
+      url: '/api/together/ideas',
+      headers: { cookie: tanyaCookie },
+      payload: {
+        category: 'date',
+        title: '  пикник на закате  ',
+        note: 'С фруктами',
+        placeType: 'nature',
+        budgetTier: 'budget',
+      },
+    });
+    expect(dupRes.statusCode).toBe(201);
+    const afterDup = dupRes.json() as TogetherSummaryDto;
+    expect(afterDup.ideas).toHaveLength(1);
+    expect(afterDup.ideas[0]!.id).toBe(idea.id);
+    expect(afterDup.ideas[0]!.isMatch).toBe(true);
+    expect(afterDup.ideas[0]!.myVote).toBe('want');
+    expect(afterDup.ideas[0]!.partnerVote).toBe('want');
+
+    // Edit metadata + mark done -> records doneAt; restore -> clears doneAt
+    const editDoneRes = await harness.app.inject({
+      method: 'PATCH',
+      url: `/api/together/ideas/${idea.id}`,
+      headers: { cookie: vanyaCookie },
+      payload: {
+        placeType: 'city',
+        budgetTier: 'special',
+        isDone: true,
+      },
+    });
+    expect(editDoneRes.statusCode).toBe(200);
+    const doneIdea = (editDoneRes.json() as TogetherSummaryDto).ideas[0]!;
+    expect(doneIdea.placeType).toBe('city');
+    expect(doneIdea.budgetTier).toBe('special');
+    expect(doneIdea.isDone).toBe(true);
+    expect(doneIdea.doneAt).toBeTypeOf('number');
+
+    const restoreRes = await harness.app.inject({
+      method: 'PATCH',
+      url: `/api/together/ideas/${idea.id}`,
+      headers: { cookie: vanyaCookie },
+      payload: { isDone: false },
+    });
+    expect(restoreRes.statusCode).toBe(200);
+    const restored = (restoreRes.json() as TogetherSummaryDto).ideas[0]!;
+    expect(restored.isDone).toBe(false);
+    expect(restored.doneAt).toBeNull();
+  });
 });
