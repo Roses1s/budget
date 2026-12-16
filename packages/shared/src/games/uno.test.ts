@@ -1,0 +1,126 @@
+import { describe, expect, it } from 'vitest';
+import {
+  canPlayUnoCard,
+  chooseUnoBotDecision,
+  createUnoDeck,
+  dealInitialUnoHands,
+  drawFromUnoDeck,
+  getPlayableUnoCardIds,
+  isUnoNumberCard,
+  sortUnoHand,
+  type UnoCard,
+} from './uno.js';
+
+describe('UNO engine (@budget/shared)', () => {
+  it('builds exact standard 108-card deck with unique IDs', () => {
+    const deck = createUnoDeck();
+    expect(deck).toHaveLength(108);
+    expect(new Set(deck.map((c) => c.id)).size).toBe(108);
+
+    const wilds = deck.filter((c) => c.value === 'wild');
+    const wild4s = deck.filter((c) => c.value === 'wild4');
+    const zeros = deck.filter((c) => c.value === '0');
+    const draw2s = deck.filter((c) => c.value === 'draw2');
+    expect(wilds).toHaveLength(4);
+    expect(wild4s).toHaveLength(4);
+    expect(zeros).toHaveLength(4);
+    expect(draw2s).toHaveLength(8);
+  });
+
+  it('deals 7 cards each and guarantees a colored numeric starter card', () => {
+    for (let trial = 0; trial < 20; trial++) {
+      const dealt = dealInitialUnoHands();
+      expect(dealt.p1Hand).toHaveLength(7);
+      expect(dealt.p2Hand).toHaveLength(7);
+      expect(dealt.discardPile).toHaveLength(1);
+      expect(dealt.deck).toHaveLength(108 - 15);
+      expect(isUnoNumberCard(dealt.discardPile[0]!)).toBe(true);
+      expect(dealt.activeColor).toBe(dealt.discardPile[0]!.color);
+    }
+  });
+
+  it('enforces color/value matching and stack rules for +2 / +4', () => {
+    const topRed5: UnoCard = { id: 'r_5_a', color: 'red', value: '5' };
+    const blue5: UnoCard = { id: 'b_5_a', color: 'blue', value: '5' };
+    const blue9: UnoCard = { id: 'b_9_a', color: 'blue', value: '9' };
+    const wild4: UnoCard = { id: 'w4_1', color: 'wild', value: 'wild4' };
+    const greenDraw2: UnoCard = { id: 'g_draw2_a', color: 'green', value: 'draw2' };
+    const redDraw2: UnoCard = { id: 'r_draw2_a', color: 'red', value: 'draw2' };
+
+    expect(canPlayUnoCard(blue5, topRed5, 'red', 0, null, 'classic')).toBe(true);
+    expect(canPlayUnoCard(blue9, topRed5, 'red', 0, null, 'classic')).toBe(false);
+    expect(canPlayUnoCard(wild4, topRed5, 'red', 0, null, 'classic')).toBe(true);
+
+    // Stacking +2 on +2 of ANY color works in stack mode, while +4 cannot stack on +2
+    expect(canPlayUnoCard(greenDraw2, redDraw2, 'red', 2, 'draw2', 'stack')).toBe(true);
+    expect(canPlayUnoCard(wild4, redDraw2, 'red', 2, 'draw2', 'stack')).toBe(false);
+    expect(canPlayUnoCard(blue5, redDraw2, 'red', 2, 'draw2', 'stack')).toBe(false);
+
+    // Stacking +4 on +4 works in stack mode, +2 cannot stack on +4
+    const wild4b: UnoCard = { id: 'w4_2', color: 'wild', value: 'wild4' };
+    expect(canPlayUnoCard(wild4b, wild4, 'blue', 4, 'wild4', 'stack')).toBe(true);
+    expect(canPlayUnoCard(greenDraw2, wild4, 'blue', 4, 'wild4', 'stack')).toBe(false);
+  });
+
+  it('restricts playable cards to the just-drawn card when drawnCardId is active', () => {
+    const hand: UnoCard[] = [
+      { id: 'r_3_a', color: 'red', value: '3' },
+      { id: 'b_5_a', color: 'blue', value: '5' },
+    ];
+    const top: UnoCard = { id: 'r_5_a', color: 'red', value: '5' };
+
+    expect(getPlayableUnoCardIds(hand, top, 'red', 0, null, 'classic', null)).toEqual([
+      'r_3_a',
+      'b_5_a',
+    ]);
+    expect(getPlayableUnoCardIds(hand, top, 'red', 0, null, 'classic', 'b_5_a')).toEqual(['b_5_a']);
+  });
+
+  it('reshuffles discard pile automatically when deck is exhausted and handles empty piles safely', () => {
+    const deck: UnoCard[] = [{ id: 'r_1_a', color: 'red', value: '1' }];
+    const discard: UnoCard[] = [
+      { id: 'g_2_a', color: 'green', value: '2' },
+      { id: 'b_3_a', color: 'blue', value: '3' },
+      { id: 'y_4_a', color: 'yellow', value: '4' },
+    ];
+
+    const res = drawFromUnoDeck(deck, discard, 3);
+    expect(res.drawn).toHaveLength(3);
+    expect(res.reshuffled).toBe(true);
+    expect(res.discardPile).toEqual([{ id: 'y_4_a', color: 'yellow', value: '4' }]);
+    expect(res.deck).toHaveLength(0);
+
+    // Exhausted deck AND single-card discard does not crash
+    const emptyRes = drawFromUnoDeck([], [{ id: 'y_4_a', color: 'yellow', value: '4' }], 2);
+    expect(emptyRes.drawn).toHaveLength(0);
+    expect(emptyRes.discardPile).toHaveLength(1);
+  });
+
+  it('sorts hand cleanly by color and value and hard bot prefers aggressive play when opponent has 1 card', () => {
+    const unsorted: UnoCard[] = [
+      { id: 'w_1', color: 'wild', value: 'wild' },
+      { id: 'b_9_a', color: 'blue', value: '9' },
+      { id: 'r_2_a', color: 'red', value: '2' },
+      { id: 'r_draw2_a', color: 'red', value: 'draw2' },
+    ];
+    expect(sortUnoHand(unsorted).map((c) => c.id)).toEqual(['r_2_a', 'r_draw2_a', 'b_9_a', 'w_1']);
+
+    const decision = chooseUnoBotDecision({
+      hand: [
+        { id: 'r_2_a', color: 'red', value: '2' },
+        { id: 'r_draw2_a', color: 'red', value: 'draw2' },
+        { id: 'b_9_a', color: 'blue', value: '9' },
+      ],
+      topCard: { id: 'r_5_a', color: 'red', value: '5' },
+      activeColor: 'red',
+      pendingDraw: 0,
+      pendingDrawType: null,
+      rules: 'classic',
+      difficulty: 'hard',
+      opponentCardCount: 1,
+      rng: () => 0.1,
+    });
+    expect(decision.action).toBe('play');
+    expect(decision.cardId).toBe('r_draw2_a');
+  });
+});

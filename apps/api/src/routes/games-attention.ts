@@ -15,10 +15,17 @@ const GAME_TITLES: Record<GameSlug, string> = {
   wordle: '5 букв',
   gomoku: '5 в ряд',
   quiz: 'Викторина для двоих',
+  uno: 'УНО',
 };
 
 function isKnownSlug(slug: string): slug is GameSlug {
-  return slug === 'battleship' || slug === 'wordle' || slug === 'gomoku' || slug === 'quiz';
+  return (
+    slug === 'battleship' ||
+    slug === 'wordle' ||
+    slug === 'gomoku' ||
+    slug === 'quiz' ||
+    slug === 'uno'
+  );
 }
 
 export function registerGamesAttentionRoutes(
@@ -53,6 +60,7 @@ export function registerGamesAttentionRoutes(
       wordle: 0,
       gomoku: 0,
       quiz: 0,
+      uno: 0,
     };
 
     const pvpPendingItems: GamesAttentionItem[] = [];
@@ -98,6 +106,11 @@ export function registerGamesAttentionRoutes(
           needsAction = true;
           actionLabel = 'Пройдите викторину';
         }
+      } else if (row.gameId === 'uno') {
+        if (row.status === 'playing' && row.turnPlayer === myRole) {
+          needsAction = true;
+          actionLabel = 'Ваш ход';
+        }
       }
 
       if (!needsAction) continue;
@@ -118,7 +131,8 @@ export function registerGamesAttentionRoutes(
       }
     }
 
-    const pendingCount = byGame.battleship + byGame.wordle + byGame.gomoku + byGame.quiz;
+    const pendingCount =
+      byGame.battleship + byGame.wordle + byGame.gomoku + byGame.quiz + byGame.uno;
     const response: GamesAttentionResponse = {
       pendingCount,
       byGame,

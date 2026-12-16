@@ -16,4 +16,5 @@ export * from './games/attention.js';
 export * from './games/battleship.js';
 export * from './games/gomoku.js';
 export * from './games/quiz.js';
+export * from './games/uno.js';
 export * from './games/wordle.js';

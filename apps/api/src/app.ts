@@ -22,6 +22,7 @@ import { registerPushRoutes } from './routes/push.js';
 import { registerQuizRoutes } from './routes/quiz.js';
 import { registerTogetherRoutes } from './routes/together.js';
 import { registerTransactionRoutes } from './routes/transactions.js';
+import { registerUnoRoutes } from './routes/uno.js';
 import { registerWordleRoutes } from './routes/wordle.js';
 
 export interface BuildAppOptions {
@@ -92,7 +93,7 @@ export function buildApp({
   app.get('/api/health', async () => {
     return {
       status: 'ok',
-      version: '1.14.0',
+      version: '1.15.0',
       stage: 'mvp',
       time: new Date().toISOString(),
     };
@@ -112,6 +113,7 @@ export function buildApp({
   registerWordleRoutes(app, { db, env, hub, push, now });
   registerGomokuRoutes(app, { db, env, hub, push, now });
   registerQuizRoutes(app, { db, env, hub, push, now });
+  registerUnoRoutes(app, { db, env, hub, push, now });
   registerTogetherRoutes(app, { db, env, hub, push, now });
 
   app.setNotFoundHandler(async (_request, reply) => {

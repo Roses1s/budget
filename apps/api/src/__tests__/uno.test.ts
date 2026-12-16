@@ -1,0 +1,289 @@
+import {
+  type GamesAttentionResponse,
+  type UnoBotStep,
+  type UnoListResponse,
+  type UnoMatchStateDto,
+} from '@budget/shared';
+import { describe, expect, it } from 'vitest';
+import { createTestHarness } from './test-helpers.js';
+
+const VANYA = { email: 'vanya@tanyavanya.ru', password: 'Password123!' };
+const TANYA = { email: 'tanya@tanyavanya.ru', password: 'Password456!' };
+
+describe('UNO API, Bot, PvP, Zero-Card-Leak & Wager Coupons (v1.15.0)', () => {
+  it('enforces Zero-Card-Leak, 1 active PvP limit (bots unrestricted), draw/play, and wager coupons', async () => {
+    const h = await createTestHarness(true);
+    try {
+      const vanyaCookie = await h.loginAs(VANYA.email, VANYA.password);
+      const tanyaCookie = await h.loginAs(TANYA.email, TANYA.password);
+
+      // 1. Create PvP match with wager in stack mode
+      const createRes = await h.app.inject({
+        method: 'POST',
+        url: '/api/games/uno/matches',
+        headers: { cookie: vanyaCookie },
+        payload: { mode: 'pvp', rules: 'stack', wager: 'Массаж 20 минут' },
+      });
+      expect(createRes.statusCode).toBe(201);
+      const vanyaMatch = createRes.json<{ match: UnoMatchStateDto }>().match;
+      expect(vanyaMatch.mode).toBe('pvp');
+      expect(vanyaMatch.rules).toBe('stack');
+      expect(vanyaMatch.myHand).toHaveLength(7);
+      expect(vanyaMatch.opponentCardCount).toBe(7);
+      expect(vanyaMatch.wager).toBe('Массаж 20 минут');
+      expect(vanyaMatch.isMyTurn).toBe(true);
+
+      // 2. Zero-Card-Leak check: raw payload for Tanya never contains Vanya's card IDs or deck
+      const tanyaRes = await h.app.inject({
+        method: 'GET',
+        url: `/api/games/uno/matches/${vanyaMatch.id}`,
+        headers: { cookie: tanyaCookie },
+      });
+      expect(tanyaRes.statusCode).toBe(200);
+      const tanyaRaw = tanyaRes.body;
+      const tanyaMatch = tanyaRes.json<{ match: UnoMatchStateDto }>().match;
+      expect(tanyaMatch.myHand).toHaveLength(7);
+      expect(tanyaMatch.isMyTurn).toBe(false);
+      expect(tanyaRaw).not.toContain('"deck"');
+      expect(tanyaRaw).not.toContain('"discardPile"');
+      for (const card of vanyaMatch.myHand) {
+        expect(tanyaRaw).not.toContain(`"${card.id}"`);
+      }
+
+      // 3. Second active PvP UNO match is rejected with 409 Conflict
+      const dupPvp = await h.app.inject({
+        method: 'POST',
+        url: '/api/games/uno/matches',
+        headers: { cookie: tanyaCookie },
+        payload: { mode: 'pvp', rules: 'classic' },
+      });
+      expect(dupPvp.statusCode).toBe(409);
+
+      // 4. Bot matches remain unrestricted
+      const botCreate = await h.app.inject({
+        method: 'POST',
+        url: '/api/games/uno/matches',
+        headers: { cookie: vanyaCookie },
+        payload: { mode: 'bot_hard', rules: 'classic' },
+      });
+      expect(botCreate.statusCode).toBe(201);
+
+      // 5. /api/games/attention reflects pending UNO turns
+      const attRes = await h.app.inject({
+        method: 'GET',
+        url: '/api/games/attention',
+        headers: { cookie: vanyaCookie },
+      });
+      expect(attRes.statusCode).toBe(200);
+      const att = attRes.json<GamesAttentionResponse>();
+      expect(att.byGame.uno).toBeGreaterThanOrEqual(2);
+
+      // 6. Vanya makes at least one valid move (play if playable, otherwise draw + pass if drawn playable)
+      let current = vanyaMatch;
+      if (current.playableCardIds.length > 0) {
+        const card = current.myHand.find((c) => c.id === current.playableCardIds[0])!;
+        const playRes = await h.app.inject({
+          method: 'POST',
+          url: `/api/games/uno/matches/${current.id}/play`,
+          headers: { cookie: vanyaCookie },
+          payload: {
+            cardId: card.id,
+            ...(card.color === 'wild' ? { chosenColor: 'blue' } : {}),
+          },
+        });
+        expect(playRes.statusCode).toBe(200);
+        current = playRes.json<{ match: UnoMatchStateDto }>().match;
+      } else {
+        const drawRes = await h.app.inject({
+          method: 'POST',
+          url: `/api/games/uno/matches/${current.id}/draw`,
+          headers: { cookie: vanyaCookie },
+        });
+        expect(drawRes.statusCode).toBe(200);
+        const body = drawRes.json<{ canPlayDrawn: boolean; match: UnoMatchStateDto }>();
+        current = body.match;
+        if (body.canPlayDrawn) {
+          const passRes = await h.app.inject({
+            method: 'POST',
+            url: `/api/games/uno/matches/${current.id}/pass`,
+            headers: { cookie: vanyaCookie },
+          });
+          expect(passRes.statusCode).toBe(200);
+          current = passRes.json<{ match: UnoMatchStateDto }>().match;
+        }
+      }
+      expect(current.moveCount).toBeGreaterThanOrEqual(1);
+
+      // Quick phrase reaction
+      const reactRes = await h.app.inject({
+        method: 'POST',
+        url: `/api/games/uno/matches/${current.id}/reaction`,
+        headers: { cookie: vanyaCookie },
+        payload: { text: 'Вот это комбо!' },
+      });
+      expect(reactRes.statusCode).toBe(200);
+      expect(reactRes.json<{ match: UnoMatchStateDto }>().match.lastReaction?.text).toBe(
+        'Вот это комбо!',
+      );
+
+      // 7. Tanya surrenders -> Vanya wins -> summary + wager coupon claim works
+      const surrenderRes = await h.app.inject({
+        method: 'POST',
+        url: `/api/games/uno/matches/${current.id}/surrender`,
+        headers: { cookie: tanyaCookie },
+      });
+      expect(surrenderRes.statusCode).toBe(200);
+
+      const vanyaFinal = (
+        await h.app.inject({
+          method: 'GET',
+          url: `/api/games/uno/matches/${current.id}`,
+          headers: { cookie: vanyaCookie },
+        })
+      ).json<{ match: UnoMatchStateDto }>().match;
+      expect(vanyaFinal.status).toBe('finished');
+      expect(vanyaFinal.didIWin).toBe(true);
+      expect(vanyaFinal.matchSummary).not.toBeNull();
+
+      // Loser cannot claim wager (403)
+      const loserClaim = await h.app.inject({
+        method: 'POST',
+        url: `/api/games/uno/matches/${current.id}/claim-wager`,
+        headers: { cookie: tanyaCookie },
+      });
+      expect(loserClaim.statusCode).toBe(403);
+
+      // Winner claims wager -> creates real Heart coupon in /api/together
+      const winnerClaim = await h.app.inject({
+        method: 'POST',
+        url: `/api/games/uno/matches/${current.id}/claim-wager`,
+        headers: { cookie: vanyaCookie },
+      });
+      expect(winnerClaim.statusCode).toBe(201);
+      const claimData = winnerClaim.json<{ couponId: string; match: UnoMatchStateDto }>();
+      expect(claimData.match.wagerClaimed).toBe(true);
+
+      // Duplicate claim rejected (409)
+      const dupClaim = await h.app.inject({
+        method: 'POST',
+        url: `/api/games/uno/matches/${current.id}/claim-wager`,
+        headers: { cookie: vanyaCookie },
+      });
+      expect(dupClaim.statusCode).toBe(409);
+
+      const togetherData = (
+        await h.app.inject({
+          method: 'GET',
+          url: '/api/together',
+          headers: { cookie: vanyaCookie },
+        })
+      ).json<{ coupons: Array<{ id: string; title: string; icon: string }> }>();
+      const coupon = togetherData.coupons.find((c) => c.id === claimData.couponId);
+      expect(coupon).toBeDefined();
+      expect(coupon?.title).toBe('Массаж 20 минут');
+      expect(coupon?.icon).toBe('Heart');
+
+      // 8. Idempotent rematch in PvP (and wager NOT copied)
+      const rematch1 = await h.app.inject({
+        method: 'POST',
+        url: `/api/games/uno/matches/${current.id}/rematch`,
+        headers: { cookie: vanyaCookie },
+      });
+      expect(rematch1.statusCode).toBe(201);
+      const rm1 = rematch1.json<{ match: UnoMatchStateDto }>().match;
+      expect(rm1.wager).toBeNull();
+
+      const rematch2 = await h.app.inject({
+        method: 'POST',
+        url: `/api/games/uno/matches/${current.id}/rematch`,
+        headers: { cookie: tanyaCookie },
+      });
+      expect(rematch2.statusCode).toBe(200);
+      expect(rematch2.json<{ match: UnoMatchStateDto }>().match.id).toBe(rm1.id);
+
+      // Cancelling before any move marks match abandoned (no fake win)
+      const cancelRes = await h.app.inject({
+        method: 'POST',
+        url: `/api/games/uno/matches/${rm1.id}/surrender`,
+        headers: { cookie: vanyaCookie },
+      });
+      expect(cancelRes.statusCode).toBe(200);
+      expect(cancelRes.json<{ match: UnoMatchStateDto }>().match.status).toBe('abandoned');
+    } finally {
+      await h.close();
+    }
+  });
+
+  it('plays turns against bot_easy with botSteps replay and lists matches cleanly', async () => {
+    const h = await createTestHarness(true);
+    try {
+      const vanyaCookie = await h.loginAs(VANYA.email, VANYA.password);
+      const createRes = await h.app.inject({
+        method: 'POST',
+        url: '/api/games/uno/matches',
+        headers: { cookie: vanyaCookie },
+        payload: { mode: 'bot_easy', rules: 'classic' },
+      });
+      expect(createRes.statusCode).toBe(201);
+      let match = createRes.json<{ match: UnoMatchStateDto }>().match;
+
+      // Play/draw up to 6 turns until bot executes at least one step
+      let sawBotSteps = false;
+      for (let i = 0; i < 6 && match.status === 'playing' && !sawBotSteps; i++) {
+        if (match.playableCardIds.length > 0) {
+          const card = match.myHand.find((c) => c.id === match.playableCardIds[0])!;
+          const res = await h.app.inject({
+            method: 'POST',
+            url: `/api/games/uno/matches/${match.id}/play`,
+            headers: { cookie: vanyaCookie },
+            payload: {
+              cardId: card.id,
+              ...(card.color === 'wild' ? { chosenColor: 'green' } : {}),
+            },
+          });
+          expect(res.statusCode).toBe(200);
+          const body = res.json<{ botSteps: UnoBotStep[]; match: UnoMatchStateDto }>();
+          if (body.botSteps.length > 0) sawBotSteps = true;
+          match = body.match;
+        } else {
+          const res = await h.app.inject({
+            method: 'POST',
+            url: `/api/games/uno/matches/${match.id}/draw`,
+            headers: { cookie: vanyaCookie },
+          });
+          expect(res.statusCode).toBe(200);
+          const body = res.json<{
+            canPlayDrawn: boolean;
+            botSteps: UnoBotStep[];
+            match: UnoMatchStateDto;
+          }>();
+          if (body.botSteps.length > 0) sawBotSteps = true;
+          match = body.match;
+          if (body.canPlayDrawn && match.status === 'playing') {
+            const passRes = await h.app.inject({
+              method: 'POST',
+              url: `/api/games/uno/matches/${match.id}/pass`,
+              headers: { cookie: vanyaCookie },
+            });
+            expect(passRes.statusCode).toBe(200);
+            const passBody = passRes.json<{ botSteps: UnoBotStep[]; match: UnoMatchStateDto }>();
+            if (passBody.botSteps.length > 0) sawBotSteps = true;
+            match = passBody.match;
+          }
+        }
+      }
+      expect(sawBotSteps).toBe(true);
+
+      const listRes = await h.app.inject({
+        method: 'GET',
+        url: '/api/games/uno/matches',
+        headers: { cookie: vanyaCookie },
+      });
+      expect(listRes.statusCode).toBe(200);
+      const list = listRes.json<UnoListResponse>();
+      expect(list.activeMatches.length + list.recentMatches.length).toBeGreaterThanOrEqual(1);
+    } finally {
+      await h.close();
+    }
+  });
+});

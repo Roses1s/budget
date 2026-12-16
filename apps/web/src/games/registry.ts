@@ -1,4 +1,4 @@
-import { Grid3x3, HeartHandshake, Ship, WholeWord } from 'lucide-react';
+import { Grid3x3, HeartHandshake, Layers, Ship, WholeWord } from 'lucide-react';
 import { lazy } from 'react';
 import { type GameModule } from './types';
 
@@ -11,6 +11,15 @@ export const GAME_MODULES: readonly GameModule[] = [
     icon: Ship,
     accentColor: '#2563eb',
     Component: lazy(() => import('./battleship/BattleshipGame')),
+  },
+  {
+    id: 'uno',
+    title: 'УНО',
+    subtitle: '108 карт: классика или «Цепочка +2/+4», на желание или с ботом',
+    playersLabel: '1–2 игрока',
+    icon: Layers,
+    accentColor: '#dc2626',
+    Component: lazy(() => import('./uno/UnoGame')),
   },
   {
     id: 'wordle',
