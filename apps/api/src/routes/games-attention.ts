@@ -109,7 +109,14 @@ export function registerGamesAttentionRoutes(
       } else if (row.gameId === 'quiz') {
         if (row.status === 'playing' && row.turnPlayer === myRole) {
           needsAction = true;
-          actionLabel = 'Пройдите викторину';
+          let isSync = false;
+          try {
+            const parsed = JSON.parse(row.stateJson) as { mode?: string };
+            isSync = parsed.mode === 'sync';
+          } catch {
+            // ignore
+          }
+          actionLabel = isSync ? 'Ответьте на блиц на совпадение' : 'Пройдите викторину';
         }
       } else if (row.gameId === 'uno') {
         if (row.status === 'playing') {

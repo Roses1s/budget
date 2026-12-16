@@ -295,7 +295,7 @@ test.describe('Tanya & Vanya PWA — End-to-End', () => {
     // Wordle daily word
     await page.goto('/games/wordle');
     await page.getByRole('button', { name: 'Слово дня', exact: true }).click();
-    await expect(page.getByText(/Слово дня \(/i)).toBeVisible();
+    await expect(page.getByText(/Слово дня \(/i).first()).toBeVisible();
     await assertNoHorizontalOverflow(page);
 
     // Gomoku vs bot
@@ -307,7 +307,7 @@ test.describe('Tanya & Vanya PWA — End-to-End', () => {
     // Couple Quiz builder
     await page.goto('/games/quiz');
     await page
-      .getByRole('button', { name: /Создать раунд|Собрать раунд/i })
+      .getByRole('button', { name: /Вопросы о себе|Создать раунд|Собрать раунд/i })
       .first()
       .click();
     await page.getByRole('button', { name: 'Отправить викторину партнёру', exact: true }).click();

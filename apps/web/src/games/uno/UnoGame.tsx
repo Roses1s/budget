@@ -179,6 +179,7 @@ export function UnoGame() {
   const [summaryOpen, setSummaryOpen] = useState(false);
   const [rulesOpen, setRulesOpen] = useState(false);
   const [historyExpanded, setHistoryExpanded] = useState(false);
+  const [handSort, setHandSort] = useState<'color' | 'value'>('color');
   const [actionError, setActionError] = useState<string | null>(null);
   const [claimError, setClaimError] = useState<string | null>(null);
   const [drawnNotice, setDrawnNotice] = useState<string | null>(null);
@@ -618,7 +619,7 @@ export function UnoGame() {
       activeReplayStep?.opponentUnoAfter ?? match?.opponentUnoDeclared ?? false;
 
     // Synchronized hand during bot replay so penalty cards appear only at the exact step bot deals them!
-    const displayedMyHand: UnoCard[] = (() => {
+    const rawMyHand: UnoCard[] = (() => {
       if (!match) return [];
       if (!botReplay) return match.myHand;
       let revealedPenalties = 0;
@@ -631,6 +632,23 @@ export function UnoGame() {
         ...botReplay.penaltyPool.slice(0, revealedPenalties),
       ]);
     })();
+
+    const displayedMyHand: UnoCard[] =
+      handSort === 'color'
+        ? rawMyHand
+        : [...rawMyHand].sort((a, b) => {
+            const valOrder = (c: UnoCard): number => {
+              if (typeof c.value === 'number') return c.value;
+              if (c.value === 'skip') return 10;
+              if (c.value === 'reverse') return 11;
+              if (c.value === 'draw2') return 12;
+              if (c.value === 'wild') return 13;
+              return 14;
+            };
+            const dv = valOrder(a) - valOrder(b);
+            if (dv !== 0) return dv;
+            return a.color.localeCompare(b.color);
+          });
 
     const selectedCards: UnoCard[] = match
       ? selectedCardIds
@@ -1050,12 +1068,16 @@ export function UnoGame() {
               {/* Opponent combo & move history log */}
               {visibleEvents.length > 0 && !activeReplayStep ? (
                 <div className="mt-3 border-t border-border/60 pt-2.5">
-                  <div className="space-y-1">
+                  <div className="space-y-1.5">
                     {visibleEvents.map((ev, idx) => (
                       <div
                         key={`${ev.at}-${idx}`}
                         className={`flex items-center justify-between gap-2 text-[11px] ${
-                          idx === 0 ? 'font-medium text-text-secondary' : 'text-text-muted'
+                          idx === 0
+                            ? ev.by === 'opponent'
+                              ? 'rounded-lg border border-accent/30 bg-accent-soft/60 px-2.5 py-1.5 font-semibold text-text'
+                              : 'font-medium text-text-secondary'
+                            : 'text-text-muted'
                         }`}
                       >
                         <span className="truncate">{ev.text}</span>
@@ -1280,11 +1302,23 @@ export function UnoGame() {
                     </span>
                   ) : null}
                 </div>
-                {match.isMyTurn && !botReplay && match.status === 'playing' ? (
-                  <span className="text-[11px] font-medium text-accent">
-                    Подходит: {match.playableCardIds.length}
-                  </span>
-                ) : null}
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      triggerHaptic(6);
+                      setHandSort((prev) => (prev === 'color' ? 'value' : 'color'));
+                    }}
+                    className="no-select rounded-lg border border-border bg-bg px-2 py-0.5 text-[11px] font-medium text-text-secondary hover:text-text"
+                  >
+                    {handSort === 'color' ? 'По цвету' : 'По номиналу'}
+                  </button>
+                  {match.isMyTurn && !botReplay && match.status === 'playing' ? (
+                    <span className="text-[11px] font-medium text-accent">
+                      Подходит: {match.playableCardIds.length}
+                    </span>
+                  ) : null}
+                </div>
               </div>
 
               {displayedMyHand.length === 0 ? (

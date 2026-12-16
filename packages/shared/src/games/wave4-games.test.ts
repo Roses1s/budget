@@ -2,12 +2,18 @@ import { describe, expect, it } from 'vitest';
 import {
   WORDLE_RU_WORDS,
   evaluateWordleGuess,
+  isPlausibleRuFiveLetterWord,
   isValidRuFiveLetterWord,
   normalizeRuWord,
   pickDailyWord,
 } from './wordle.js';
 import { checkGomokuWin, chooseGomokuBotMove, createEmptyGomokuBoard } from './gomoku.js';
-import { QUIZ_QUESTION_BANK, getQuizVerdict, scoreQuizAttempt } from './quiz.js';
+import {
+  QUIZ_QUESTION_BANK,
+  getQuizVerdict,
+  resolveQuizTemplateOptions,
+  scoreQuizAttempt,
+} from './quiz.js';
 
 describe('Wave 4 shared game engines', () => {
   it('validates Wordle dictionary, Ё normalization, daily determinism, and duplicate letter scoring', () => {
@@ -91,5 +97,28 @@ describe('Wave 4 shared game engines', () => {
 
     const r2 = scoreQuizAttempt([0, 1, 2, 3, 0], [1, 0, 0, 0, 1]);
     expect(r2.guesserWon).toBe(false);
+  });
+
+  it('Wave B shared helpers: Gomoku 11x11, Wordle plausibility, Quiz 72-question bank & sync verdict', () => {
+    const b11 = createEmptyGomokuBoard(11);
+    expect(b11).toHaveLength(11);
+    expect(b11[0]).toHaveLength(11);
+    for (let i = 0; i < 5; i += 1) b11[5]![2 + i] = 1;
+    expect(checkGomokuWin(b11, 4, 5, 1)).toHaveLength(5);
+
+    expect(isPlausibleRuFiveLetterWord('АРБУЗ')).toBe(true);
+    expect(isPlausibleRuFiveLetterWord('ЪЪЪЪЪ')).toBe(false);
+    expect(isPlausibleRuFiveLetterWord('БВГДЖ')).toBe(false);
+
+    expect(QUIZ_QUESTION_BANK).toHaveLength(72);
+    const categories = new Set(QUIZ_QUESTION_BANK.map((q) => q.category));
+    expect(categories).toEqual(new Set(['everyday', 'romance', 'fun', 'who']));
+    expect(resolveQuizTemplateOptions(['{p1}', '{p2}', 'Оба', 'Никто'], 'Таня', 'Ваня')).toEqual([
+      'Таня',
+      'Ваня',
+      'Оба',
+      'Никто',
+    ]);
+    expect(getQuizVerdict(100, 'sync')).toContain('синхронизация');
   });
 });

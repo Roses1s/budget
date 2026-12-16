@@ -1,7 +1,9 @@
 import {
+  GOMOKU_BOARD_SIZES,
   GOMOKU_QUICK_PHRASES,
-  GOMOKU_SIZE,
+  createEmptyGomokuBoard,
   type CreateGomokuMatchInput,
+  type GomokuBoardSize,
   type GomokuCoord,
   type GomokuDifficulty,
   type GomokuListResponse,
@@ -11,6 +13,10 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   Bot,
   Check,
+  ChevronLeft,
+  ChevronRight,
+  ChevronsLeft,
+  ChevronsRight,
   Flag,
   Gift,
   Grid3x3,
@@ -66,6 +72,10 @@ export default function GomokuGame() {
   const wsStatus = useRealtimeStore((s) => s.status);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [botDifficulty, setBotDifficulty] = useState<GomokuDifficulty>('medium');
+  const [boardSize, setBoardSize] = useState<GomokuBoardSize>(() =>
+    typeof window !== 'undefined' && window.innerWidth < 640 ? 11 : 15,
+  );
+  const [replayStep, setReplayStep] = useState<number | null>(null);
   const [confirmMode, setConfirmMode] = useState<boolean>(() =>
     typeof window !== 'undefined' ? window.innerWidth < 768 : true,
   );
@@ -240,14 +250,41 @@ export default function GomokuGame() {
     },
   });
 
-  // Auto-open summary modal once when the currently viewed match transitions to finished
+  const activeMatchId = activeMatch?.id ?? null;
+  const activeMatchStatus = activeMatch?.status ?? null;
   useEffect(() => {
-    if (!activeMatch) return;
-    if (activeMatch.status === 'finished' && announcedFinishIdRef.current !== activeMatch.id) {
-      announcedFinishIdRef.current = activeMatch.id;
+    if (!activeMatchId) return;
+    setReplayStep(null);
+    if (activeMatchStatus === 'finished' && announcedFinishIdRef.current !== activeMatchId) {
+      announcedFinishIdRef.current = activeMatchId;
       setSummaryOpen(true);
     }
-  }, [activeMatch]);
+  }, [activeMatchId, activeMatchStatus]);
+
+  const activeBoardSize: GomokuBoardSize = activeMatch?.boardSize ?? 15;
+  const replayActive =
+    replayStep !== null &&
+    Boolean(activeMatch && activeMatch.status !== 'playing' && activeMatch.moveHistory.length > 0);
+
+  const displayedBoard = useMemo(() => {
+    if (!activeMatch) return [];
+    if (!replayActive || replayStep === null) return activeMatch.board;
+    const b = createEmptyGomokuBoard(activeBoardSize);
+    const limit = Math.min(replayStep, activeMatch.moveHistory.length);
+    for (let i = 0; i < limit; i += 1) {
+      const m = activeMatch.moveHistory[i]!;
+      if (b[m.y]) b[m.y]![m.x] = m.symbol;
+    }
+    return b;
+  }, [activeMatch, replayActive, replayStep, activeBoardSize]);
+
+  const displayedLastMove = useMemo(() => {
+    if (!activeMatch) return null;
+    if (!replayActive || replayStep === null) return activeMatch.lastMove;
+    if (replayStep <= 0) return null;
+    const entry = activeMatch.moveHistory[Math.min(replayStep, activeMatch.moveHistory.length) - 1];
+    return entry ? { x: entry.x, y: entry.y } : null;
+  }, [activeMatch, replayActive, replayStep]);
 
   const winningSet = useMemo(() => {
     const s = new Set<string>();
@@ -284,7 +321,7 @@ export default function GomokuGame() {
         <div>
           <h1 className="text-lg font-semibold text-text">5 в ряд (Гомоку)</h1>
           <p className="text-xs text-text-muted">
-            Поле 15×15: соберите ровно 5 крестиков или ноликов подряд
+            Поле 11×11 (быстрое) или 15×15 (классика): соберите 5 знаков подряд
           </p>
         </div>
         <div className="flex items-center gap-2">
@@ -317,6 +354,7 @@ export default function GomokuGame() {
               createMut.mutate({
                 mode: 'pvp',
                 botDifficulty,
+                boardSize,
                 wager: wagerInput.trim(),
               })
             }
@@ -342,12 +380,29 @@ export default function GomokuGame() {
           <button
             type="button"
             disabled={createMut.isPending}
-            onClick={() => createMut.mutate({ mode: 'bot', botDifficulty, wager: '' })}
+            onClick={() => createMut.mutate({ mode: 'bot', botDifficulty, boardSize, wager: '' })}
             className="no-select inline-flex h-10 items-center gap-1.5 rounded-xl border border-border bg-surface px-3.5 text-xs font-medium text-text hover:bg-surface-subtle disabled:opacity-50"
           >
             <Bot className="h-4 w-4 text-accent" />
             <span>Против бота</span>
           </button>
+
+          <div className="inline-flex rounded-xl border border-border bg-surface p-0.5">
+            {GOMOKU_BOARD_SIZES.map((sz) => (
+              <button
+                key={sz}
+                type="button"
+                onClick={() => setBoardSize(sz)}
+                className={`no-select rounded-lg px-2.5 py-1.5 text-[11px] font-medium tabular-nums transition-colors ${
+                  boardSize === sz
+                    ? 'bg-accent-soft text-accent'
+                    : 'text-text-muted hover:text-text'
+                }`}
+              >
+                {sz}×{sz}
+              </button>
+            ))}
+          </div>
 
           <div className="inline-flex rounded-xl border border-border bg-surface p-0.5">
             {(['easy', 'medium', 'hard'] as const).map((diff) => (
@@ -443,8 +498,9 @@ export default function GomokuGame() {
                   )}
                 </div>
                 <div className="text-[11px] text-text-muted">
-                  Вы играете за {activeMatch.mySymbol === 1 ? 'крестики (X)' : 'нолики (O)'} ·
-                  Ходов: {activeMatch.moveCount}
+                  Поле {activeBoardSize}×{activeBoardSize} · Вы за{' '}
+                  {activeMatch.mySymbol === 1 ? 'крестики (X)' : 'нолики (O)'} · Ходов:{' '}
+                  {activeMatch.moveCount}
                 </div>
               </div>
             </div>
@@ -549,22 +605,23 @@ export default function GomokuGame() {
             </div>
           ) : null}
 
-          {/* 15x15 Responsive Board */}
+          {/* Responsive 11x11 or 15x15 Board */}
           <div className="mx-auto aspect-square w-full max-w-[480px] overflow-hidden rounded-xl border border-border bg-bg p-1">
             <div
               className="grid h-full w-full gap-[1px] bg-border/60"
               style={{
-                gridTemplateColumns: `repeat(${GOMOKU_SIZE}, minmax(0, 1fr))`,
-                gridTemplateRows: `repeat(${GOMOKU_SIZE}, minmax(0, 1fr))`,
+                gridTemplateColumns: `repeat(${activeBoardSize}, minmax(0, 1fr))`,
+                gridTemplateRows: `repeat(${activeBoardSize}, minmax(0, 1fr))`,
               }}
             >
-              {activeMatch.board.map((row, y) =>
+              {displayedBoard.map((row, y) =>
                 row.map((cell, x) => {
-                  const isLast = activeMatch.lastMove?.x === x && activeMatch.lastMove?.y === y;
-                  const isWin = winningSet.has(`${x},${y}`);
+                  const isLast = displayedLastMove?.x === x && displayedLastMove?.y === y;
+                  const showWin = !replayActive || replayStep === activeMatch.moveHistory.length;
+                  const isWin = showWin && winningSet.has(`${x},${y}`);
                   const isPending = pendingCell?.x === x && pendingCell?.y === y;
-                  const isStarPoint =
-                    (x === 3 || x === 7 || x === 11) && (y === 3 || y === 7 || y === 11);
+                  const starCoords = activeBoardSize === 11 ? [2, 5, 8] : [3, 7, 11];
+                  const isStarPoint = starCoords.includes(x) && starCoords.includes(y);
 
                   return (
                     <button
@@ -573,13 +630,15 @@ export default function GomokuGame() {
                       disabled={!activeMatch.isMyTurn || cell !== 0 || moveMut.isPending}
                       onClick={() => handleCellClick(x, y)}
                       aria-label={`Клетка ${x + 1}, ${y + 1}`}
-                      className={`no-select relative flex items-center justify-center text-[11px] font-extrabold leading-none transition-colors sm:text-sm ${
+                      className={`no-select relative flex items-center justify-center font-extrabold leading-none transition-colors ${
+                        activeBoardSize === 11 ? 'text-sm sm:text-base' : 'text-[11px] sm:text-sm'
+                      } ${
                         isWin
-                          ? 'bg-income-soft text-income'
+                          ? 'bg-income-soft text-income ring-2 ring-inset ring-income'
                           : isPending
                             ? 'bg-accent-soft ring-2 ring-inset ring-accent'
                             : isLast
-                              ? 'bg-warning-soft/70'
+                              ? 'bg-warning-soft ring-2 ring-inset ring-warning/70'
                               : 'bg-surface hover:bg-surface-subtle'
                       }`}
                     >
@@ -601,6 +660,61 @@ export default function GomokuGame() {
               )}
             </div>
           </div>
+
+          {/* Post-game Replay Scrubber */}
+          {activeMatch.status !== 'playing' && activeMatch.moveHistory.length > 0 ? (
+            <div className="mt-3 flex items-center justify-between gap-2 rounded-xl border border-border bg-bg px-3 py-2 text-xs">
+              <span className="font-medium text-text-secondary tabular-nums">
+                Разбор: ход {replayStep ?? activeMatch.moveHistory.length} /{' '}
+                {activeMatch.moveHistory.length}
+              </span>
+              <div className="flex items-center gap-1">
+                <button
+                  type="button"
+                  aria-label="В начало партии"
+                  onClick={() => setReplayStep(0)}
+                  className="no-select flex h-7 w-7 items-center justify-center rounded-lg border border-border bg-surface text-text-secondary hover:text-text"
+                >
+                  <ChevronsLeft className="h-3.5 w-3.5" />
+                </button>
+                <button
+                  type="button"
+                  aria-label="Предыдущий ход"
+                  onClick={() =>
+                    setReplayStep((prev) =>
+                      Math.max(0, (prev ?? activeMatch.moveHistory.length) - 1),
+                    )
+                  }
+                  className="no-select flex h-7 w-7 items-center justify-center rounded-lg border border-border bg-surface text-text-secondary hover:text-text"
+                >
+                  <ChevronLeft className="h-3.5 w-3.5" />
+                </button>
+                <button
+                  type="button"
+                  aria-label="Следующий ход"
+                  onClick={() =>
+                    setReplayStep((prev) =>
+                      Math.min(
+                        activeMatch.moveHistory.length,
+                        (prev ?? activeMatch.moveHistory.length) + 1,
+                      ),
+                    )
+                  }
+                  className="no-select flex h-7 w-7 items-center justify-center rounded-lg border border-border bg-surface text-text-secondary hover:text-text"
+                >
+                  <ChevronRight className="h-3.5 w-3.5" />
+                </button>
+                <button
+                  type="button"
+                  aria-label="В конец партии"
+                  onClick={() => setReplayStep(null)}
+                  className="no-select flex h-7 w-7 items-center justify-center rounded-lg border border-border bg-surface text-text-secondary hover:text-text"
+                >
+                  <ChevronsRight className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            </div>
+          ) : null}
 
           {/* Mobile Confirm Bar when 2-tap mode has a pending cell */}
           {pendingCell && activeMatch.isMyTurn ? (

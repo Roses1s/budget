@@ -6,6 +6,7 @@ import {
   submitQuizAnswersSchema,
   type QuizListResponse,
   type QuizMatchDto,
+  type QuizMode,
   type QuizStatus,
 } from '@budget/shared';
 import { and, desc, eq, ne, or } from 'drizzle-orm';
@@ -35,6 +36,7 @@ interface QuizInternalQuestion {
 }
 
 interface QuizInternalState {
+  mode?: QuizMode;
   title: string;
   questions: QuizInternalQuestion[];
   answers: number[] | null;
@@ -74,8 +76,11 @@ function toQuizDto(
   const isPlaying = row.status === 'playing';
   const revealAnswers = role === 'author' || !isPlaying;
 
+  const quizMode: QuizMode = state.mode === 'sync' ? 'sync' : 'classic';
+
   return {
     id: row.id,
+    mode: quizMode,
     title: state.title,
     status: row.status as QuizStatus,
     role,
@@ -91,7 +96,7 @@ function toQuizDto(
     correctCount: state.correctCount,
     totalCount: state.questions.length,
     percent: state.percent,
-    verdict: state.percent !== null ? getQuizVerdict(state.percent) : null,
+    verdict: state.percent !== null ? getQuizVerdict(state.percent, quizMode) : null,
     winnerId: resolveWinnerUserId(row),
     wager: state.wager ?? null,
     wagerCouponId: state.wagerCouponId ?? null,
@@ -194,10 +199,14 @@ export function registerQuizRoutes(
     const authorName = usersMap.get(userId)?.name ?? 'Партнёр';
     const ts = now();
 
-    const cleanWager = input.wager?.trim() ? input.wager.trim() : null;
+    const quizMode: QuizMode = input.mode ?? 'classic';
+    const cleanWager = quizMode === 'classic' && input.wager?.trim() ? input.wager.trim() : null;
 
     const state: QuizInternalState = {
-      title: input.title?.trim() || `Вопросы от ${authorName}`,
+      mode: quizMode,
+      title:
+        input.title?.trim() ||
+        (quizMode === 'sync' ? `Блиц на совпадение от ${authorName}` : `Вопросы от ${authorName}`),
       questions: input.questions.map((q) => ({
         prompt: q.prompt,
         options: q.options,
@@ -288,7 +297,9 @@ export function registerQuizRoutes(
       state.correctCount = scored.correctCount;
       state.percent = scored.percent;
 
-      const winnerRole: 'p1' | 'p2' = scored.guesserWon ? 'p2' : 'p1';
+      const quizMode: QuizMode = state.mode === 'sync' ? 'sync' : 'classic';
+      const winnerRole: 'p1' | 'p2' | null =
+        quizMode === 'sync' ? null : scored.guesserWon ? 'p2' : 'p1';
 
       tx.update(gameMatches)
         .set({

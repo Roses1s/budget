@@ -1,11 +1,15 @@
 import {
+  QUIZ_CATEGORY_LABELS,
   QUIZ_MAX_QUESTIONS,
   QUIZ_MIN_QUESTIONS,
   QUIZ_QUESTION_BANK,
   QUIZ_QUICK_PHRASES,
+  resolveQuizTemplateOptions,
   type CreateQuizMatchInput,
+  type QuizCategory,
   type QuizListResponse,
   type QuizMatchDto,
+  type QuizMode,
 } from '@budget/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
@@ -66,8 +70,17 @@ interface DraftQuestion {
   correctIndex: number;
 }
 
-function pickRandomDraftQuestions(count = 5): DraftQuestion[] {
-  const pool = [...QUIZ_QUESTION_BANK];
+function pickRandomDraftQuestions(
+  count = 5,
+  category: QuizCategory | 'all' = 'all',
+  p1 = 'Таня',
+  p2 = 'Ваня',
+): DraftQuestion[] {
+  const filtered =
+    category === 'all'
+      ? QUIZ_QUESTION_BANK
+      : QUIZ_QUESTION_BANK.filter((q) => q.category === category);
+  const pool = [...(filtered.length >= count ? filtered : QUIZ_QUESTION_BANK)];
   for (let i = pool.length - 1; i > 0; i -= 1) {
     const j = Math.floor(Math.random() * (i + 1));
     [pool[i], pool[j]] = [pool[j]!, pool[i]!];
@@ -75,7 +88,7 @@ function pickRandomDraftQuestions(count = 5): DraftQuestion[] {
   return pool.slice(0, count).map((tpl, idx) => ({
     key: `${tpl.id}-${Date.now()}-${idx}`,
     prompt: tpl.prompt,
-    options: [...tpl.options] as [string, string, string, string],
+    options: resolveQuizTemplateOptions(tpl.options, p1, p2),
     correctIndex: 0,
   }));
 }
@@ -84,6 +97,8 @@ export default function QuizGame() {
   const qc = useQueryClient();
   const { data: me } = useMeQuery();
   const myId = me?.user.id ?? '';
+  const myName = me?.user.name ?? 'Таня';
+  const partnerName = me?.partner?.name ?? (myName === 'Таня' ? 'Ваня' : 'Таня');
   const wsStatus = useRealtimeStore((s) => s.status);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [answersMap, setAnswersMap] = useState<Record<string, (number | null)[]>>({});
@@ -91,10 +106,12 @@ export default function QuizGame() {
 
   // Builder overlay state
   const [builderOpen, setBuilderOpen] = useState(false);
+  const [builderMode, setBuilderMode] = useState<QuizMode>('classic');
+  const [builderCategory, setBuilderCategory] = useState<QuizCategory | 'all'>('all');
   const [quizTitle, setQuizTitle] = useState('');
   const [quizWager, setQuizWager] = useState('');
   const [draftQuestions, setDraftQuestions] = useState<DraftQuestion[]>(() =>
-    pickRandomDraftQuestions(5),
+    pickRandomDraftQuestions(5, 'all'),
   );
   const [builderError, setBuilderError] = useState<string | null>(null);
   const [abandonOpen, setAbandonOpen] = useState(false);
@@ -246,18 +263,30 @@ export default function QuizGame() {
     }
   }, [activeMatch]);
 
-  const openBuilder = () => {
-    setDraftQuestions(pickRandomDraftQuestions(5));
+  const openBuilder = (mode: QuizMode = 'classic') => {
+    const initialCat: QuizCategory | 'all' = mode === 'sync' ? 'who' : 'all';
+    setBuilderMode(mode);
+    setBuilderCategory(initialCat);
+    setDraftQuestions(pickRandomDraftQuestions(5, initialCat, myName, partnerName));
     setQuizTitle('');
     setQuizWager('');
     setBuilderError(null);
     setBuilderOpen(true);
   };
 
+  const handleCategoryChange = (cat: QuizCategory | 'all') => {
+    setBuilderCategory(cat);
+    setDraftQuestions(pickRandomDraftQuestions(5, cat, myName, partnerName));
+  };
+
   const replaceDraftWithRandom = (idx: number) => {
     const usedPrompts = new Set(draftQuestions.map((q) => q.prompt));
-    const candidates = QUIZ_QUESTION_BANK.filter((q) => !usedPrompts.has(q.prompt));
-    const pool = candidates.length > 0 ? candidates : QUIZ_QUESTION_BANK;
+    const catPool =
+      builderCategory === 'all'
+        ? QUIZ_QUESTION_BANK
+        : QUIZ_QUESTION_BANK.filter((q) => q.category === builderCategory);
+    const candidates = catPool.filter((q) => !usedPrompts.has(q.prompt));
+    const pool = candidates.length > 0 ? candidates : catPool;
     const picked = pool[Math.floor(Math.random() * pool.length)]!;
     setDraftQuestions((prev) =>
       prev.map((q, i) =>
@@ -265,7 +294,7 @@ export default function QuizGame() {
           ? {
               key: `${picked.id}-${Date.now()}`,
               prompt: picked.prompt,
-              options: [...picked.options] as [string, string, string, string],
+              options: resolveQuizTemplateOptions(picked.options, myName, partnerName),
               correctIndex: 0,
             }
           : q,
@@ -276,14 +305,20 @@ export default function QuizGame() {
   const addDraftQuestion = () => {
     if (draftQuestions.length >= QUIZ_MAX_QUESTIONS) return;
     const usedPrompts = new Set(draftQuestions.map((q) => q.prompt));
+    const catPool =
+      builderCategory === 'all'
+        ? QUIZ_QUESTION_BANK
+        : QUIZ_QUESTION_BANK.filter((q) => q.category === builderCategory);
     const candidate =
-      QUIZ_QUESTION_BANK.find((q) => !usedPrompts.has(q.prompt)) ?? QUIZ_QUESTION_BANK[0]!;
+      catPool.find((q) => !usedPrompts.has(q.prompt)) ??
+      QUIZ_QUESTION_BANK.find((q) => !usedPrompts.has(q.prompt)) ??
+      QUIZ_QUESTION_BANK[0]!;
     setDraftQuestions((prev) => [
       ...prev,
       {
         key: `q-${Date.now()}-${prev.length}`,
         prompt: candidate.prompt,
-        options: [...candidate.options] as [string, string, string, string],
+        options: resolveQuizTemplateOptions(candidate.options, myName, partnerName),
         correctIndex: 0,
       },
     ]);
@@ -302,8 +337,9 @@ export default function QuizGame() {
       }
     }
     createMut.mutate({
+      mode: builderMode,
       title: quizTitle.trim() || undefined,
-      wager: quizWager.trim(),
+      wager: builderMode === 'classic' ? quizWager.trim() : '',
       questions: draftQuestions.map((q) => ({
         prompt: q.prompt.trim(),
         options: q.options.map((o) => o.trim()),
@@ -354,12 +390,12 @@ export default function QuizGame() {
       {/* Header */}
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
-          <h1 className="text-lg font-semibold text-text">Насколько хорошо ты меня знаешь</h1>
+          <h1 className="text-lg font-semibold text-text">Викторина о нас</h1>
           <p className="text-xs text-text-muted">
-            Соберите мини-раунд из вопросов о себе и проверьте, угадает ли партнёр
+            Вопросы о себе или слепой блиц «Насколько мы совпадаем» (72 вопроса в 4 категориях)
           </p>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           {stats && stats.completed > 0 ? (
             <div className="flex items-center gap-1.5 rounded-xl border border-border bg-surface px-2.5 py-1.5 text-xs text-text-secondary">
               <Trophy className="h-3.5 w-3.5 text-warning" />
@@ -376,11 +412,19 @@ export default function QuizGame() {
           </button>
           <button
             type="button"
-            onClick={openBuilder}
+            onClick={() => openBuilder('sync')}
+            className="no-select inline-flex h-10 items-center gap-1.5 rounded-xl border border-accent/40 bg-accent-soft px-3 text-xs font-semibold text-accent hover:opacity-95"
+          >
+            <Sparkles className="h-3.5 w-3.5" />
+            <span>Блиц-совпадение</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => openBuilder('classic')}
             className="no-select inline-flex h-10 items-center gap-1.5 rounded-xl bg-accent px-3.5 text-xs font-semibold text-accent-fg hover:opacity-95"
           >
             <Plus className="h-4 w-4" />
-            <span>Создать раунд</span>
+            <span>Вопросы о себе</span>
           </button>
         </div>
       </div>
@@ -420,10 +464,18 @@ export default function QuizGame() {
         <section className="space-y-3 rounded-2xl border border-border bg-surface p-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
-              <h2 className="text-base font-semibold text-text">{activeMatch.title}</h2>
+              <div className="flex items-center gap-2">
+                <h2 className="text-base font-semibold text-text">{activeMatch.title}</h2>
+                {activeMatch.mode === 'sync' ? (
+                  <span className="rounded-full bg-accent-soft px-2 py-0.5 text-[10px] font-semibold text-accent">
+                    Блиц-совпадение
+                  </span>
+                ) : null}
+              </div>
               <p className="text-xs text-text-muted">
-                Автор: {activeMatch.authorName} · Угадывает: {activeMatch.guesserName} ·{' '}
-                {activeMatch.totalCount} вопр.
+                {activeMatch.mode === 'sync'
+                  ? `Начал(а): ${activeMatch.authorName} · Отвечает: ${activeMatch.guesserName} · ${activeMatch.totalCount} вопр.`
+                  : `Автор: ${activeMatch.authorName} · Угадывает: ${activeMatch.guesserName} · ${activeMatch.totalCount} вопр.`}
               </p>
             </div>
             {activeMatch.status === 'playing' ? (
@@ -472,11 +524,11 @@ export default function QuizGame() {
                 ) : null}
                 <button
                   type="button"
-                  onClick={openBuilder}
+                  onClick={() => openBuilder(activeMatch.mode)}
                   className="no-select inline-flex items-center gap-1 rounded-lg bg-accent-soft px-3 py-1.5 text-xs font-semibold text-accent hover:opacity-90"
                 >
                   <Sparkles className="h-3.5 w-3.5" />
-                  <span>Поменяться ролями</span>
+                  <span>{activeMatch.mode === 'sync' ? 'Новый блиц' : 'Поменяться ролями'}</span>
                 </button>
               </div>
             )}
@@ -511,7 +563,13 @@ export default function QuizGame() {
                   {activeMatch.correctCount} из {activeMatch.totalCount} ({activeMatch.percent}%)
                 </div>
                 <span className="rounded-full bg-surface px-2.5 py-0.5 text-xs font-semibold text-accent">
-                  {activeMatch.percent >= 60 ? 'Отличное попадание!' : 'Есть о чём поболтать'}
+                  {activeMatch.mode === 'sync'
+                    ? activeMatch.percent >= 60
+                      ? 'На одной волне!'
+                      : 'Разные взгляды!'
+                    : activeMatch.percent >= 60
+                      ? 'Отличное попадание!'
+                      : 'Есть о чём поболтать'}
                 </span>
               </div>
               {activeMatch.verdict ? (
@@ -545,6 +603,7 @@ export default function QuizGame() {
                       const isCorrectOption = q.correctIndex === optIdx;
                       const isPartnerPick = selectedOpt === optIdx;
                       const isFinished = activeMatch.status === 'finished';
+                      const isSync = activeMatch.mode === 'sync';
 
                       let cls = 'border-border bg-surface text-text-secondary hover:text-text';
                       if (activeMatch.canSubmit) {
@@ -552,7 +611,13 @@ export default function QuizGame() {
                           cls = 'border-accent bg-accent-soft text-accent font-semibold';
                         }
                       } else if (isFinished) {
-                        if (isCorrectOption) {
+                        if (isSync) {
+                          if (isCorrectOption && isPartnerPick) {
+                            cls = 'border-income bg-income-soft text-income font-semibold';
+                          } else if (isCorrectOption || isPartnerPick) {
+                            cls = 'border-accent/50 bg-accent-soft/60 text-text font-medium';
+                          }
+                        } else if (isCorrectOption) {
                           cls = 'border-income bg-income-soft text-income font-semibold';
                         } else if (isPartnerPick) {
                           cls = 'border-expense bg-expense-soft text-expense';
@@ -571,7 +636,21 @@ export default function QuizGame() {
                           className={`no-select flex items-center justify-between gap-2 rounded-xl border px-3 py-2 text-left text-xs transition-colors disabled:cursor-default ${cls}`}
                         >
                           <span className="min-w-0">{opt}</span>
-                          {isFinished && isCorrectOption ? (
+                          {isFinished && isSync ? (
+                            isCorrectOption && isPartnerPick ? (
+                              <span className="shrink-0 rounded-full bg-income/15 px-1.5 py-0.5 text-[10px] font-semibold text-income">
+                                Оба!
+                              </span>
+                            ) : isCorrectOption ? (
+                              <span className="shrink-0 rounded-full bg-surface px-1.5 py-0.5 text-[10px] font-medium text-accent">
+                                {activeMatch.authorName}
+                              </span>
+                            ) : isPartnerPick ? (
+                              <span className="shrink-0 rounded-full bg-surface px-1.5 py-0.5 text-[10px] font-medium text-text-secondary">
+                                {activeMatch.guesserName}
+                              </span>
+                            ) : null
+                          ) : isFinished && isCorrectOption ? (
                             <CheckCircle2 className="h-4 w-4 shrink-0 text-income" />
                           ) : isFinished && isPartnerPick && !isCorrectOption ? (
                             <XCircle className="h-4 w-4 shrink-0 text-expense" />
@@ -622,14 +701,24 @@ export default function QuizGame() {
             Выберите 3–7 вопросов из готового банка (или напишите свои), отметьте правильные ответы
             о себе и отправьте партнёру!
           </p>
-          <button
-            type="button"
-            onClick={openBuilder}
-            className="no-select mt-3 inline-flex h-10 items-center gap-1.5 rounded-xl bg-accent px-4 text-xs font-semibold text-accent-fg"
-          >
-            <Plus className="h-4 w-4" />
-            <span>Собрать раунд</span>
-          </button>
+          <div className="mt-3 flex flex-wrap justify-center gap-2">
+            <button
+              type="button"
+              onClick={() => openBuilder('classic')}
+              className="no-select inline-flex h-10 items-center gap-1.5 rounded-xl bg-accent px-4 text-xs font-semibold text-accent-fg"
+            >
+              <Plus className="h-4 w-4" />
+              <span>Вопросы о себе</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => openBuilder('sync')}
+              className="no-select inline-flex h-10 items-center gap-1.5 rounded-xl border border-accent/40 bg-accent-soft px-4 text-xs font-semibold text-accent"
+            >
+              <Sparkles className="h-3.5 w-3.5" />
+              <span>Блиц-совпадение</span>
+            </button>
+          </div>
         </div>
       )}
 
@@ -668,8 +757,14 @@ export default function QuizGame() {
       <AdaptiveOverlay
         open={builderOpen}
         onOpenChange={setBuilderOpen}
-        title="Собрать викторину о себе"
-        description="Отметьте галочкой свой правильный ответ в каждом вопросе"
+        title={
+          builderMode === 'sync' ? 'Блиц «Насколько мы совпадаем»' : 'Собрать викторину о себе'
+        }
+        description={
+          builderMode === 'sync'
+            ? 'Отметьте свои ответы вслепую — партнёр ответит на те же вопросы, и вы увидите % совпадений'
+            : 'Отметьте галочкой свой правильный ответ в каждом вопросе'
+        }
       >
         <form onSubmit={handleCreateQuiz} className="space-y-4">
           {builderError ? (
@@ -677,6 +772,50 @@ export default function QuizGame() {
               {builderError}
             </div>
           ) : null}
+
+          {/* Mode toggle */}
+          <div className="grid grid-cols-2 gap-1.5 rounded-xl border border-border bg-bg p-1">
+            <button
+              type="button"
+              onClick={() => setBuilderMode('classic')}
+              className={`no-select rounded-lg px-2.5 py-1.5 text-xs font-medium transition-colors ${
+                builderMode === 'classic'
+                  ? 'bg-accent text-accent-fg'
+                  : 'text-text-secondary hover:text-text'
+              }`}
+            >
+              Вопросы о себе
+            </button>
+            <button
+              type="button"
+              onClick={() => setBuilderMode('sync')}
+              className={`no-select rounded-lg px-2.5 py-1.5 text-xs font-medium transition-colors ${
+                builderMode === 'sync'
+                  ? 'bg-accent text-accent-fg'
+                  : 'text-text-secondary hover:text-text'
+              }`}
+            >
+              Блиц на совпадение
+            </button>
+          </div>
+
+          {/* Category filter chips */}
+          <div className="flex flex-wrap gap-1.5">
+            {(['all', 'everyday', 'romance', 'fun', 'who'] as const).map((cat) => (
+              <button
+                key={cat}
+                type="button"
+                onClick={() => handleCategoryChange(cat)}
+                className={`no-select rounded-full border px-2.5 py-1 text-[11px] font-medium transition-colors ${
+                  builderCategory === cat
+                    ? 'border-accent bg-accent-soft text-accent'
+                    : 'border-border bg-surface text-text-secondary hover:text-text'
+                }`}
+              >
+                {cat === 'all' ? 'Все темы (72)' : QUIZ_CATEGORY_LABELS[cat]}
+              </button>
+            ))}
+          </div>
 
           <div className="flex flex-wrap items-center gap-2">
             <input
@@ -689,7 +828,9 @@ export default function QuizGame() {
             />
             <button
               type="button"
-              onClick={() => setDraftQuestions(pickRandomDraftQuestions(5))}
+              onClick={() =>
+                setDraftQuestions(pickRandomDraftQuestions(5, builderCategory, myName, partnerName))
+              }
               className="no-select inline-flex h-10 shrink-0 items-center gap-1.5 rounded-xl border border-border bg-surface px-3 text-xs font-medium text-accent hover:bg-surface-subtle"
             >
               <Shuffle className="h-3.5 w-3.5" />
@@ -803,14 +944,20 @@ export default function QuizGame() {
             </button>
           ) : null}
 
-          <GameWagerPicker value={quizWager} onChange={setQuizWager} />
+          {builderMode === 'classic' ? (
+            <GameWagerPicker value={quizWager} onChange={setQuizWager} />
+          ) : null}
 
           <button
             type="submit"
             disabled={createMut.isPending}
             className="no-select h-11 w-full rounded-xl bg-accent text-sm font-semibold text-accent-fg hover:opacity-95 disabled:opacity-50"
           >
-            {createMut.isPending ? 'Отправка партнёру...' : 'Отправить викторину партнёру'}
+            {createMut.isPending
+              ? 'Отправка партнёру...'
+              : builderMode === 'sync'
+                ? 'Отправить блиц партнёру'
+                : 'Отправить викторину партнёру'}
           </button>
         </form>
       </AdaptiveOverlay>
@@ -833,16 +980,26 @@ export default function QuizGame() {
         <GameSummaryModal
           open={summaryOpen}
           onClose={() => setSummaryOpen(false)}
-          outcome={activeMatch.winnerId === myId ? 'win' : 'lose'}
+          outcome={
+            activeMatch.mode === 'sync'
+              ? (activeMatch.percent ?? 0) >= 60
+                ? 'win'
+                : 'draw'
+              : activeMatch.winnerId === myId
+                ? 'win'
+                : 'lose'
+          }
           title={
             activeMatch.percent !== null
-              ? `Результат: ${activeMatch.correctCount} из ${activeMatch.totalCount} (${activeMatch.percent}%)`
+              ? activeMatch.mode === 'sync'
+                ? `Совпали на ${activeMatch.percent}% (${activeMatch.correctCount} из ${activeMatch.totalCount})`
+                : `Результат: ${activeMatch.correctCount} из ${activeMatch.totalCount} (${activeMatch.percent}%)`
               : 'Раунд завершён'
           }
           subtitle={activeMatch.verdict ?? activeMatch.title}
           metrics={[
             {
-              label: 'Угадано',
+              label: activeMatch.mode === 'sync' ? 'Совпало' : 'Угадано',
               value: `${activeMatch.correctCount ?? 0} из ${activeMatch.totalCount}`,
             },
             { label: 'Совпадение', value: `${activeMatch.percent ?? 0}%` },
@@ -852,10 +1009,10 @@ export default function QuizGame() {
           canClaimWager={activeMatch.winnerId === myId}
           claimPending={claimWagerMut.isPending}
           onClaimWager={() => claimWagerMut.mutate(activeMatch.id)}
-          primaryActionLabel="Поменяться ролями"
+          primaryActionLabel={activeMatch.mode === 'sync' ? 'Новый блиц' : 'Поменяться ролями'}
           onPrimaryAction={() => {
             setSummaryOpen(false);
-            openBuilder();
+            openBuilder(activeMatch.mode);
           }}
         />
       ) : null}

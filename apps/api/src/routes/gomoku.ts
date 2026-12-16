@@ -6,12 +6,14 @@ import {
   gameReactionInputSchema,
   gomokuMoveSchema,
   isGomokuBoardFull,
+  type GomokuBoardSize,
   type GomokuCell,
   type GomokuCoord,
   type GomokuDifficulty,
   type GomokuListResponse,
   type GomokuMatchDto,
   type GomokuMode,
+  type GomokuMoveEntry,
   type GomokuStatus,
 } from '@budget/shared';
 import { and, desc, eq, ne, or } from 'drizzle-orm';
@@ -35,9 +37,11 @@ const GAME_ID = 'gomoku';
 const idParamSchema = z.object({ id: z.string().min(1) });
 
 interface GomokuInternalState {
+  boardSize?: GomokuBoardSize;
   board: GomokuCell[][];
   botDifficulty: GomokuDifficulty | null;
   moveCount: number;
+  moveHistory?: GomokuMoveEntry[];
   lastMove: GomokuCoord | null;
   winningLine: GomokuCoord[] | null;
   winnerSymbol: 1 | 2 | null;
@@ -46,6 +50,11 @@ interface GomokuInternalState {
   wagerCouponId?: string | null;
   lastReaction?: InternalGameReaction | null;
   rematchMatchId?: string | null;
+}
+
+function resolveBoardSize(state: GomokuInternalState): GomokuBoardSize {
+  if (state.boardSize === 11 || state.boardSize === 15) return state.boardSize;
+  return state.board.length === 11 ? 11 : 15;
 }
 
 function parseState(raw: string): GomokuInternalState {
@@ -81,6 +90,7 @@ function toGomokuDto(
   return {
     id: row.id,
     mode: row.mode as GomokuMode,
+    boardSize: resolveBoardSize(state),
     botDifficulty: state.botDifficulty,
     status: row.status as GomokuStatus,
     mySymbol,
@@ -88,6 +98,7 @@ function toGomokuDto(
     isMyTurn: row.status === 'playing' && row.turnPlayer === myRole,
     board: state.board,
     moveCount: state.moveCount,
+    moveHistory: state.moveHistory ?? [],
     lastMove: state.lastMove,
     winningLine: state.winningLine,
     winnerId: resolveWinnerUserId(row),
@@ -200,11 +211,14 @@ export function registerGomokuRoutes(
     }
 
     const cleanWager = input.mode === 'pvp' && input.wager?.trim() ? input.wager.trim() : null;
+    const boardSize: GomokuBoardSize = input.boardSize;
 
     const state: GomokuInternalState = {
-      board: createEmptyGomokuBoard(),
+      boardSize,
+      board: createEmptyGomokuBoard(boardSize),
       botDifficulty: input.mode === 'bot' ? input.botDifficulty : null,
       moveCount: 0,
+      moveHistory: [],
       lastMove: null,
       winningLine: null,
       winnerSymbol: null,
@@ -277,6 +291,10 @@ export function registerGomokuRoutes(
       }
 
       const state = parseState(row.stateJson);
+      const boardSize = resolveBoardSize(state);
+      if (input.x >= boardSize || input.y >= boardSize) {
+        throw new HttpError(400, 'Координаты выходят за пределы поля');
+      }
       if (state.board[input.y]?.[input.x] !== 0) {
         throw new HttpError(400, 'Эта клетка уже занята');
       }
@@ -285,6 +303,10 @@ export function registerGomokuRoutes(
       state.board[input.y]![input.x] = mySymbol;
       state.moveCount += 1;
       state.lastMove = { x: input.x, y: input.y };
+      state.moveHistory = [
+        ...(state.moveHistory ?? []),
+        { x: input.x, y: input.y, symbol: mySymbol },
+      ];
 
       let status: GomokuStatus = 'playing';
       let winnerRole: 'p1' | 'p2' | null = null;
@@ -308,6 +330,10 @@ export function registerGomokuRoutes(
         state.board[botCoord.y]![botCoord.x] = 2;
         state.moveCount += 1;
         state.lastMove = botCoord;
+        state.moveHistory = [
+          ...(state.moveHistory ?? []),
+          { x: botCoord.x, y: botCoord.y, symbol: 2 },
+        ];
 
         const botWin = checkGomokuWin(state.board, botCoord.x, botCoord.y, 2);
         if (botWin) {
@@ -527,10 +553,13 @@ export function registerGomokuRoutes(
       const nextP1 = row.mode === 'pvp' && row.player2Id ? row.player2Id : row.player1Id;
       const nextP2 = row.mode === 'pvp' ? row.player1Id : null;
 
+      const prevBoardSize = resolveBoardSize(prevState);
       const nextState: GomokuInternalState = {
-        board: createEmptyGomokuBoard(),
+        boardSize: prevBoardSize,
+        board: createEmptyGomokuBoard(prevBoardSize),
         botDifficulty: prevState.botDifficulty,
         moveCount: 0,
+        moveHistory: [],
         lastMove: null,
         winningLine: null,
         winnerSymbol: null,

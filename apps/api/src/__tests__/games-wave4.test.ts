@@ -295,4 +295,150 @@ describe('Wave 4 Mini-Games API (Wordle, Gomoku, Couple Quiz & Attention)', () =
     expect(ov.allTime.partnerWins).toBe(0);
     expect(ov.byGame.gomoku.myWins).toBe(1);
   });
+
+  it('Wave B: Gomoku 11x11 + moveHistory, Wordle dailyDuel/hint/plausibility, Quiz sync blitz & 72-question bank', async () => {
+    // 1. Gomoku 11x11 board + bounds + moveHistory + rematch preserving boardSize
+    const g11Res = await harness.app.inject({
+      method: 'POST',
+      url: '/api/games/gomoku/matches',
+      headers: { cookie: vanyaCookie },
+      payload: { mode: 'pvp', boardSize: 11 },
+    });
+    expect(g11Res.statusCode).toBe(201);
+    const g11 = (g11Res.json() as { match: GomokuMatchDto }).match;
+    expect(g11.boardSize).toBe(11);
+    expect(g11.board).toHaveLength(11);
+    expect(g11.board[0]).toHaveLength(11);
+
+    // Out-of-bounds move on 11x11 must be rejected
+    const oobRes = await harness.app.inject({
+      method: 'POST',
+      url: `/api/games/gomoku/matches/${g11.id}/move`,
+      headers: { cookie: vanyaCookie },
+      payload: { x: 11, y: 0 },
+    });
+    expect(oobRes.statusCode).toBe(400);
+
+    // Play quick 5-in-a-row win on 11x11 and verify moveHistory
+    for (let i = 0; i < 5; i++) {
+      await harness.app.inject({
+        method: 'POST',
+        url: `/api/games/gomoku/matches/${g11.id}/move`,
+        headers: { cookie: vanyaCookie },
+        payload: { x: i, y: 0 },
+      });
+      if (i < 4) {
+        await harness.app.inject({
+          method: 'POST',
+          url: `/api/games/gomoku/matches/${g11.id}/move`,
+          headers: { cookie: tanyaCookie },
+          payload: { x: i, y: 1 },
+        });
+      }
+    }
+    const gListRes = await harness.app.inject({
+      method: 'GET',
+      url: '/api/games/gomoku/matches',
+      headers: { cookie: vanyaCookie },
+    });
+    const gDone = (gListRes.json() as { recentMatches: GomokuMatchDto[] }).recentMatches.find(
+      (m) => m.id === g11.id,
+    );
+    expect(gDone?.status).toBe('finished');
+    expect(gDone?.moveHistory).toHaveLength(9);
+
+    const g11RematchRes = await harness.app.inject({
+      method: 'POST',
+      url: `/api/games/gomoku/matches/${g11.id}/rematch`,
+      headers: { cookie: vanyaCookie },
+    });
+    expect(g11RematchRes.statusCode).toBe(201);
+    expect((g11RematchRes.json() as { match: GomokuMatchDto }).match.boardSize).toBe(11);
+
+    // 2. Wordle Wave B: hint, plausibility guard, and spoiler-free dailyDuel
+    const wdVanyaRes = await harness.app.inject({
+      method: 'POST',
+      url: '/api/games/wordle/matches',
+      headers: { cookie: vanyaCookie },
+      payload: { mode: 'daily' },
+    });
+    expect(wdVanyaRes.statusCode).toBe(201);
+    const wdVanya = (wdVanyaRes.json() as { match: WordleMatchDto }).match;
+    expect(wdVanya.canRevealHint).toBe(true);
+
+    // Calling daily again on the same day returns the existing match (1-per-day)
+    const wdVanyaAgain = await harness.app.inject({
+      method: 'POST',
+      url: '/api/games/wordle/matches',
+      headers: { cookie: vanyaCookie },
+      payload: { mode: 'daily' },
+    });
+    expect((wdVanyaAgain.json() as { match: WordleMatchDto }).match.id).toBe(wdVanya.id);
+
+    // Gibberish rejected in daily mode
+    const badGuessRes = await harness.app.inject({
+      method: 'POST',
+      url: `/api/games/wordle/matches/${wdVanya.id}/guess`,
+      headers: { cookie: vanyaCookie },
+      payload: { word: 'ЪЪЪЪЪ' },
+    });
+    expect(badGuessRes.statusCode).toBe(400);
+
+    // Reveal 1-letter hint once, second call must fail
+    const hintRes = await harness.app.inject({
+      method: 'POST',
+      url: `/api/games/wordle/matches/${wdVanya.id}/hint`,
+      headers: { cookie: vanyaCookie },
+    });
+    expect(hintRes.statusCode).toBe(200);
+    const hintedMatch = (hintRes.json() as { match: WordleMatchDto }).match;
+    expect(hintedMatch.revealedHint).not.toBeNull();
+    expect(hintedMatch.canRevealHint).toBe(false);
+
+    // Calling hint a second time is idempotent — returns the exact same revealedHint (never a 2nd letter)
+    const hintAgainRes = await harness.app.inject({
+      method: 'POST',
+      url: `/api/games/wordle/matches/${wdVanya.id}/hint`,
+      headers: { cookie: vanyaCookie },
+    });
+    expect(hintAgainRes.statusCode).toBe(200);
+    expect((hintAgainRes.json() as { match: WordleMatchDto }).match.revealedHint).toEqual(
+      hintedMatch.revealedHint,
+    );
+
+    // 3. Quiz Wave B: Sync Blitz mode & 72-question bank
+    const syncRes = await harness.app.inject({
+      method: 'POST',
+      url: '/api/games/quiz/matches',
+      headers: { cookie: vanyaCookie },
+      payload: {
+        mode: 'sync',
+        questions: [
+          {
+            prompt: 'Кто дольше собирается?',
+            options: ['Таня', 'Ваня', 'Оба', 'Никто'],
+            correctIndex: 0,
+          },
+          { prompt: 'Море или горы?', options: ['Море', 'Горы', 'Оба', 'Дома'], correctIndex: 1 },
+          { prompt: 'Кофе или чай?', options: ['Кофе', 'Чай', 'Какао', 'Вода'], correctIndex: 0 },
+        ],
+      },
+    });
+    expect(syncRes.statusCode).toBe(201);
+    const syncMatch = (syncRes.json() as { match: QuizMatchDto }).match;
+    expect(syncMatch.mode).toBe('sync');
+
+    const syncSubmitRes = await harness.app.inject({
+      method: 'POST',
+      url: `/api/games/quiz/matches/${syncMatch.id}/submit`,
+      headers: { cookie: tanyaCookie },
+      payload: { answers: [0, 1, 2] },
+    });
+    expect(syncSubmitRes.statusCode).toBe(200);
+    const syncDone = (syncSubmitRes.json() as { match: QuizMatchDto }).match;
+    expect(syncDone.status).toBe('finished');
+    expect(syncDone.winnerId).toBeNull();
+    expect(syncDone.correctCount).toBe(2);
+    expect(syncDone.percent).toBe(67);
+  });
 });

@@ -17,7 +17,9 @@ import {
   CornerDownLeft,
   Delete,
   Flag,
+  Flame,
   Gift,
+  Lightbulb,
   Loader2,
   RefreshCw,
   Shuffle,
@@ -110,6 +112,8 @@ export default function WordleGame() {
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [draft, setDraft] = useState('');
   const [errorText, setErrorText] = useState<string | null>(null);
+  const [shakeCount, setShakeCount] = useState(0);
+  const [lastFlipped, setLastFlipped] = useState<{ matchId: string; row: number } | null>(null);
 
   // PvP creation overlay
   const [pvpOpen, setPvpOpen] = useState(false);
@@ -209,6 +213,7 @@ export default function WordleGame() {
         void qc.invalidateQueries({ queryKey: WORDLE_LIST_KEY });
         void qc.invalidateQueries({ queryKey: ['games', 'overview'] });
       }
+      setLastFlipped({ matchId: res.match.id, row: Math.max(0, res.match.attempts.length - 1) });
       setDraft('');
       setErrorText(null);
       if (res.match.wonByGuesser === true) {
@@ -224,9 +229,27 @@ export default function WordleGame() {
     },
     onError: (err) => {
       setErrorText(err instanceof Error ? err.message : 'Не удалось отправить слово');
+      setShakeCount((c) => c + 1);
       void qc.invalidateQueries({ queryKey: WORDLE_LIST_KEY });
       playGameSound('error', soundEnabled);
       triggerHaptic(30);
+    },
+  });
+
+  const hintMut = useMutation({
+    mutationFn: (id: string) =>
+      apiFetch<{ match: WordleMatchDto }>(`/api/games/wordle/matches/${id}/hint`, {
+        method: 'POST',
+      }),
+    onSuccess: (res) => {
+      qc.setQueryData<WordleListResponse>(WORDLE_LIST_KEY, (prev) =>
+        applyWordleMatchToCache(prev, res.match),
+      );
+      playGameSound('reveal', soundEnabled);
+      triggerHaptic(15);
+    },
+    onError: (err) => {
+      setErrorText(err instanceof Error ? err.message : 'Подсказка недоступна');
     },
   });
 
@@ -304,6 +327,7 @@ export default function WordleGame() {
     const normalized = normalizeRuWord(draft);
     if (!isValidRuFiveLetterWord(normalized)) {
       setErrorText('Введите 5 русских букв');
+      setShakeCount((c) => c + 1);
       triggerHaptic(30);
       return;
     }
@@ -365,6 +389,8 @@ export default function WordleGame() {
   };
 
   const stats = listQuery.data?.stats;
+  const dailyDuel = listQuery.data?.dailyDuel;
+  const maxDist = stats ? Math.max(1, ...stats.distribution) : 1;
 
   return (
     <div className="space-y-4">
@@ -428,6 +454,82 @@ export default function WordleGame() {
           <span>Случайное слово</span>
         </button>
       </div>
+
+      {/* Daily Duel & Streak card */}
+      {dailyDuel ? (
+        <div className="rounded-2xl border border-border bg-surface p-3.5 shadow-[var(--shadow-card)]">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <Calendar className="h-4 w-4 text-accent" />
+              <div>
+                <div className="text-xs font-semibold text-text">
+                  Слово дня · Дуэль ({dailyDuel.date})
+                </div>
+                <div className="text-[11px] text-text-muted">
+                  Одно общее слово на сегодня — сетка партнёра откроется без спойлеров после вашей
+                  попытки
+                </div>
+              </div>
+            </div>
+            {stats && stats.dailyStreak > 0 ? (
+              <span className="inline-flex items-center gap-1 rounded-full bg-warning-soft px-2.5 py-0.5 text-[11px] font-semibold text-warning tabular-nums">
+                <Flame className="h-3 w-3" />
+                <span>
+                  Серия: {stats.dailyStreak} дн. (рекорд {stats.bestDailyStreak})
+                </span>
+              </span>
+            ) : null}
+          </div>
+
+          <div className="mt-2.5 grid grid-cols-2 gap-2">
+            {[dailyDuel.me, dailyDuel.partner]
+              .filter((s): s is NonNullable<typeof s> => s !== null)
+              .map((side, sideIdx) => (
+                <div
+                  key={`${side.name}-${sideIdx}`}
+                  className="rounded-xl border border-border bg-bg px-3 py-2 text-xs"
+                >
+                  <div className="flex items-center justify-between gap-1">
+                    <span className="truncate font-semibold text-text">{side.name}</span>
+                    <span className="shrink-0 text-[11px] text-text-muted tabular-nums">
+                      {side.status === 'not_started'
+                        ? 'не начал(а)'
+                        : side.status === 'playing'
+                          ? `в процессе (${side.attemptsUsed}/${side.maxAttempts})`
+                          : side.status === 'won'
+                            ? `угадано ${side.attemptsUsed}/${side.maxAttempts}`
+                            : 'не угадано'}
+                    </span>
+                  </div>
+                  {side.grid && side.grid.length > 0 ? (
+                    <div className="mt-1.5 space-y-0.5">
+                      {side.grid.map((row, rIdx) => (
+                        <div key={rIdx} className="flex gap-0.5">
+                          {row.map((st, cIdx) => (
+                            <span
+                              key={cIdx}
+                              className={`h-2.5 w-2.5 rounded-[2px] ${
+                                st === 'correct'
+                                  ? 'bg-income'
+                                  : st === 'present'
+                                    ? 'bg-warning'
+                                    : 'bg-text-muted/35'
+                              }`}
+                            />
+                          ))}
+                        </div>
+                      ))}
+                    </div>
+                  ) : side.status === 'won' || side.status === 'lost' ? (
+                    <div className="mt-1 text-[10px] text-text-muted">
+                      Сетка скрыта до завершения вашей попытки
+                    </div>
+                  ) : null}
+                </div>
+              ))}
+          </div>
+        </div>
+      ) : null}
 
       {/* Active matches switcher */}
       {activeMatches.length > 0 ? (
@@ -529,6 +631,17 @@ export default function WordleGame() {
                     className={`h-3.5 w-3.5 ${listQuery.isFetching ? 'animate-spin' : ''}`}
                   />
                 </button>
+                {activeMatch.canRevealHint ? (
+                  <button
+                    type="button"
+                    disabled={hintMut.isPending}
+                    onClick={() => hintMut.mutate(activeMatch.id)}
+                    className="no-select inline-flex items-center gap-1 rounded-lg border border-warning/40 bg-warning-soft px-2 py-1 text-[11px] font-medium text-warning hover:opacity-90 disabled:opacity-50"
+                  >
+                    <Lightbulb className="h-3 w-3" />
+                    <span>Подсказка</span>
+                  </button>
+                ) : null}
                 <button
                   type="button"
                   disabled={abandonMut.isPending}
@@ -592,14 +705,35 @@ export default function WordleGame() {
             </div>
           ) : null}
 
+          {activeMatch.revealedHint ? (
+            <div className="mb-3 flex items-center gap-2 rounded-xl border border-warning/40 bg-warning-soft/60 px-3 py-2 text-xs text-text">
+              <Lightbulb className="h-3.5 w-3.5 shrink-0 text-warning" />
+              <span>
+                Подсказка: буква №{activeMatch.revealedHint.index + 1} —{' '}
+                <strong className="font-bold text-warning">
+                  «{activeMatch.revealedHint.letter}»
+                </strong>
+              </span>
+            </div>
+          ) : null}
+
           {/* 6x5 Grid */}
           <div className="mx-auto mb-4 grid max-w-[300px] grid-rows-6 gap-1.5">
             {Array.from({ length: WORDLE_MAX_ATTEMPTS }).map((_, rowIdx) => {
               const attempt = activeMatch.attempts[rowIdx];
               const isCurrentRow = activeMatch.canGuess && rowIdx === activeMatch.attempts.length;
+              const shouldFlip =
+                Boolean(attempt) &&
+                lastFlipped?.matchId === activeMatch.id &&
+                lastFlipped.row === rowIdx;
 
               return (
-                <div key={rowIdx} className="grid grid-cols-5 gap-1.5">
+                <div
+                  key={isCurrentRow ? `${rowIdx}-shake-${shakeCount}` : rowIdx}
+                  className={`grid grid-cols-5 gap-1.5 ${
+                    isCurrentRow && shakeCount > 0 ? 'animate-wordle-shake' : ''
+                  }`}
+                >
                   {Array.from({ length: WORDLE_WORD_LENGTH }).map((__, colIdx) => {
                     const ch = attempt
                       ? (attempt.word[colIdx] ?? '')
@@ -615,7 +749,10 @@ export default function WordleGame() {
                     return (
                       <div
                         key={colIdx}
-                        className={`flex aspect-square items-center justify-center rounded-xl border-2 text-lg font-bold uppercase transition-colors ${tileClass(st)}`}
+                        style={shouldFlip ? { animationDelay: `${colIdx * 75}ms` } : undefined}
+                        className={`flex aspect-square items-center justify-center rounded-xl border-2 text-lg font-bold uppercase transition-colors ${tileClass(st)} ${
+                          shouldFlip ? 'animate-wordle-flip' : ''
+                        }`}
                       >
                         {ch}
                       </div>
@@ -700,6 +837,42 @@ export default function WordleGame() {
           </p>
         </div>
       )}
+
+      {/* Attempts distribution histogram */}
+      {stats && stats.guessed > 0 ? (
+        <section className="rounded-2xl border border-border bg-surface p-4">
+          <div className="mb-2.5 flex items-center justify-between text-xs">
+            <span className="font-semibold uppercase tracking-wide text-text-muted">
+              Распределение по попыткам
+            </span>
+            <span className="text-text-muted tabular-nums">
+              Угадано {stats.guessed} из {stats.played}
+            </span>
+          </div>
+          <div className="space-y-1.5">
+            {stats.distribution.map((count, idx) => {
+              const pct = Math.max(count > 0 ? 10 : 0, Math.round((count / maxDist) * 100));
+              return (
+                <div key={idx} className="flex items-center gap-2 text-xs">
+                  <span className="w-3 text-right font-semibold text-text-muted tabular-nums">
+                    {idx + 1}
+                  </span>
+                  <div className="flex-1 overflow-hidden rounded-md bg-bg">
+                    <div
+                      className={`flex h-5 items-center justify-end rounded-md px-1.5 text-[11px] font-semibold tabular-nums transition-all ${
+                        count > 0 ? 'bg-accent text-accent-fg' : 'text-text-muted'
+                      }`}
+                      style={{ width: count > 0 ? `${pct}%` : 'auto' }}
+                    >
+                      {count}
+                    </div>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </section>
+      ) : null}
 
       {/* Recent history */}
       {recentMatches.length > 0 ? (

@@ -2,13 +2,16 @@ import { z } from 'zod';
 import { gameWagerFieldSchema, type GameReactionDto } from './overview.js';
 
 export const GOMOKU_SIZE = 15;
+export const GOMOKU_BOARD_SIZES = [11, 15] as const;
 export const GOMOKU_WIN_LENGTH = 5;
 
+export const gomokuBoardSizeSchema = z.union([z.literal(11), z.literal(15)]);
 export const gomokuModeSchema = z.enum(['pvp', 'bot']);
 export const gomokuDifficultySchema = z.enum(['easy', 'medium', 'hard']);
 export const gomokuStatusSchema = z.enum(['playing', 'finished', 'abandoned']);
 export const gomokuCellSchema = z.union([z.literal(0), z.literal(1), z.literal(2)]);
 
+export type GomokuBoardSize = z.infer<typeof gomokuBoardSizeSchema>;
 export type GomokuMode = z.infer<typeof gomokuModeSchema>;
 export type GomokuDifficulty = z.infer<typeof gomokuDifficultySchema>;
 export type GomokuStatus = z.infer<typeof gomokuStatusSchema>;
@@ -19,10 +22,14 @@ export interface GomokuCoord {
   y: number;
 }
 
-export function createEmptyGomokuBoard(): GomokuCell[][] {
-  return Array.from({ length: GOMOKU_SIZE }, () =>
-    Array.from({ length: GOMOKU_SIZE }, () => 0 as GomokuCell),
-  );
+export interface GomokuMoveEntry {
+  x: number;
+  y: number;
+  symbol: 1 | 2;
+}
+
+export function createEmptyGomokuBoard(size: GomokuBoardSize = GOMOKU_SIZE): GomokuCell[][] {
+  return Array.from({ length: size }, () => Array.from({ length: size }, () => 0 as GomokuCell));
 }
 
 const DIRECTIONS: readonly [number, number][] = [
@@ -42,18 +49,13 @@ export function checkGomokuWin(
   y: number,
   player: 1 | 2,
 ): GomokuCoord[] | null {
+  const size = board.length;
   for (const [dx, dy] of DIRECTIONS) {
     const line: GomokuCoord[] = [{ x, y }];
 
     let cx = x + dx;
     let cy = y + dy;
-    while (
-      cx >= 0 &&
-      cx < GOMOKU_SIZE &&
-      cy >= 0 &&
-      cy < GOMOKU_SIZE &&
-      board[cy]?.[cx] === player
-    ) {
+    while (cx >= 0 && cx < size && cy >= 0 && cy < size && board[cy]?.[cx] === player) {
       line.push({ x: cx, y: cy });
       cx += dx;
       cy += dy;
@@ -61,13 +63,7 @@ export function checkGomokuWin(
 
     cx = x - dx;
     cy = y - dy;
-    while (
-      cx >= 0 &&
-      cx < GOMOKU_SIZE &&
-      cy >= 0 &&
-      cy < GOMOKU_SIZE &&
-      board[cy]?.[cx] === player
-    ) {
+    while (cx >= 0 && cx < size && cy >= 0 && cy < size && board[cy]?.[cx] === player) {
       line.unshift({ x: cx, y: cy });
       cx -= dx;
       cy -= dy;
@@ -81,8 +77,9 @@ export function checkGomokuWin(
 }
 
 export function isGomokuBoardFull(board: GomokuCell[][]): boolean {
-  for (let y = 0; y < GOMOKU_SIZE; y += 1) {
-    for (let x = 0; x < GOMOKU_SIZE; x += 1) {
+  const size = board.length;
+  for (let y = 0; y < size; y += 1) {
+    for (let x = 0; x < size; x += 1) {
       if (board[y]?.[x] === 0) return false;
     }
   }
@@ -91,6 +88,7 @@ export function isGomokuBoardFull(board: GomokuCell[][]): boolean {
 
 /** Score placing `player` at empty cell (x, y) by counting open/half-open patterns in all 4 axes. */
 function evaluateGomokuCell(board: GomokuCell[][], x: number, y: number, player: 1 | 2): number {
+  const size = board.length;
   let total = 0;
 
   for (const [dx, dy] of DIRECTIONS) {
@@ -99,35 +97,23 @@ function evaluateGomokuCell(board: GomokuCell[][], x: number, y: number, player:
 
     let cx = x + dx;
     let cy = y + dy;
-    while (
-      cx >= 0 &&
-      cx < GOMOKU_SIZE &&
-      cy >= 0 &&
-      cy < GOMOKU_SIZE &&
-      board[cy]?.[cx] === player
-    ) {
+    while (cx >= 0 && cx < size && cy >= 0 && cy < size && board[cy]?.[cx] === player) {
       count += 1;
       cx += dx;
       cy += dy;
     }
-    if (cx >= 0 && cx < GOMOKU_SIZE && cy >= 0 && cy < GOMOKU_SIZE && board[cy]?.[cx] === 0) {
+    if (cx >= 0 && cx < size && cy >= 0 && cy < size && board[cy]?.[cx] === 0) {
       openEnds += 1;
     }
 
     cx = x - dx;
     cy = y - dy;
-    while (
-      cx >= 0 &&
-      cx < GOMOKU_SIZE &&
-      cy >= 0 &&
-      cy < GOMOKU_SIZE &&
-      board[cy]?.[cx] === player
-    ) {
+    while (cx >= 0 && cx < size && cy >= 0 && cy < size && board[cy]?.[cx] === player) {
       count += 1;
       cx -= dx;
       cy -= dy;
     }
-    if (cx >= 0 && cx < GOMOKU_SIZE && cy >= 0 && cy < GOMOKU_SIZE && board[cy]?.[cx] === 0) {
+    if (cx >= 0 && cx < size && cy >= 0 && cy < size && board[cy]?.[cx] === 0) {
       openEnds += 1;
     }
 
@@ -163,15 +149,16 @@ export function chooseGomokuBotMove(
   botPlayer: 1 | 2,
   difficulty: GomokuDifficulty = 'medium',
 ): GomokuCoord {
+  const size = board.length;
   const humanPlayer: 1 | 2 = botPlayer === 1 ? 2 : 1;
-  const center = Math.floor(GOMOKU_SIZE / 2);
+  const center = Math.floor(size / 2);
 
   // Collect candidate empty cells near existing stones (radius 2)
   const candidates: GomokuCoord[] = [];
   let hasStones = false;
 
-  for (let y = 0; y < GOMOKU_SIZE; y += 1) {
-    for (let x = 0; x < GOMOKU_SIZE; x += 1) {
+  for (let y = 0; y < size; y += 1) {
+    for (let x = 0; x < size; x += 1) {
       if (board[y]?.[x] !== 0) {
         hasStones = true;
       }
@@ -183,16 +170,16 @@ export function chooseGomokuBotMove(
   }
 
   const seen = new Set<number>();
-  for (let y = 0; y < GOMOKU_SIZE; y += 1) {
-    for (let x = 0; x < GOMOKU_SIZE; x += 1) {
+  for (let y = 0; y < size; y += 1) {
+    for (let x = 0; x < size; x += 1) {
       if (board[y]?.[x] === 0) continue;
       for (let dy = -2; dy <= 2; dy += 1) {
         for (let dx = -2; dx <= 2; dx += 1) {
           const nx = x + dx;
           const ny = y + dy;
-          if (nx < 0 || nx >= GOMOKU_SIZE || ny < 0 || ny >= GOMOKU_SIZE) continue;
+          if (nx < 0 || nx >= size || ny < 0 || ny >= size) continue;
           if (board[ny]?.[nx] !== 0) continue;
-          const key = ny * GOMOKU_SIZE + nx;
+          const key = ny * size + nx;
           if (!seen.has(key)) {
             seen.add(key);
             candidates.push({ x: nx, y: ny });
@@ -204,8 +191,8 @@ export function chooseGomokuBotMove(
 
   if (candidates.length === 0) {
     // Fallback: first empty cell
-    for (let y = 0; y < GOMOKU_SIZE; y += 1) {
-      for (let x = 0; x < GOMOKU_SIZE; x += 1) {
+    for (let y = 0; y < size; y += 1) {
+      for (let x = 0; x < size; x += 1) {
         if (board[y]?.[x] === 0) return { x, y };
       }
     }
@@ -234,6 +221,7 @@ export function chooseGomokuBotMove(
 export const createGomokuMatchSchema = z.object({
   mode: gomokuModeSchema,
   botDifficulty: gomokuDifficultySchema.optional().default('medium'),
+  boardSize: gomokuBoardSizeSchema.optional().default(15),
   wager: gameWagerFieldSchema,
 });
 
@@ -253,6 +241,7 @@ export const gomokuMoveSchema = z.object({
 export interface GomokuMatchDto {
   id: string;
   mode: GomokuMode;
+  boardSize: GomokuBoardSize;
   botDifficulty: GomokuDifficulty | null;
   status: GomokuStatus;
   mySymbol: 1 | 2;
@@ -260,6 +249,7 @@ export interface GomokuMatchDto {
   isMyTurn: boolean;
   board: GomokuCell[][];
   moveCount: number;
+  moveHistory: GomokuMoveEntry[];
   lastMove: GomokuCoord | null;
   winningLine: GomokuCoord[] | null;
   winnerId: string | null;

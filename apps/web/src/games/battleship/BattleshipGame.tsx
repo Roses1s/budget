@@ -16,6 +16,8 @@ import {
   Bookmark,
   Bot,
   Brain,
+  ChevronDown,
+  ChevronUp,
   Clock,
   Crosshair,
   Flag,
@@ -169,6 +171,7 @@ export function BattleshipGame() {
   const [actionError, setActionError] = useState<string | null>(null);
   const [claimError, setClaimError] = useState<string | null>(null);
   const [botReplay, setBotReplay] = useState<BotReplayState | null>(null);
+  const [shotLogOpen, setShotLogOpen] = useState(false);
 
   const replayTimersRef = useRef<Array<ReturnType<typeof setTimeout>>>([]);
   const prevMatchStatusRef = useRef<string | null>(null);
@@ -969,6 +972,101 @@ export function BattleshipGame() {
                 />
               </section>
             </div>
+
+            {/* Collapsible recent shot log */}
+            {match.opponentBoard.myShots.length + match.myBoard.incomingShots.length > 0 ? (
+              <div className="rounded-2xl border border-border bg-surface p-3">
+                <button
+                  type="button"
+                  onClick={() => setShotLogOpen((v) => !v)}
+                  className="no-select flex w-full items-center justify-between text-xs font-medium text-text-secondary hover:text-text"
+                >
+                  <span className="inline-flex items-center gap-1.5">
+                    <Crosshair className="h-3.5 w-3.5 text-accent" />
+                    <span>
+                      Лог выстрелов (
+                      {match.opponentBoard.myShots.length + match.myBoard.incomingShots.length})
+                    </span>
+                  </span>
+                  {shotLogOpen ? (
+                    <ChevronUp className="h-4 w-4" />
+                  ) : (
+                    <ChevronDown className="h-4 w-4" />
+                  )}
+                </button>
+
+                {shotLogOpen ? (
+                  <div className="mt-2.5 grid grid-cols-1 gap-2 border-t border-border pt-2.5 sm:grid-cols-2">
+                    <div>
+                      <div className="mb-1 text-[11px] font-semibold text-text-muted">
+                        Ваши последние выстрелы
+                      </div>
+                      {match.opponentBoard.myShots.length === 0 ? (
+                        <div className="text-[11px] text-text-muted">Пока нет выстрелов</div>
+                      ) : (
+                        <div className="flex flex-wrap gap-1">
+                          {[...match.opponentBoard.myShots]
+                            .reverse()
+                            .slice(0, 10)
+                            .map((s, idx) => (
+                              <span
+                                key={`my-${s.x}-${s.y}-${idx}`}
+                                className={`rounded-md px-1.5 py-0.5 text-[11px] font-semibold tabular-nums ${
+                                  s.result === 'sunk'
+                                    ? 'bg-expense text-white'
+                                    : s.result === 'hit'
+                                      ? 'bg-expense-soft text-expense'
+                                      : 'bg-surface-subtle text-text-muted'
+                                }`}
+                              >
+                                {formatCoord(s.x, s.y)}{' '}
+                                {s.result === 'sunk'
+                                  ? 'потоплен'
+                                  : s.result === 'hit'
+                                    ? 'ранен'
+                                    : 'мимо'}
+                              </span>
+                            ))}
+                        </div>
+                      )}
+                    </div>
+                    <div>
+                      <div className="mb-1 text-[11px] font-semibold text-text-muted">
+                        Выстрелы соперника ({match.opponentName})
+                      </div>
+                      {match.myBoard.incomingShots.length === 0 ? (
+                        <div className="text-[11px] text-text-muted">Пока нет выстрелов</div>
+                      ) : (
+                        <div className="flex flex-wrap gap-1">
+                          {[...match.myBoard.incomingShots]
+                            .reverse()
+                            .slice(0, 10)
+                            .map((s, idx) => (
+                              <span
+                                key={`in-${s.x}-${s.y}-${idx}`}
+                                className={`rounded-md px-1.5 py-0.5 text-[11px] font-semibold tabular-nums ${
+                                  s.result === 'sunk'
+                                    ? 'bg-warning text-white'
+                                    : s.result === 'hit'
+                                      ? 'bg-warning-soft text-warning'
+                                      : 'bg-surface-subtle text-text-muted'
+                                }`}
+                              >
+                                {formatCoord(s.x, s.y)}{' '}
+                                {s.result === 'sunk'
+                                  ? 'потоплен'
+                                  : s.result === 'hit'
+                                    ? 'ранен'
+                                    : 'мимо'}
+                              </span>
+                            ))}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                ) : null}
+              </div>
+            ) : null}
 
             {/* Quick text reactions bar in PvP */}
             {match.mode === 'pvp' && (match.status === 'playing' || match.status === 'finished') ? (

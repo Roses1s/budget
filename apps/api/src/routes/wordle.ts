@@ -1,5 +1,6 @@
 import {
   WORDLE_MAX_ATTEMPTS,
+  WORDLE_WORD_LENGTH,
   createWordleMatchSchema,
   evaluateWordleGuess,
   gameReactionInputSchema,
@@ -8,12 +9,15 @@ import {
   pickRandomWord,
   submitWordleGuessSchema,
   type WordleAttemptDto,
+  type WordleDailyDuelDto,
+  type WordleDailyDuelSideDto,
   type WordleListResponse,
   type WordleMatchDto,
   type WordleMode,
+  type WordleRevealedHintDto,
   type WordleStatus,
 } from '@budget/shared';
-import { and, desc, eq, ne, or } from 'drizzle-orm';
+import { and, desc, eq, ne } from 'drizzle-orm';
 import { type FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { type AppDb } from '../db/index.js';
@@ -41,9 +45,48 @@ interface WordleInternalState {
   dailyDate: string | null;
   attempts: WordleAttemptDto[];
   wonByGuesser: boolean | null;
+  revealedHint?: WordleRevealedHintDto | null;
   wager?: string | null;
   wagerCouponId?: string | null;
   lastReaction?: InternalGameReaction | null;
+}
+
+function prevIsoDate(iso: string): string {
+  const [y, m, d] = iso.split('-').map(Number);
+  const dt = new Date(Date.UTC(y!, m! - 1, d!));
+  dt.setUTCDate(dt.getUTCDate() - 1);
+  return dt.toISOString().slice(0, 10);
+}
+
+function computeDailyStreaks(
+  wonDates: Set<string>,
+  todayDate: string,
+): {
+  current: number;
+  best: number;
+} {
+  if (wonDates.size === 0) return { current: 0, best: 0 };
+  const sorted = [...wonDates].sort();
+  let best = 0;
+  let run = 0;
+  let prev: string | null = null;
+  for (const d of sorted) {
+    if (prev && prevIsoDate(d) === prev) {
+      run += 1;
+    } else {
+      run = 1;
+    }
+    if (run > best) best = run;
+    prev = d;
+  }
+
+  let current = 0;
+  let cursor = wonDates.has(todayDate) ? todayDate : prevIsoDate(todayDate);
+  while (wonDates.has(cursor)) {
+    current += 1;
+    cursor = prevIsoDate(cursor);
+  }
+  return { current, best };
 }
 
 function parseState(raw: string): WordleInternalState {
@@ -97,6 +140,13 @@ function toWordleDto(
     canGuess: isPlaying && role === 'guesser' && state.attempts.length < WORDLE_MAX_ATTEMPTS,
     wonByGuesser: state.wonByGuesser,
     winnerId: resolveWinnerUserId(row),
+    revealedHint: state.revealedHint ?? null,
+    canRevealHint:
+      isPlaying &&
+      state.variant !== 'pvp' &&
+      role === 'guesser' &&
+      !state.revealedHint &&
+      state.attempts.length < WORDLE_MAX_ATTEMPTS,
     wager: state.wager ?? null,
     wagerCouponId: state.wagerCouponId ?? null,
     lastReaction: toGameReactionDto(state.lastReaction, myRole, row, usersMap),
@@ -132,16 +182,17 @@ export function registerWordleRoutes(
   app.get('/api/games/wordle/matches', { preHandler: [requireAuth] }, async (request) => {
     const userId = request.currentUser.id;
     const usersMap = loadUsersMap(db);
+    const todayDate = currentMoscowDate(now());
 
-    const rows = db
+    let partnerUser: UserRow | null = null;
+    for (const u of usersMap.values()) {
+      if (u.id !== userId) partnerUser = u;
+    }
+
+    const allWordleRows = db
       .select()
       .from(gameMatches)
-      .where(
-        and(
-          eq(gameMatches.gameId, GAME_ID),
-          or(eq(gameMatches.player1Id, userId), eq(gameMatches.player2Id, userId)),
-        ),
-      )
+      .where(eq(gameMatches.gameId, GAME_ID))
       .orderBy(desc(gameMatches.updatedAt))
       .all();
 
@@ -150,8 +201,30 @@ export function registerWordleRoutes(
     let played = 0;
     let guessed = 0;
     let pvpWins = 0;
+    const distribution: [number, number, number, number, number, number] = [0, 0, 0, 0, 0, 0];
+    const dailyWonDates = new Set<string>();
 
-    for (const row of rows) {
+    let myTodayDaily: { row: GameMatchRow; state: WordleInternalState } | null = null;
+    let partnerTodayDaily: { row: GameMatchRow; state: WordleInternalState } | null = null;
+
+    for (const row of allWordleRows) {
+      const state = parseState(row.stateJson);
+
+      // Track today's daily duel for both partners (non-abandoned)
+      if (
+        state.variant === 'daily' &&
+        state.dailyDate === todayDate &&
+        row.status !== 'abandoned'
+      ) {
+        if (row.player1Id === userId && !myTodayDaily) {
+          myTodayDaily = { row, state };
+        } else if (partnerUser && row.player1Id === partnerUser.id && !partnerTodayDaily) {
+          partnerTodayDaily = { row, state };
+        }
+      }
+
+      if (row.player1Id !== userId && row.player2Id !== userId) continue;
+
       const dto = toWordleDto(row, userId, usersMap);
       if (row.status === 'playing') {
         activeMatches.push(dto);
@@ -163,6 +236,11 @@ export function registerWordleRoutes(
           played += 1;
           if (dto.role === 'guesser' && dto.wonByGuesser) {
             guessed += 1;
+            const idx = Math.min(WORDLE_MAX_ATTEMPTS, Math.max(1, dto.attempts.length)) - 1;
+            distribution[idx] = (distribution[idx] ?? 0) + 1;
+            if (state.variant === 'daily' && state.dailyDate) {
+              dailyWonDates.add(state.dailyDate);
+            }
           }
           if (dto.mode === 'pvp' && dto.winnerId === userId) {
             pvpWins += 1;
@@ -171,13 +249,63 @@ export function registerWordleRoutes(
       }
     }
 
+    const buildDuelSide = (
+      name: string,
+      entry: { row: GameMatchRow; state: WordleInternalState } | null,
+      allowGrid: boolean,
+    ): WordleDailyDuelSideDto => {
+      if (!entry) {
+        return {
+          name,
+          status: 'not_started',
+          attemptsUsed: 0,
+          maxAttempts: WORDLE_MAX_ATTEMPTS,
+          usedHint: false,
+          grid: null,
+        };
+      }
+      const status: WordleDailyDuelSideDto['status'] =
+        entry.row.status === 'playing' ? 'playing' : entry.state.wonByGuesser ? 'won' : 'lost';
+      return {
+        name,
+        status,
+        attemptsUsed: entry.state.attempts.length,
+        maxAttempts: WORDLE_MAX_ATTEMPTS,
+        usedHint: Boolean(entry.state.revealedHint),
+        grid: allowGrid ? entry.state.attempts.map((a) => a.states) : null,
+      };
+    };
+
+    const meFinishedDaily = Boolean(myTodayDaily && myTodayDaily.row.status === 'finished');
+    const dailyDuel: WordleDailyDuelDto = {
+      date: todayDate,
+      me: buildDuelSide(request.currentUser.name, myTodayDaily, meFinishedDaily),
+      partner: partnerUser
+        ? buildDuelSide(
+            partnerUser.name,
+            partnerTodayDaily,
+            meFinishedDaily &&
+              Boolean(partnerTodayDaily && partnerTodayDaily.row.status === 'finished'),
+          )
+        : null,
+    };
+
+    const streaks = computeDailyStreaks(dailyWonDates, todayDate);
     const pendingCount = activeMatches.filter((m) => m.canGuess).length;
 
     const response: WordleListResponse = {
       activeMatches,
       recentMatches,
       pendingCount,
-      stats: { played, guessed, pvpWins },
+      dailyDuel,
+      stats: {
+        played,
+        guessed,
+        pvpWins,
+        dailyStreak: streaks.current,
+        bestDailyStreak: streaks.best,
+        distribution,
+      },
     };
     return response;
   });
@@ -211,6 +339,20 @@ export function registerWordleRoutes(
       secretWord = normalizeRuWord(input.secretWord!);
     } else if (input.mode === 'daily') {
       dailyDate = currentMoscowDate(ts);
+      // Reuse existing today's daily match for this user so daily duel stays 1-per-day
+      const existingDailyRows = db
+        .select()
+        .from(gameMatches)
+        .where(and(eq(gameMatches.gameId, GAME_ID), eq(gameMatches.player1Id, userId)))
+        .orderBy(desc(gameMatches.createdAt))
+        .all();
+      for (const existing of existingDailyRows) {
+        if (existing.status === 'abandoned') continue;
+        const st = parseState(existing.stateJson);
+        if (st.variant === 'daily' && st.dailyDate === dailyDate) {
+          return reply.code(200).send({ match: toWordleDto(existing, userId, usersMap) });
+        }
+      }
       secretWord = pickDailyWord(dailyDate);
     } else {
       secretWord = pickRandomWord();
@@ -494,4 +636,47 @@ export function registerWordleRoutes(
       return { match: toWordleDto(updated, userId, usersMap), couponId };
     },
   );
+
+  app.post('/api/games/wordle/matches/:id/hint', { preHandler: [requireAuth] }, async (request) => {
+    const { id } = idParamSchema.parse(request.params);
+    const userId = request.currentUser.id;
+    const row = getParticipantMatch(db, id, userId);
+
+    if (row.status !== 'playing') {
+      throw new HttpError(409, 'Партия уже завершена');
+    }
+    const state = parseState(row.stateJson);
+    if (state.variant === 'pvp') {
+      throw new HttpError(400, 'Подсказка доступна только в «Слове дня» и тренировке');
+    }
+    if (state.revealedHint) {
+      const usersMap = loadUsersMap(db);
+      return { match: toWordleDto(row, userId, usersMap) };
+    }
+
+    // Find indices not yet guessed green
+    const solvedIndices = new Set<number>();
+    for (const att of state.attempts) {
+      for (let i = 0; i < WORDLE_WORD_LENGTH; i += 1) {
+        if (att.states[i] === 'correct') solvedIndices.add(i);
+      }
+    }
+    const candidates: number[] = [];
+    for (let i = 0; i < WORDLE_WORD_LENGTH; i += 1) {
+      if (!solvedIndices.has(i)) candidates.push(i);
+    }
+    const chosenIndex = candidates.length > 0 ? candidates[0]! : 0;
+    const letter = state.secretWord[chosenIndex]!;
+    state.revealedHint = { index: chosenIndex, letter };
+
+    const ts = now();
+    db.update(gameMatches)
+      .set({ stateJson: JSON.stringify(state), updatedAt: ts })
+      .where(eq(gameMatches.id, id))
+      .run();
+
+    const updated = db.select().from(gameMatches).where(eq(gameMatches.id, id)).get()!;
+    const usersMap = loadUsersMap(db);
+    return { match: toWordleDto(updated, userId, usersMap) };
+  });
 }

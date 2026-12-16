@@ -19,9 +19,23 @@ export function normalizeRuWord(raw: string): string {
 }
 
 const RU_5_REGEX = /^[А-Я]{5}$/;
+const RU_VOWELS = /[АЕИОУЫЭЮЯ]/;
 
 export function isValidRuFiveLetterWord(raw: string): boolean {
   return RU_5_REGEX.test(normalizeRuWord(raw));
+}
+
+/** Rejects obvious gibberish guesses like ААААА or 5 consonants with no vowels. */
+export function isPlausibleRuFiveLetterWord(raw: string): boolean {
+  const norm = normalizeRuWord(raw);
+  if (!RU_5_REGEX.test(norm)) return false;
+  if (!RU_VOWELS.test(norm)) return false;
+  const counts: Record<string, number> = {};
+  for (const ch of norm) {
+    counts[ch] = (counts[ch] ?? 0) + 1;
+    if (counts[ch]! >= 4) return false;
+  }
+  return true;
 }
 
 /**
@@ -600,12 +614,20 @@ export const createWordleMatchSchema = z
   });
 
 export const submitWordleGuessSchema = z.object({
-  word: z.string().refine(isValidRuFiveLetterWord, 'Введите слово ровно из 5 русских букв'),
+  word: z
+    .string()
+    .refine(isValidRuFiveLetterWord, 'Введите слово ровно из 5 русских букв')
+    .refine(isPlausibleRuFiveLetterWord, 'Похоже на набор букв — введите настоящее русское слово'),
 });
 
 export interface WordleAttemptDto {
   word: string;
   states: WordleLetterState[];
+}
+
+export interface WordleRevealedHintDto {
+  index: number;
+  letter: string;
 }
 
 export interface WordleMatchDto {
@@ -624,6 +646,8 @@ export interface WordleMatchDto {
   canGuess: boolean;
   wonByGuesser: boolean | null;
   winnerId: string | null;
+  revealedHint: WordleRevealedHintDto | null;
+  canRevealHint: boolean;
   wager: string | null;
   wagerCouponId: string | null;
   lastReaction: GameReactionDto | null;
@@ -632,14 +656,34 @@ export interface WordleMatchDto {
   finishedAt: number | null;
 }
 
+export interface WordleDailyDuelSideDto {
+  name: string;
+  status: 'not_started' | 'playing' | 'won' | 'lost';
+  attemptsUsed: number;
+  maxAttempts: number;
+  usedHint: boolean;
+  /** Colored state rows without letters — hidden for partner until viewer finishes today's daily! */
+  grid: WordleLetterState[][] | null;
+}
+
+export interface WordleDailyDuelDto {
+  date: string;
+  me: WordleDailyDuelSideDto;
+  partner: WordleDailyDuelSideDto | null;
+}
+
 export interface WordleListResponse {
   activeMatches: WordleMatchDto[];
   recentMatches: WordleMatchDto[];
   pendingCount: number;
+  dailyDuel: WordleDailyDuelDto;
   stats: {
     played: number;
     guessed: number;
     pvpWins: number;
+    dailyStreak: number;
+    bestDailyStreak: number;
+    distribution: [number, number, number, number, number, number];
   };
 }
 
