@@ -33,7 +33,7 @@ import { type AppEnv } from '../env.js';
 import { generateId } from '../lib/crypto.js';
 import { HttpError } from '../lib/errors.js';
 import { createRequireAuth } from '../plugins/auth.js';
-import { type PushService } from '../push/service.js';
+import { truncatePushText, type PushService } from '../push/service.js';
 import { type RealtimeHub } from '../realtime/hub.js';
 
 const GAME_ID = 'battleship';
@@ -339,6 +339,8 @@ export function registerBattleshipRoutes(
 ): void {
   const { db, env, hub, push, now } = deps;
   const requireAuth = createRequireAuth(db, env, now);
+  const REACTION_PUSH_COOLDOWN_MS = 15_000;
+  const lastReactionPushByMatch = new Map<string, number>();
 
   app.get('/api/games/battleship/matches', { preHandler: requireAuth }, async (request) => {
     const userId = request.currentUser.id;
@@ -875,6 +877,24 @@ export function registerBattleshipRoutes(
         actorId: userId,
         onlyUserId: updatedRow.mode === 'pvp' ? undefined : userId,
       });
+
+      if (updatedRow.mode === 'pvp') {
+        const lastPushTs = lastReactionPushByMatch.get(updatedRow.id) ?? 0;
+        if (timestamp - lastPushTs >= REACTION_PUSH_COOLDOWN_MS) {
+          if (lastReactionPushByMatch.size > 200) {
+            lastReactionPushByMatch.clear();
+          }
+          lastReactionPushByMatch.set(updatedRow.id, timestamp);
+          push?.notifyPartner({
+            actorId: userId,
+            category: 'games',
+            title: 'Морской бой',
+            body: `${request.currentUser.name}: «${truncatePushText(text, 80)}»`,
+            url: '/games',
+            tag: `game:battleship:reaction:${updatedRow.id}`,
+          });
+        }
+      }
 
       const usersById = loadUsersMap(db);
       return {

@@ -515,6 +515,73 @@ describe('Web Push notifications (v1.10.0)', () => {
     expect(h.delivered[7]!.payload.body.toUpperCase()).not.toContain('ОКЕАН');
   });
 
+  it('sends push for Battleship PvP quick reactions with anti-spam cooldown', async () => {
+    const h = await createPushHarness();
+    cleanups.push(h.close);
+
+    const vanya = await h.loginAs('vanya@tanyavanya.ru', 'Password123!');
+    const tanya = await h.loginAs('tanya@tanyavanya.ru', 'Password456!');
+
+    await h.app.inject({
+      method: 'POST',
+      url: '/api/push/subscriptions',
+      headers: { cookie: tanya },
+      payload: VALID_TANYA_SUB,
+    });
+
+    // Create PvP Battleship match (sends 1 invite push)
+    const matchRes = await h.app.inject({
+      method: 'POST',
+      url: '/api/games/battleship/matches',
+      headers: { cookie: vanya },
+      payload: { mode: 'pvp', rules: 'classic' },
+    });
+    expect(matchRes.statusCode).toBe(201);
+    const matchId = matchRes.json().match.id;
+    await flushMicrotasks();
+    expect(h.delivered).toHaveLength(1);
+
+    // Quick reaction -> delivers push to Tanya
+    const react1 = await h.app.inject({
+      method: 'POST',
+      url: `/api/games/battleship/matches/${matchId}/reaction`,
+      headers: { cookie: vanya },
+      payload: { text: 'Твой ход' },
+    });
+    expect(react1.statusCode).toBe(200);
+    await flushMicrotasks();
+    expect(h.delivered).toHaveLength(2);
+    expect(h.delivered[1]!.target.endpoint).toBe(VALID_TANYA_SUB.endpoint);
+    expect(h.delivered[1]!.payload.title).toBe('Морской бой');
+    expect(h.delivered[1]!.payload.body).toBe('Ваня: «Твой ход»');
+    expect(h.delivered[1]!.payload.tag).toBe(`game:battleship:reaction:${matchId}`);
+
+    // Rapid second reaction within 15s cooldown -> updates match but does NOT spam push
+    h.advanceTime(5_000);
+    const react2 = await h.app.inject({
+      method: 'POST',
+      url: `/api/games/battleship/matches/${matchId}/reaction`,
+      headers: { cookie: vanya },
+      payload: { text: 'Почти!' },
+    });
+    expect(react2.statusCode).toBe(200);
+    await flushMicrotasks();
+    expect(h.delivered).toHaveLength(2);
+
+    // After 15s cooldown -> sends push again with same tag
+    h.advanceTime(12_000);
+    const react3 = await h.app.inject({
+      method: 'POST',
+      url: `/api/games/battleship/matches/${matchId}/reaction`,
+      headers: { cookie: vanya },
+      payload: { text: 'Красивый выстрел!' },
+    });
+    expect(react3.statusCode).toBe(200);
+    await flushMicrotasks();
+    expect(h.delivered).toHaveLength(3);
+    expect(h.delivered[2]!.payload.body).toBe('Ваня: «Красивый выстрел!»');
+  });
+
   it('auto-deletes stale subscriptions on 410 Gone from push service', async () => {
     const h = await createPushHarness({
       transport: async () => {
