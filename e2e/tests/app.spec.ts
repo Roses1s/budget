@@ -219,9 +219,9 @@ test.describe('Tanya & Vanya PWA — End-to-End', () => {
     await page.getByText(itemTitle).click();
     await expect(page.getByRole('button', { name: 'Записать в расходы' })).toBeVisible();
 
-    // Games hub inside Together tab
+    // Games hub inside Together tab (both pending strip and game cards render cleanly)
     await page.getByRole('tab', { name: /Игры/i }).click();
-    await expect(page.getByText('Морской бой')).toBeVisible();
+    await expect(page.getByRole('link', { name: /Морской бой.*1–2 игрока/i })).toBeVisible();
     await assertNoHorizontalOverflow(page);
 
     // 8. Together Wave 2: Wishlist, Ideas + Roulette, Wish Coupons
