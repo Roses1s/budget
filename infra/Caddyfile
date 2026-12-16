@@ -11,10 +11,16 @@ tanyavanya.ru {
 		X-Frame-Options "DENY"
 		Referrer-Policy "strict-origin-when-cross-origin"
 		Permissions-Policy "camera=(), microphone=(), geolocation=()"
-		X-Robots-Tag "noindex, nofollow"
+		X-Robots-Tag "noindex, nofollow, noarchive, nosnippet, noimageindex"
 		Content-Security-Policy "default-src 'self'; script-src 'self' 'sha256-CIvI+sklylgsGUuL1WQ2BUk91XgzcN5sXngSeLcuDnc='; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self' wss://tanyavanya.ru; worker-src 'self'; manifest-src 'self'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'; object-src 'none'"
 		-Server
 	}
+
+	# Reject automated vulnerability scanners with 404 instead of serving SPA index.html
+	@scanner {
+		path *.php /.env /.env.* /.git /.git/* /wp-* /xmlrpc.php /sitemap*.xml /phpmyadmin* /cgi-bin/* /admin /admin/*
+	}
+	respond @scanner 404
 
 	# Backend API + WebSocket (/api/ws) — MUST stay before SPA fallback.
 	# Unknown /api/* routes return 404 JSON from Fastify (never index.html).
@@ -32,7 +38,7 @@ tanyavanya.ru {
 		@immutable path /assets/*
 		header @immutable Cache-Control "public, max-age=31536000, immutable"
 
-		@nocache path / /index.html /sw.js /registerSW.js /manifest.webmanifest
+		@nocache path / /index.html /sw.js /registerSW.js /manifest.webmanifest /robots.txt
 		header @nocache Cache-Control "no-cache"
 
 		try_files {path} /index.html
