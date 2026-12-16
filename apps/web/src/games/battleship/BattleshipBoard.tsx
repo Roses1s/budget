@@ -8,7 +8,6 @@ import {
   type ShipPlacement,
   type ShotRecord,
 } from '@budget/shared';
-import { Bookmark, X } from 'lucide-react';
 import { useMemo } from 'react';
 import { ShipSvg } from './ShipSvg';
 
@@ -27,6 +26,33 @@ interface BattleshipBoardProps {
   onCellClick?: (x: number, y: number) => void;
   onCellHover?: (coord: Coord | null) => void;
   ariaLabel: string;
+}
+
+/** Crisp hand-drawn style ballpoint-pen cross (✕) for hits & sunk decks */
+function PenCross({ compact }: { compact: boolean }) {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      className={`relative z-[4] pointer-events-none ${compact ? 'h-3 w-3' : 'h-[62%] w-[62%]'}`}
+      aria-hidden="true"
+      focusable="false"
+    >
+      <path
+        d="M 4.5 5.2 Q 12 11.6 19.3 19.1"
+        fill="none"
+        stroke="var(--paper-hit)"
+        strokeWidth={compact ? 3.2 : 2.7}
+        strokeLinecap="round"
+      />
+      <path
+        d="M 19.4 4.8 Q 11.7 12.2 4.7 19.3"
+        fill="none"
+        stroke="var(--paper-hit)"
+        strokeWidth={compact ? 3.2 : 2.7}
+        strokeLinecap="round"
+      />
+    </svg>
+  );
 }
 
 export function BattleshipBoard({
@@ -79,24 +105,44 @@ export function BattleshipBoard({
   );
 
   const lastKey = lastShotCoord ? coordKey(lastShotCoord.x, lastShotCoord.y) : null;
-  const gapPx = compact ? 2 : 3;
-  const axisWidthClass = compact ? 'w-[14px]' : 'w-[20px]';
+  const axisWidthClass = compact ? 'w-[15px]' : 'w-[22px]';
+  const gridStepPx = compact ? 12 : 18;
 
   return (
     <div
-      className={`no-select mx-auto w-full ${compact ? 'max-w-[220px]' : 'max-w-[400px]'}`}
+      className={`no-select relative mx-auto w-full overflow-hidden rounded-xl border border-[var(--paper-border)] shadow-sm ${
+        compact
+          ? 'max-w-[236px] py-2 pl-1.5 pr-3.5'
+          : 'max-w-[420px] py-3 pl-2 pr-5 sm:py-3.5 sm:pl-2.5 sm:pr-6'
+      }`}
+      style={{
+        backgroundColor: 'var(--paper-bg)',
+        backgroundImage:
+          'linear-gradient(to right, var(--paper-grid-bg) 1px, transparent 1px), linear-gradient(to bottom, var(--paper-grid-bg) 1px, transparent 1px)',
+        backgroundSize: `${gridStepPx}px ${gridStepPx}px`,
+      }}
       onMouseLeave={() => onCellHover?.(null)}
     >
-      {/* Column labels */}
-      <div className="mb-1 flex items-center" style={{ gap: `${gapPx}px` }}>
+      {/* Classic Russian school notebook vertical red margin line */}
+      <div
+        aria-hidden="true"
+        className={`pointer-events-none absolute inset-y-0 z-[1] ${
+          compact ? 'right-[7px] w-[1.5px]' : 'right-[12px] w-[1.5px] sm:right-[14px]'
+        }`}
+        style={{ backgroundColor: 'var(--paper-margin)' }}
+      />
+
+      {/* Column labels А–К in ballpoint-pen blue ink */}
+      <div className="relative z-[2] mb-1 flex items-center">
         <div className={`${axisWidthClass} shrink-0`} />
-        <div className="grid flex-1 grid-cols-10" style={{ gap: `${gapPx}px` }}>
+        <div className="grid flex-1 grid-cols-10 px-[2px]">
           {COL_LABELS.map((lbl) => (
             <div
               key={lbl}
-              className={`text-center font-medium text-text-muted tabular-nums ${
-                compact ? 'text-[9px]' : 'text-[11px]'
+              className={`text-center font-semibold italic tabular-nums ${
+                compact ? 'text-[9px] leading-none' : 'text-[11px] sm:text-xs'
               }`}
+              style={{ color: 'var(--paper-ink)' }}
             >
               {lbl}
             </div>
@@ -104,35 +150,34 @@ export function BattleshipBoard({
         </div>
       </div>
 
-      {/* Row labels + square 10×10 board */}
-      <div className="flex items-stretch" style={{ gap: `${gapPx}px` }}>
-        <div
-          className={`grid ${axisWidthClass} shrink-0 grid-rows-10`}
-          style={{ gap: `${gapPx}px` }}
-        >
+      {/* Row labels 1–10 + square 10×10 notebook grid */}
+      <div className="relative z-[2] flex items-stretch">
+        <div className={`grid ${axisWidthClass} shrink-0 grid-rows-10 py-[2px]`}>
           {Array.from({ length: BOARD_SIZE }, (_, y) => (
             <div
               key={y}
-              className={`flex items-center justify-end pr-0.5 font-medium text-text-muted tabular-nums ${
-                compact ? 'text-[9px]' : 'text-[11px]'
+              className={`flex items-center justify-end pr-1 font-semibold italic tabular-nums ${
+                compact ? 'text-[9px] leading-none' : 'text-[11px] sm:text-xs'
               }`}
+              style={{ color: 'var(--paper-ink)' }}
             >
               {y + 1}
             </div>
           ))}
         </div>
 
-        {/* Relative 10×10 canvas for cells + realistic SVG ship hulls + sunk perimeter outlines */}
-        <div className="relative flex-1">
-          {/* Layer 1: Interactive 10×10 cells */}
-          <div
-            role="grid"
-            aria-label={ariaLabel}
-            className="grid grid-rows-10"
-            style={{ gap: `${gapPx}px` }}
-          >
+        {/* Crisp 2px ballpoint-pen outer frame around the 10×10 grid */}
+        <div
+          className="relative flex-1 overflow-hidden border-2"
+          style={{
+            borderColor: 'var(--paper-ink)',
+            backgroundColor: 'var(--paper-bg)',
+          }}
+        >
+          {/* Layer 1: Interactive 10×10 single-hairline notebook cells (gap = 0) */}
+          <div role="grid" aria-label={ariaLabel} className="grid grid-rows-10">
             {Array.from({ length: BOARD_SIZE }, (_, y) => (
-              <div key={y} role="row" className="grid grid-cols-10" style={{ gap: `${gapPx}px` }}>
+              <div key={y} role="row" className="grid grid-cols-10">
                 {Array.from({ length: BOARD_SIZE }, (_, x) => {
                   const key = coordKey(x, y);
                   const ship = shipCellMap.get(key);
@@ -140,37 +185,19 @@ export function BattleshipBoard({
                   const isPreview = previewSet.has(key);
                   const isLast = lastKey === key;
                   const isMarked = Boolean(!shot && markedKeys?.has(key));
-                  const isOnSunkShip = Boolean(ship && sunkShipIds.has(ship.id));
 
                   const alreadyShot = Boolean(shot);
                   const canTap = interactive && !disabled && (!alreadyShot || markMode);
-
-                  let cellBg = 'bg-bg border-border';
-
-                  if (shot?.result === 'sunk' || isOnSunkShip) {
-                    cellBg = 'bg-expense-soft/90 border-expense/50';
-                  } else if (shot?.result === 'hit') {
-                    cellBg = 'bg-expense-soft border-expense text-expense';
-                  } else if (shot?.result === 'miss') {
-                    cellBg = shot.auto
-                      ? 'bg-surface-subtle/90 border-border'
-                      : 'bg-surface-subtle border-border-strong/60';
-                  } else if (isPreview) {
-                    cellBg = previewValid
-                      ? 'bg-accent/25 border-accent'
-                      : 'bg-expense-soft border-expense';
-                  } else if (ship) {
-                    cellBg = 'bg-accent-soft/40 border-border/70';
-                  } else if (isMarked) {
-                    cellBg = 'bg-warning-soft border-warning/60 text-warning';
-                  } else if (canTap) {
-                    cellBg = markMode
-                      ? 'bg-bg border-border hover:border-warning hover:bg-warning-soft/50'
-                      : 'bg-bg border-border hover:border-accent hover:bg-accent-soft/60 active:bg-accent-soft';
-                  }
-
                   const isDisabledBtn =
                     !interactive || disabled || (alreadyShot && !ship && !onCellClick);
+
+                  // Keep cells clean notebook paper; only tint for last-shot highlighter or placement preview
+                  let inlineBg: string | undefined;
+                  if (isPreview) {
+                    inlineBg = previewValid ? 'var(--paper-ink-wash)' : 'var(--paper-hit-wash)';
+                  } else if (isLast) {
+                    inlineBg = 'var(--paper-highlight)';
+                  }
 
                   return (
                     <button
@@ -200,41 +227,53 @@ export function BattleshipBoard({
                           onCellHover?.({ x, y });
                         }
                       }}
-                      className={`relative flex aspect-square w-full touch-manipulation items-center justify-center border transition-colors ${
-                        compact ? 'rounded-[3px]' : 'rounded-[5px]'
-                      } ${cellBg} ${
-                        isLast
-                          ? 'z-[5] ring-2 ring-warning ring-offset-1 ring-offset-surface animate-shot-pop'
+                      style={{
+                        borderRightColor: x < BOARD_SIZE - 1 ? 'var(--paper-grid)' : undefined,
+                        borderBottomColor: y < BOARD_SIZE - 1 ? 'var(--paper-grid)' : undefined,
+                        backgroundColor: inlineBg,
+                      }}
+                      className={`relative flex aspect-square w-full touch-manipulation items-center justify-center transition-colors ${
+                        x < BOARD_SIZE - 1 ? 'border-r' : ''
+                      } ${y < BOARD_SIZE - 1 ? 'border-b' : ''} ${
+                        canTap && !isPreview
+                          ? markMode
+                            ? 'hover:bg-[var(--paper-highlight)]'
+                            : 'hover:bg-[var(--paper-hover)] active:bg-[var(--paper-ink-wash)]'
                           : ''
                       } ${!interactive || disabled ? 'cursor-default' : 'cursor-pointer'}`}
                     >
                       {shot?.result === 'hit' || shot?.result === 'sunk' ? (
-                        <X
-                          className={`relative z-[4] ${
-                            compact ? 'h-2.5 w-2.5' : 'h-4 w-4 sm:h-[18px] sm:w-[18px]'
-                          } ${
-                            shot.result === 'sunk' || ship
-                              ? 'text-white drop-shadow-[0_1px_2px_rgba(0,0,0,0.75)]'
-                              : 'text-expense'
-                          }`}
-                          strokeWidth={3}
-                        />
+                        <span
+                          className={
+                            isLast
+                              ? 'flex h-full w-full items-center justify-center animate-shot-pop'
+                              : 'flex h-full w-full items-center justify-center'
+                          }
+                        >
+                          <PenCross compact={compact} />
+                        </span>
                       ) : shot?.result === 'miss' ? (
+                        /* Both manual misses and auto halo dots around sunk ships use the EXACT same crisp ink dot */
                         <span
                           className={`relative z-[4] block rounded-full ${
-                            compact
-                              ? shot.auto
-                                ? 'h-1 w-1 bg-text-muted/65'
-                                : 'h-1.5 w-1.5 bg-text-secondary'
-                              : shot.auto
-                                ? 'h-1.5 w-1.5 bg-text-muted/65'
-                                : 'h-2 w-2 bg-text-secondary'
-                          }`}
+                            compact ? 'h-[4.5px] w-[4.5px]' : 'h-[7px] w-[7px] sm:h-2 sm:w-2'
+                          } ${isLast ? 'animate-shot-pop' : ''}`}
+                          style={{ backgroundColor: 'var(--paper-ink)' }}
                         />
                       ) : isMarked ? (
-                        <Bookmark
-                          className={`relative z-[4] ${compact ? 'h-2.5 w-2.5' : 'h-3.5 w-3.5'}`}
-                          strokeWidth={2.2}
+                        /* Hollow amber pencil circle so manual notes are never confused with shot dots */
+                        <span
+                          className={`relative z-[4] block rounded-full border-[1.5px] ${
+                            compact ? 'h-2.5 w-2.5' : 'h-3.5 w-3.5 sm:h-4 sm:w-4'
+                          }`}
+                          style={{ borderColor: 'var(--paper-mark)' }}
+                        />
+                      ) : isPreview ? (
+                        <span
+                          className="pointer-events-none absolute inset-[2px] rounded-[2px] border border-dashed"
+                          style={{
+                            borderColor: previewValid ? 'var(--paper-ink)' : 'var(--paper-hit)',
+                          }}
                         />
                       ) : null}
                     </button>
@@ -244,7 +283,7 @@ export function BattleshipBoard({
             ))}
           </div>
 
-          {/* Layer 2: Pixel-aligned realistic top-down SVG ship models & crisp sunk perimeter outline */}
+          {/* Layer 2: Exact percentage-aligned hand-drawn ballpoint-pen hatched ships (gap = 0) */}
           <div className="pointer-events-none absolute inset-0 z-[2]">
             {ships.map((ship) => {
               const cols = ship.orientation === 'h' ? ship.length : 1;
@@ -253,24 +292,16 @@ export function BattleshipBoard({
               const isSelected = Boolean(selectedShipId && ship.id === selectedShipId);
               const variant = isSunk ? 'sunk' : isSelected ? 'selected' : 'normal';
 
-              const left = `calc(${ship.x} * (10% + ${0.1 * gapPx}px))`;
-              const top = `calc(${ship.y} * (10% + ${0.1 * gapPx}px))`;
-              const width = `calc(${cols * 10}% - ${(10 - cols) * 0.1 * gapPx}px)`;
-              const height = `calc(${rows * 10}% - ${(10 - rows) * 0.1 * gapPx}px)`;
-
               return (
                 <div
                   key={ship.id}
-                  style={{ left, top, width, height }}
-                  className={`absolute flex items-center justify-center transition-all ${
-                    isSunk
-                      ? compact
-                        ? 'z-[3] rounded-[5px] border-[1.5px] border-expense shadow-[0_0_0_1.5px_var(--surface),0_0_0_3px_var(--expense)]'
-                        : 'z-[3] rounded-[7px] border-2 border-expense shadow-[0_0_0_2px_var(--surface),0_0_0_4px_var(--expense)]'
-                      : isSelected
-                        ? 'z-[3] rounded-[7px] ring-2 ring-warning ring-offset-1 ring-offset-surface'
-                        : ''
-                  }`}
+                  style={{
+                    left: `${ship.x * 10}%`,
+                    top: `${ship.y * 10}%`,
+                    width: `${cols * 10}%`,
+                    height: `${rows * 10}%`,
+                  }}
+                  className="absolute flex items-center justify-center"
                 >
                   <ShipSvg
                     length={ship.length}

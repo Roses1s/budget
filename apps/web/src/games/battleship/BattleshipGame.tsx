@@ -213,6 +213,27 @@ export function BattleshipGame() {
     prevMatchStatusRef.current = null;
   }, [matchId]);
 
+  // Auto-clean manual pencil marks on cells that now have shots or sunk-ship halo dots
+  useEffect(() => {
+    if (!matchId || !match) return;
+    const shotKeys = new Set(match.opponentBoard.myShots.map((s) => coordKey(s.x, s.y)));
+    setMarkedKeys((prev) => {
+      if (prev.size === 0) return prev;
+      let changed = false;
+      const next = new Set<string>();
+      for (const k of prev) {
+        if (shotKeys.has(k)) {
+          changed = true;
+        } else {
+          next.add(k);
+        }
+      }
+      if (!changed) return prev;
+      writeMarks(matchId, next);
+      return next;
+    });
+  }, [matchId, match]);
+
   // Play win/lose sound once when match transitions to finished
   useEffect(() => {
     if (!match) return;
