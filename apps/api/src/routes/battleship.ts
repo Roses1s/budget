@@ -33,6 +33,7 @@ import { type AppEnv } from '../env.js';
 import { generateId } from '../lib/crypto.js';
 import { HttpError } from '../lib/errors.js';
 import { createRequireAuth } from '../plugins/auth.js';
+import { type PushService } from '../push/service.js';
 import { type RealtimeHub } from '../realtime/hub.js';
 
 const GAME_ID = 'battleship';
@@ -334,9 +335,9 @@ function insertNewMatch(
 
 export function registerBattleshipRoutes(
   app: FastifyInstance,
-  deps: { db: AppDb; env: AppEnv; hub?: RealtimeHub; now: () => number },
+  deps: { db: AppDb; env: AppEnv; hub?: RealtimeHub; push?: PushService; now: () => number },
 ): void {
-  const { db, env, hub, now } = deps;
+  const { db, env, hub, push, now } = deps;
   const requireAuth = createRequireAuth(db, env, now);
 
   app.get('/api/games/battleship/matches', { preHandler: requireAuth }, async (request) => {
@@ -455,6 +456,17 @@ export function registerBattleshipRoutes(
       onlyUserId: isBot ? userId : undefined,
     });
 
+    if (!isBot) {
+      push?.notifyPartner({
+        actorId: userId,
+        category: 'games',
+        title: 'Морской бой',
+        body: `${request.currentUser.name} приглашает в партию — расставь корабли`,
+        url: '/games',
+        tag: `game:battleship:${created.id}`,
+      });
+    }
+
     const usersById = loadUsersMap(db);
     return reply.code(201).send({
       match: sanitizeBattleshipStateForUser(created, userId, usersById),
@@ -543,6 +555,29 @@ export function registerBattleshipRoutes(
         actorId: userId,
         onlyUserId: updatedRow.mode === 'pvp' ? undefined : userId,
       });
+
+      if (updatedRow.mode === 'pvp') {
+        const myRole = getRole(updatedRow, userId);
+        if (updatedRow.status === 'playing' && updatedRow.turnPlayer !== myRole) {
+          push?.notifyPartner({
+            actorId: userId,
+            category: 'games',
+            title: 'Морской бой',
+            body: `${request.currentUser.name} расставил(а) корабли — твой первый выстрел!`,
+            url: '/games',
+            tag: `game:battleship:${updatedRow.id}`,
+          });
+        } else if (updatedRow.status === 'setup') {
+          push?.notifyPartner({
+            actorId: userId,
+            category: 'games',
+            title: 'Морской бой',
+            body: `${request.currentUser.name} готов(а) к бою — расставь корабли`,
+            url: '/games',
+            tag: `game:battleship:${updatedRow.id}`,
+          });
+        }
+      }
 
       const usersById = loadUsersMap(db);
       return {
@@ -767,6 +802,29 @@ export function registerBattleshipRoutes(
         onlyUserId: updatedRow.mode === 'pvp' ? undefined : userId,
       });
 
+      if (updatedRow.mode === 'pvp') {
+        const myRole = getRole(updatedRow, userId);
+        if (updatedRow.status === 'finished') {
+          push?.notifyPartner({
+            actorId: userId,
+            category: 'games',
+            title: 'Морской бой',
+            body: `${request.currentUser.name} завершил(а) бой — посмотри результат`,
+            url: '/games',
+            tag: `game:battleship:${updatedRow.id}`,
+          });
+        } else if (updatedRow.turnPlayer !== myRole) {
+          push?.notifyPartner({
+            actorId: userId,
+            category: 'games',
+            title: 'Морской бой',
+            body: `${request.currentUser.name} сделал(а) ход — твоя очередь`,
+            url: '/games',
+            tag: `game:battleship:${updatedRow.id}`,
+          });
+        }
+      }
+
       const usersById = loadUsersMap(db);
       return {
         result: shotResult,
@@ -883,6 +941,17 @@ export function registerBattleshipRoutes(
         actorId: userId,
         onlyUserId: row.mode === 'pvp' ? undefined : userId,
       });
+
+      if (row.mode === 'pvp') {
+        push?.notifyPartner({
+          actorId: userId,
+          category: 'games',
+          title: 'Морской бой',
+          body: `${request.currentUser.name} предлагает реванш!`,
+          url: '/games',
+          tag: `game:battleship:${created.id}`,
+        });
+      }
 
       return reply.code(201).send({
         match: sanitizeBattleshipStateForUser(created, userId, usersById),

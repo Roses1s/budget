@@ -25,6 +25,7 @@ import { generateId } from '../lib/crypto.js';
 import { currentMoscowMonth, getMonthDateRange } from '../lib/date.js';
 import { HttpError } from '../lib/errors.js';
 import { createRequireAuth } from '../plugins/auth.js';
+import { formatPushMoney, type PushService } from '../push/service.js';
 import { type RealtimeHub } from '../realtime/hub.js';
 import { canAccessAccount, toAccountDto } from './accounts.js';
 
@@ -204,9 +205,9 @@ function canAccessExistingTransaction(
 
 export function registerTransactionRoutes(
   app: FastifyInstance,
-  deps: { db: AppDb; env: AppEnv; hub?: RealtimeHub; now?: () => number },
+  deps: { db: AppDb; env: AppEnv; hub?: RealtimeHub; push?: PushService; now?: () => number },
 ): void {
-  const { db, env, hub } = deps;
+  const { db, env, hub, push } = deps;
   const now = deps.now ?? (() => Date.now());
   const requireAuth = createRequireAuth(db, env, now);
 
@@ -365,6 +366,29 @@ export function registerTransactionRoutes(
       actorId: userId,
       onlyUserId: created.accountIsPersonal ? userId : undefined,
     });
+
+    // Confirmed Decision 1A: never send push notifications for personal accounts
+    if (!created.accountIsPersonal) {
+      const actorName = request.currentUser.name;
+      const amountText = formatPushMoney(created.amount);
+      let body: string;
+      if (created.type === 'expense') {
+        body = `${actorName} · −${amountText}${created.categoryName ? ` · ${created.categoryName}` : ''}`;
+      } else if (created.type === 'income') {
+        body = `${actorName} · +${amountText}${created.categoryName ? ` · ${created.categoryName}` : ''}`;
+      } else {
+        body = `${actorName} · перевод ${amountText} (${created.accountName} → ${created.toAccountName ?? ''})`;
+      }
+
+      push?.notifyPartner({
+        actorId: userId,
+        category: 'sharedTransactions',
+        title: 'Общая операция',
+        body,
+        url: '/transactions',
+        tag: `tx:${created.id}`,
+      });
+    }
 
     return reply.code(201).send({ transaction: created });
   });

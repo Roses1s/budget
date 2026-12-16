@@ -20,6 +20,7 @@ import {
   createSession,
   setSessionCookie,
 } from '../plugins/auth.js';
+import { type PushService } from '../push/service.js';
 import { type RealtimeHub } from '../realtime/hub.js';
 import { toPartnerDto, toUserDto } from '../services/users.js';
 
@@ -30,6 +31,7 @@ export interface AuthRoutesDeps {
   globalLoginRateLimiter?: LoginRateLimiter;
   profilePasswordRateLimiter?: LoginRateLimiter;
   hub?: RealtimeHub;
+  push?: PushService;
   now?: () => number;
 }
 
@@ -43,7 +45,7 @@ function getPartner(db: AppDb, userId: string) {
 }
 
 export function registerAuthRoutes(app: FastifyInstance, deps: AuthRoutesDeps): void {
-  const { db, env, loginRateLimiter, hub } = deps;
+  const { db, env, loginRateLimiter, hub, push } = deps;
   const now = deps.now ?? (() => Date.now());
   const globalLoginRateLimiter =
     deps.globalLoginRateLimiter ??
@@ -131,6 +133,7 @@ export function registerAuthRoutes(app: FastifyInstance, deps: AuthRoutesDeps): 
   });
 
   app.post('/api/auth/logout', { preHandler: [requireAuth] }, async (request, reply) => {
+    push?.deleteSubscriptionsForSession(request.sessionId);
     db.delete(sessions).where(eq(sessions.id, request.sessionId)).run();
     hub?.disconnectSession(request.sessionId);
     clearSessionCookie(reply, env);
@@ -138,6 +141,7 @@ export function registerAuthRoutes(app: FastifyInstance, deps: AuthRoutesDeps): 
   });
 
   app.post('/api/auth/logout-all', { preHandler: [requireAuth] }, async (request, reply) => {
+    push?.deleteSubscriptionsForUser(request.currentUser.id);
     db.delete(sessions).where(eq(sessions.userId, request.currentUser.id)).run();
     hub?.disconnectUserSessions(request.currentUser.id);
     clearSessionCookie(reply, env);
@@ -191,6 +195,7 @@ export function registerAuthRoutes(app: FastifyInstance, deps: AuthRoutesDeps): 
       throw new HttpError(404, 'Сессия не найдена');
     }
 
+    push?.deleteSubscriptionsForSession(id);
     db.delete(sessions)
       .where(and(eq(sessions.id, id), eq(sessions.userId, request.currentUser.id)))
       .run();

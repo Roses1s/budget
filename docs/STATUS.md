@@ -2,13 +2,13 @@
 
 ## Сейчас
 
-- **Статус:** стабильный релиз в продакшене (`v1.9.0`, `/api/health` → `{"status":"ok","version":"1.9.0","stage":"mvp"}`).
+- **Статус:** стабильный релиз в продакшене (`v1.10.0`, `/api/health` → `{"status":"ok","version":"1.10.0","stage":"mvp"}`).
 - **Актуальная рабочая ветка:** `arena/b3cf3be5-budget` (в `main` ничего не вливается; автодеплой работает с любой ветки `arena/**`).
 - **Домен:** `https://tanyavanya.ru` (оба пользователя созданы, приложение проверено и работает на Samsung Galaxy A55 и iPhone 11).
 - **Последняя проверенная сборка:**
-  - Начальный JS-бандл: **187,71 КБ gzip** (`index` 157,61 + `react` 15,67 + `query` 14,43; `<= 200 КБ` лимит), CSS: **7,45 КБ gzip**.
-  - Ленивые чанки: `AnalyticsPage` (Chart.js + мини-Wrapped) **65,00 КБ**, `TogetherPage` **15,93 КБ**, `FaqPage` **4,29 КБ**, `GamesPage` **1,13 КБ**, `BattleshipGame` **15,85 КБ**, `WordleGame` **7,69 КБ**, `GomokuGame` **3,91 КБ**, `QuizGame` **7,63 КБ** gzip.
-  - Автотесты: **57/57 Vitest** (`@budget/shared` 20, `@budget/web` 2, `@budget/api` 35) + **6/6 Playwright E2E** (`iphone-11` WebKit `414×896`, `android-a55` Chromium `412×915` + `360/390/414 px`, `desktop` Chromium `1280×720`) + **0 уязвимостей** в `pnpm audit --prod`.
+  - Начальный JS-бандл: **191,95 КБ gzip** (`index` 161,85 + `react` 15,67 + `query` 14,43; `<= 200 КБ` лимит), CSS: **7,52 КБ gzip**, Service Worker (`sw.js`): **6,14 КБ gzip**.
+  - Ленивые чанки: `AnalyticsPage` (Chart.js + мини-Wrapped) **65,00 КБ**, `TogetherPage` **15,81 КБ**, `FaqPage` **4,29 КБ**, `GamesPage` **1,13 КБ**, `BattleshipGame` **15,85 КБ**, `WordleGame` **7,70 КБ**, `GomokuGame` **3,91 КБ**, `QuizGame` **7,63 КБ** gzip.
+  - Автотесты: **63/63 Vitest** (`@budget/shared` 20, `@budget/web` 2, `@budget/api` 41) + **6/6 Playwright E2E** (`iphone-11` WebKit `414×896`, `android-a55` Chromium `412×915` + `360/390/414 px`, `desktop` Chromium `1280×720`) + **0 уязвимостей** в `pnpm audit --prod`.
 
 ### Реализованные модули
 
@@ -25,8 +25,9 @@
 | Realtime `/api/ws` (presence, авто-реконнект после сна iOS, `invalidateQueries`)                                                           | Готово | `apps/api/src/realtime/hub.ts`, `apps/web/src/hooks/useRealtimeSync.ts`                                                                                  |
 | Каталог мини-игр (`GameModule`, `3A`, единый `/api/games/attention`) — «Морской бой 2.0», «5 букв», «5 в ряд», «Как хорошо ты меня знаешь» | Готово | `packages/shared/src/games/`, `apps/api/src/routes/{battleship,wordle,gomoku,quiz,games-attention}.ts`, `apps/web/src/games/`                            |
 | «Мы вдвоём» — Волны 1–2 (Записка-плашка, Покупки, Даты, Вишлист с тайной бронью, Идеи + Рулетка, Купоны)                                   | Готово | `packages/shared/src/schemas/together.ts`, `apps/api/src/routes/together.ts`, `apps/web/src/pages/TogetherPage.tsx`, `apps/web/src/components/together/` |
+| Нативные Web Push уведомления (VAPID, 5 категорий, Android badge + iOS PWA, подавление при открытом экране по WS)                          | Готово | `apps/api/src/push/service.ts`, `apps/api/src/routes/push.ts`, `apps/web/src/sw.ts`, `apps/web/src/components/PushSettingsCard.tsx`                      |
 
-### Миграции SQLite (Drizzle, 19 таблиц)
+### Миграции SQLite (Drizzle, 21 таблица)
 
 - `apps/api/drizzle/0000_core.sql` — `users`, `sessions`, `accounts`, `categories`, `transactions`.
 - `apps/api/drizzle/0001_budgets_goals.sql` — `budgets`, `goals`, `goal_contributions`.
@@ -34,6 +35,7 @@
 - `apps/api/drizzle/0003_together.sql` — `fridge_notes`, `shopping_items`, `important_dates`.
 - `apps/api/drizzle/0004_together_wave2.sql` — `wishlist_items`, `idea_items`, `idea_votes`, `coupons`.
 - `apps/api/drizzle/0005_finance_wave3.sql` — `planned_purchases`, `planned_purchase_votes`, `monthly_challenges`.
+- `apps/api/drizzle/0006_push.sql` — `push_subscriptions`, `push_preferences`.
 
 ## Сервер и команды для владельца
 

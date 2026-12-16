@@ -23,6 +23,7 @@ import { Link } from 'react-router-dom';
 import { AdaptiveOverlay } from '../components/AdaptiveOverlay';
 import { ConfirmDialog } from '../components/ConfirmDialog';
 import { InstallPwaCard } from '../components/InstallPwaCard';
+import { PushSettingsCard } from '../components/PushSettingsCard';
 import { ThemeSelector } from '../components/ThemeSelector';
 import {
   useChangeEmailMutation,
@@ -330,6 +331,9 @@ export function MorePage() {
 
         {/* PWA Install card (Android button or iOS Safari guide; hidden in standalone) */}
         <InstallPwaCard />
+
+        {/* Native Web Push notifications (VAPID) */}
+        <PushSettingsCard />
 
         {/* Theme selector */}
         <section className="rounded-card border border-border bg-surface p-4">

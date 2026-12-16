@@ -6,6 +6,7 @@ import { type AppEnv } from './env.js';
 import { HttpError } from './lib/errors.js';
 import { isAllowedHttpOrigin } from './lib/origin.js';
 import { LoginRateLimiter } from './lib/rate-limit.js';
+import { PushService, type PushTransport } from './push/service.js';
 import { RealtimeHub } from './realtime/hub.js';
 import { registerAccountRoutes } from './routes/accounts.js';
 import { registerAnalyticsRoutes } from './routes/analytics.js';
@@ -17,6 +18,7 @@ import { registerFinancePlusRoutes } from './routes/finance-plus.js';
 import { registerGamesAttentionRoutes } from './routes/games-attention.js';
 import { registerGoalRoutes } from './routes/goals.js';
 import { registerGomokuRoutes } from './routes/gomoku.js';
+import { registerPushRoutes } from './routes/push.js';
 import { registerQuizRoutes } from './routes/quiz.js';
 import { registerTogetherRoutes } from './routes/together.js';
 import { registerTransactionRoutes } from './routes/transactions.js';
@@ -27,6 +29,7 @@ export interface BuildAppOptions {
   db: AppDb;
   logger?: boolean;
   loginRateLimiter?: LoginRateLimiter;
+  pushTransport?: PushTransport;
   now?: () => number;
 }
 
@@ -35,6 +38,7 @@ export function buildApp({
   db,
   logger = env.NODE_ENV !== 'test',
   loginRateLimiter,
+  pushTransport,
   now = () => Date.now(),
 }: BuildAppOptions): FastifyInstance {
   const app = Fastify({
@@ -79,29 +83,36 @@ export function buildApp({
   const hub = new RealtimeHub(db, env, now);
   hub.attach(app);
 
+  const push = new PushService(db, env, hub, {
+    transport: pushTransport,
+    now,
+    logger: app.log,
+  });
+
   app.get('/api/health', async () => {
     return {
       status: 'ok',
-      version: '1.9.0',
+      version: '1.10.0',
       stage: 'mvp',
       time: new Date().toISOString(),
     };
   });
 
-  registerAuthRoutes(app, { db, env, loginRateLimiter: limiter, hub, now });
+  registerAuthRoutes(app, { db, env, loginRateLimiter: limiter, hub, push, now });
+  registerPushRoutes(app, { db, env, push, now });
   registerAccountRoutes(app, { db, env, hub, now });
   registerCategoryRoutes(app, { db, env, hub, now });
-  registerTransactionRoutes(app, { db, env, hub, now });
+  registerTransactionRoutes(app, { db, env, hub, push, now });
   registerBudgetRoutes(app, { db, env, hub, now });
-  registerFinancePlusRoutes(app, { db, env, hub, now });
+  registerFinancePlusRoutes(app, { db, env, hub, push, now });
   registerGoalRoutes(app, { db, env, hub, now });
   registerAnalyticsRoutes(app, { db, env, now });
   registerGamesAttentionRoutes(app, { db, env, now });
-  registerBattleshipRoutes(app, { db, env, hub, now });
-  registerWordleRoutes(app, { db, env, hub, now });
-  registerGomokuRoutes(app, { db, env, hub, now });
-  registerQuizRoutes(app, { db, env, hub, now });
-  registerTogetherRoutes(app, { db, env, hub, now });
+  registerBattleshipRoutes(app, { db, env, hub, push, now });
+  registerWordleRoutes(app, { db, env, hub, push, now });
+  registerGomokuRoutes(app, { db, env, hub, push, now });
+  registerQuizRoutes(app, { db, env, hub, push, now });
+  registerTogetherRoutes(app, { db, env, hub, push, now });
 
   app.setNotFoundHandler(async (_request, reply) => {
     return reply.code(404).send({

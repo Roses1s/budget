@@ -6,9 +6,17 @@ export default defineConfig({
   plugins: [
     react(),
     VitePWA({
+      strategies: 'injectManifest',
+      srcDir: 'src',
+      filename: 'sw.ts',
       registerType: 'autoUpdate',
       injectRegister: 'auto',
-      includeAssets: ['icons/apple-touch-icon-180.png', 'icons/favicon.svg', 'fonts/*.woff2'],
+      includeAssets: [
+        'icons/apple-touch-icon-180.png',
+        'icons/favicon.svg',
+        'icons/badge-96.png',
+        'fonts/*.woff2',
+      ],
       manifest: {
         name: 'Бюджет',
         short_name: 'Бюджет',
@@ -55,13 +63,8 @@ export default defineConfig({
           },
         ],
       },
-      workbox: {
+      injectManifest: {
         globPatterns: ['**/*.{js,css,html,ico,png,svg,woff2}'],
-        navigateFallback: '/index.html',
-        navigateFallbackDenylist: [/^\/api/, /^\/robots\.txt$/],
-        cleanupOutdatedCaches: true,
-        clientsClaim: true,
-        skipWaiting: true,
       },
     }),
   ],

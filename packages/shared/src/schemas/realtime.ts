@@ -34,7 +34,12 @@ export type WsServerMessage =
       ts: number;
     };
 
-export type WsClientMessage = {
-  type: 'ping';
-  ts?: number;
-};
+export type WsClientMessage =
+  | {
+      type: 'ping';
+      ts?: number;
+    }
+  | {
+      type: 'visibility';
+      visible: boolean;
+    };

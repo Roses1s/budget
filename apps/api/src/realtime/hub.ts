@@ -13,6 +13,7 @@ interface TrackedSocket {
   userId: string;
   sessionId: string;
   isAlive: boolean;
+  visible: boolean;
 }
 
 export interface BroadcastSyncOptions {
@@ -155,7 +156,7 @@ export class RealtimeHub {
   }
 
   private handleConnection(ws: WebSocket, userId: string, sessionId: string): void {
-    const tracked: TrackedSocket = { ws, userId, sessionId, isAlive: true };
+    const tracked: TrackedSocket = { ws, userId, sessionId, isAlive: true, visible: true };
     this.clients.add(tracked);
 
     this.send(ws, {
@@ -177,6 +178,8 @@ export class RealtimeHub {
         const parsed = JSON.parse(text) as Partial<WsClientMessage>;
         if (parsed.type === 'ping') {
           this.send(ws, { type: 'pong', ts: this.now() });
+        } else if (parsed.type === 'visibility' && typeof parsed.visible === 'boolean') {
+          tracked.visible = parsed.visible;
         }
       } catch {
         // Ignore malformed frames
@@ -248,6 +251,16 @@ export class RealtimeHub {
     if (removed) {
       this.broadcastPresence();
     }
+  }
+
+  /** Returns true if the user has at least one active, foreground WebSocket connection. */
+  isUserActivelyViewing(userId: string): boolean {
+    for (const client of this.clients) {
+      if (client.userId === userId && client.ws.readyState === WebSocket.OPEN && client.visible) {
+        return true;
+      }
+    }
+    return false;
   }
 
   get connectionCount(): number {

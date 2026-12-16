@@ -41,6 +41,7 @@ import { type AppEnv } from '../env.js';
 import { generateId } from '../lib/crypto.js';
 import { HttpError } from '../lib/errors.js';
 import { createRequireAuth } from '../plugins/auth.js';
+import { truncatePushText, type PushService } from '../push/service.js';
 import { type RealtimeHub } from '../realtime/hub.js';
 
 const idParamSchema = z.object({
@@ -51,6 +52,7 @@ interface TogetherRouteDeps {
   db: AppDb;
   env: AppEnv;
   hub?: RealtimeHub;
+  push?: PushService;
   now?: () => number;
 }
 
@@ -267,7 +269,7 @@ function loadTogetherSummary(db: AppDb, currentUserId: string): TogetherSummaryD
 }
 
 export function registerTogetherRoutes(app: FastifyInstance, deps: TogetherRouteDeps): void {
-  const { db, env, hub, now = () => Date.now() } = deps;
+  const { db, env, hub, push, now = () => Date.now() } = deps;
   const requireAuth = createRequireAuth(db, env, now);
 
   const broadcast = (actorId: string) => {
@@ -302,6 +304,14 @@ export function registerTogetherRoutes(app: FastifyInstance, deps: TogetherRoute
       .run();
 
     broadcast(request.currentUser.id);
+    push?.notifyPartner({
+      actorId: request.currentUser.id,
+      category: 'notesAndCoupons',
+      title: 'Записка на холодильник',
+      body: `${request.currentUser.name}: ${truncatePushText(body.text, 90)}`,
+      url: '/together',
+      tag: `note:${id}`,
+    });
     return reply.code(201).send(loadTogetherSummary(db, request.currentUser.id));
   });
 
@@ -362,6 +372,14 @@ export function registerTogetherRoutes(app: FastifyInstance, deps: TogetherRoute
       .run();
 
     broadcast(request.currentUser.id);
+    push?.notifyPartner({
+      actorId: request.currentUser.id,
+      category: 'shopping',
+      title: 'Список покупок',
+      body: `${request.currentUser.name} добавил(а): ${truncatePushText(body.quantity ? `${body.title} (${body.quantity})` : body.title, 80)}`,
+      url: '/together',
+      tag: 'shopping',
+    });
     return reply.code(201).send(loadTogetherSummary(db, request.currentUser.id));
   });
 
@@ -683,6 +701,31 @@ export function registerTogetherRoutes(app: FastifyInstance, deps: TogetherRoute
     }
 
     broadcast(request.currentUser.id);
+
+    if (body.vote === 'want' && existingVote?.vote !== 'want') {
+      const partnerWant = db
+        .select({ id: ideaVotes.id })
+        .from(ideaVotes)
+        .where(
+          and(
+            eq(ideaVotes.ideaId, id),
+            ne(ideaVotes.userId, request.currentUser.id),
+            eq(ideaVotes.vote, 'want'),
+          ),
+        )
+        .get();
+      if (partnerWant) {
+        push?.notifyPartner({
+          actorId: request.currentUser.id,
+          category: 'approvals',
+          title: 'Оба хотят! ✨',
+          body: `Совпадение по идее: ${truncatePushText(existing.title, 80)}`,
+          url: '/together',
+          tag: `idea:${id}`,
+        });
+      }
+    }
+
     return loadTogetherSummary(db, request.currentUser.id);
   });
 
@@ -732,6 +775,14 @@ export function registerTogetherRoutes(app: FastifyInstance, deps: TogetherRoute
       .run();
 
     broadcast(request.currentUser.id);
+    push?.notifyPartner({
+      actorId: request.currentUser.id,
+      category: 'notesAndCoupons',
+      title: 'Новый купон',
+      body: `${request.currentUser.name} подарил(а) купон: ${truncatePushText(body.title, 70)}`,
+      url: '/together',
+      tag: `coupon:${id}`,
+    });
     return reply.code(201).send(loadTogetherSummary(db, request.currentUser.id));
   });
 
@@ -759,6 +810,14 @@ export function registerTogetherRoutes(app: FastifyInstance, deps: TogetherRoute
       .run();
 
     broadcast(request.currentUser.id);
+    push?.notifyPartner({
+      actorId: request.currentUser.id,
+      category: 'notesAndCoupons',
+      title: 'Купон активирован',
+      body: `${request.currentUser.name} активировал(а) купон: ${truncatePushText(existing.title, 70)}`,
+      url: '/together',
+      tag: `coupon:${id}`,
+    });
     return loadTogetherSummary(db, request.currentUser.id);
   });
 

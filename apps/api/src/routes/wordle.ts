@@ -22,6 +22,7 @@ import { generateId } from '../lib/crypto.js';
 import { currentMoscowDate } from '../lib/date.js';
 import { HttpError } from '../lib/errors.js';
 import { createRequireAuth } from '../plugins/auth.js';
+import { type PushService } from '../push/service.js';
 import { type RealtimeHub } from '../realtime/hub.js';
 
 const GAME_ID = 'wordle';
@@ -109,9 +110,9 @@ function getParticipantMatch(db: AppDb, matchId: string, userId: string): GameMa
 
 export function registerWordleRoutes(
   app: FastifyInstance,
-  deps: { db: AppDb; env: AppEnv; hub?: RealtimeHub; now?: () => number },
+  deps: { db: AppDb; env: AppEnv; hub?: RealtimeHub; push?: PushService; now?: () => number },
 ): void {
-  const { db, env, hub } = deps;
+  const { db, env, hub, push } = deps;
   const now = deps.now ?? (() => Date.now());
   const requireAuth = createRequireAuth(db, env, now);
 
@@ -231,6 +232,17 @@ export function registerWordleRoutes(
 
     hub?.broadcastSync({ entities: ['games'], actorId: userId });
 
+    if (input.mode === 'pvp') {
+      push?.notifyPartner({
+        actorId: userId,
+        category: 'games',
+        title: '5 букв',
+        body: `${request.currentUser.name} загадал(а) слово из 5 букв — попробуй угадать!`,
+        url: '/games',
+        tag: `game:wordle:${id}`,
+      });
+    }
+
     const created = db.select().from(gameMatches).where(eq(gameMatches.id, id)).get()!;
     return reply.code(201).send({ match: toWordleDto(created, userId, usersMap) });
   });
@@ -314,6 +326,20 @@ export function registerWordleRoutes(
         entities: nextStatus === 'finished' ? ['games', 'analytics'] : ['games'],
         actorId: userId,
       });
+
+      if (updated.mode === 'pvp' && nextStatus === 'finished') {
+        const finalState = parseState(updated.stateJson);
+        push?.notifyPartner({
+          actorId: userId,
+          category: 'games',
+          title: '5 букв',
+          body: finalState.wonByGuesser
+            ? `${request.currentUser.name} угадал(а) твоё слово за ${finalState.attempts.length} попыт.`
+            : `${request.currentUser.name} не угадал(а) твоё слово`,
+          url: '/games',
+          tag: `game:wordle:${updated.id}`,
+        });
+      }
 
       const usersMap = loadUsersMap(db);
       return { match: toWordleDto(updated, userId, usersMap) };

@@ -1,5 +1,17 @@
 # История версий
 
+## `v1.10.0` — Нативные Web Push уведомления (VAPID) для PWA
+
+- **База данных (`apps/api/drizzle/0006_push.sql`, `apps/api/src/db/schema.ts`):** добавлены таблицы `push_subscriptions` (мульти-устройства с привязкой к сессии) и `push_preferences` (5 настраиваемых категорий: `games`, `notesAndCoupons`, `sharedTransactions`, `approvals`, `shopping`).
+- **Бэкенд Web Push (`apps/api/src/push/service.ts`, `apps/api/src/routes/push.ts`, `apps/api/src/cli/generate-vapid.ts`):**
+  - Эндпоинты `GET /api/push/state`, `POST /api/push/subscriptions`, `DELETE /api/push/subscriptions`, `PATCH /api/push/preferences`, `POST /api/push/test` (с защитой от спама).
+  - Строгая SSRF-валидация `endpoint` (только `https://`, без приватных/локальных хостов), таймаут 10 с, автоочистка устаревших подписок (`404`/`410 Gone`) и удаление подписок при `logout` / отзыве сессии.
+  - Умное подавление лишних пушей через WebSocket (`visibilitychange`): если партнёр прямо сейчас смотрит в открытое приложение, пуш не отправляется.
+  - Информативный формат для общих операций (`Таня · −1 450 ₽ · Продукты`, без комментариев), строгие инварианты приватности (`Decision 1A` для личных счетов, `Zero-Spoiler` для вишлиста, без спойлеров в играх).
+- **PWA Service Worker и интерфейс (`apps/web/src/sw.ts`, `apps/web/vite.config.ts`, `apps/web/src/components/PushSettingsCard.tsx`, `apps/web/public/icons/badge-96.png`):**
+  - Переход `vite-plugin-pwa` на `injectManifest` с сохранением Workbox precache + SPA `NavigationRoute` (исключая `/api/*`), монохромной иконкой `badge-96.png` для Android, обязательным `showNotification` на каждый push (требование Apple APNs) и плавной навигацией `PUSH_NAVIGATE` по клику.
+  - В разделе «Ещё» добавлена карточка «Push-уведомления»: подключение/отключение устройства, iOS-подсказка по установке на экран «Домой», кнопка «Тестовый пуш», 5 переключателей категорий и список подключённых устройств.
+
 ## `v1.9.0` — Выбор конкретной карты / счёта на главной странице
 
 - **Селектор счёта в карточке баланса (`apps/web/src/pages/OverviewPage.tsx`):** заголовок карточки баланса стал кликабельным (`Общий баланс ▾` / `Название счёта ▾`) и открывает адаптивную шторку/модалку со списком «Общий баланс» и всех активных общих и личных счетов (с иконками, типом и актуальным остатком по каждой карте), плюс кнопка быстрого возврата «Все счета».

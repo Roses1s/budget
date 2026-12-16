@@ -87,6 +87,20 @@ export function useRealtimeSync(enabled: boolean): void {
       }, baseDelay + jitter);
     };
 
+    const sendVisibility = () => {
+      if (!ws || ws.readyState !== WebSocket.OPEN) return;
+      try {
+        ws.send(
+          JSON.stringify({
+            type: 'visibility',
+            visible: document.visibilityState === 'visible',
+          }),
+        );
+      } catch {
+        // ignore
+      }
+    };
+
     const sendAppPing = (timeoutMs = 5_000) => {
       if (!ws || ws.readyState !== WebSocket.OPEN) {
         if (!ws || ws.readyState === WebSocket.CLOSED) {
@@ -139,6 +153,7 @@ export function useRealtimeSync(enabled: boolean): void {
         hasConnectedOnce = true;
         retryAttempt = 0;
         setStatus('connected');
+        sendVisibility();
 
         // Catch up any moves / sync events that happened while socket was disconnected
         if (isReconnect) {
@@ -204,7 +219,10 @@ export function useRealtimeSync(enabled: boolean): void {
 
     const handleWakeUp = () => {
       if (disposed) return;
-      if (document.visibilityState === 'hidden') return;
+      if (document.visibilityState === 'hidden') {
+        sendVisibility();
+        return;
+      }
 
       // Verify socket liveness immediately (3s timeout for faster iOS recovery)
       if (!ws || ws.readyState !== WebSocket.OPEN) {
@@ -215,6 +233,7 @@ export function useRealtimeSync(enabled: boolean): void {
         }
         connect();
       } else {
+        sendVisibility();
         sendAppPing(3_000);
       }
 

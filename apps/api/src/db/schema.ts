@@ -378,6 +378,41 @@ export const monthlyChallenges = sqliteTable(
   (table) => [index('idx_monthly_challenges_month').on(table.month, table.createdAt)],
 );
 
+export const pushSubscriptions = sqliteTable(
+  'push_subscriptions',
+  {
+    id: text('id').primaryKey(),
+    userId: text('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    sessionId: text('session_id').references(() => sessions.id, { onDelete: 'set null' }),
+    endpoint: text('endpoint').notNull().unique(),
+    p256dh: text('p256dh').notNull(),
+    auth: text('auth').notNull(),
+    deviceLabel: text('device_label').notNull().default(''),
+    userAgent: text('user_agent').notNull().default(''),
+    createdAt: integer('created_at').notNull(),
+    lastUsedAt: integer('last_used_at').notNull(),
+  },
+  (table) => [
+    uniqueIndex('uq_push_subscriptions_endpoint').on(table.endpoint),
+    index('idx_push_subscriptions_user_id').on(table.userId),
+    index('idx_push_subscriptions_session_id').on(table.sessionId),
+  ],
+);
+
+export const pushPreferences = sqliteTable('push_preferences', {
+  userId: text('user_id')
+    .primaryKey()
+    .references(() => users.id, { onDelete: 'cascade' }),
+  games: integer('games', { mode: 'boolean' }).notNull().default(true),
+  notesAndCoupons: integer('notes_and_coupons', { mode: 'boolean' }).notNull().default(true),
+  sharedTransactions: integer('shared_transactions', { mode: 'boolean' }).notNull().default(true),
+  approvals: integer('approvals', { mode: 'boolean' }).notNull().default(true),
+  shopping: integer('shopping', { mode: 'boolean' }).notNull().default(false),
+  updatedAt: integer('updated_at').notNull(),
+});
+
 export type UserRow = typeof users.$inferSelect;
 export type SessionRow = typeof sessions.$inferSelect;
 export type AccountRow = typeof accounts.$inferSelect;
@@ -397,3 +432,5 @@ export type CouponRow = typeof coupons.$inferSelect;
 export type PlannedPurchaseRow = typeof plannedPurchases.$inferSelect;
 export type PlannedPurchaseVoteRow = typeof plannedPurchaseVotes.$inferSelect;
 export type MonthlyChallengeRow = typeof monthlyChallenges.$inferSelect;
+export type PushSubscriptionRow = typeof pushSubscriptions.$inferSelect;
+export type PushPreferencesRow = typeof pushPreferences.$inferSelect;

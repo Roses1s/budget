@@ -14,6 +14,7 @@ import { TransactionFormOverlay, type TransactionDraft } from './components/Tran
 import { useMeQuery } from './hooks/useAuth';
 import { useGamesAttentionQuery } from './hooks/useGamesAttention';
 import { useLayoutMode } from './hooks/useLayoutMode';
+import { usePushAutoSync } from './hooks/usePush';
 import { useRealtimeSync } from './hooks/useRealtimeSync';
 import { useTogetherQuery } from './hooks/useTogether';
 import { DesktopShell } from './layouts/DesktopShell';
@@ -73,6 +74,28 @@ export function App() {
 
   // Realtime WebSocket sync (/api/ws) + iOS background recovery when authenticated
   useRealtimeSync(Boolean(meQuery.data));
+
+  // Keep existing browser Web Push subscription synced with backend
+  usePushAutoSync(Boolean(meQuery.data));
+
+  // Handle smooth in-app navigation when user taps a push notification while PWA is open
+  useEffect(() => {
+    if (typeof navigator === 'undefined' || !('serviceWorker' in navigator)) return;
+    const onSwMessage = (event: MessageEvent) => {
+      const data = event.data as { type?: string; url?: string } | null;
+      if (
+        data?.type === 'PUSH_NAVIGATE' &&
+        typeof data.url === 'string' &&
+        data.url.startsWith('/')
+      ) {
+        navigate(data.url);
+      }
+    };
+    navigator.serviceWorker.addEventListener('message', onSwMessage);
+    return () => {
+      navigator.serviceWorker.removeEventListener('message', onSwMessage);
+    };
+  }, [navigate]);
 
   // Lightweight games badge + incoming PvP turn toast
   const gamesAttention = useGamesAttentionQuery(Boolean(meQuery.data));

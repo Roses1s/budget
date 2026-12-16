@@ -29,6 +29,7 @@ import { generateId } from '../lib/crypto.js';
 import { currentMoscowDate, currentMoscowMonth, getMonthDateRange } from '../lib/date.js';
 import { HttpError } from '../lib/errors.js';
 import { createRequireAuth } from '../plugins/auth.js';
+import { formatPushMoney, truncatePushText, type PushService } from '../push/service.js';
 import { type RealtimeHub } from '../realtime/hub.js';
 
 const idParamSchema = z.object({
@@ -39,6 +40,7 @@ interface FinancePlusDeps {
   db: AppDb;
   env: AppEnv;
   hub?: RealtimeHub;
+  push?: PushService;
   now?: () => number;
 }
 
@@ -236,7 +238,7 @@ function loadPlannedPurchases(db: AppDb, currentUserId: string): PlannedPurchase
 }
 
 export function registerFinancePlusRoutes(app: FastifyInstance, deps: FinancePlusDeps): void {
-  const { db, env, hub, now = () => Date.now() } = deps;
+  const { db, env, hub, push, now = () => Date.now() } = deps;
   const requireAuth = createRequireAuth(db, env, now);
 
   // --- Monthly Challenges ---
@@ -394,6 +396,15 @@ export function registerFinancePlusRoutes(app: FastifyInstance, deps: FinancePlu
       actorId: request.currentUser.id,
     });
 
+    push?.notifyPartner({
+      actorId: request.currentUser.id,
+      category: 'approvals',
+      title: 'Хочу купить',
+      body: `${request.currentUser.name} предлагает: ${truncatePushText(body.title, 60)} · ${formatPushMoney(body.amountKopecks)}`,
+      url: '/budget',
+      tag: `purchase:${id}`,
+    });
+
     return reply.code(201).send({ items: loadPlannedPurchases(db, request.currentUser.id) });
   });
 
@@ -474,6 +485,7 @@ export function registerFinancePlusRoutes(app: FastifyInstance, deps: FinancePlu
     }
 
     // Automatically toggle status between 'discussing' and 'approved' when not bought/declined
+    let resolvedStatus = existing.status;
     if (existing.status === 'discussing' || existing.status === 'approved') {
       const allVotes = db
         .select()
@@ -482,6 +494,7 @@ export function registerFinancePlusRoutes(app: FastifyInstance, deps: FinancePlu
         .all();
       const yesCount = allVotes.filter((v) => v.vote === 'yes').length;
       const nextStatus = yesCount >= 2 ? 'approved' : 'discussing';
+      resolvedStatus = nextStatus;
       if (nextStatus !== existing.status) {
         db.update(plannedPurchases)
           .set({ status: nextStatus, updatedAt: timestamp })
@@ -494,6 +507,39 @@ export function registerFinancePlusRoutes(app: FastifyInstance, deps: FinancePlu
       entities: ['purchases'],
       actorId: request.currentUser.id,
     });
+
+    if (body.vote !== null && body.vote !== existingVote?.vote) {
+      const actorName = request.currentUser.name;
+      const titleText = truncatePushText(existing.title, 70);
+      if (resolvedStatus === 'approved' && existing.status !== 'approved') {
+        push?.notifyPartner({
+          actorId: request.currentUser.id,
+          category: 'approvals',
+          title: 'Покупка одобрена ✅',
+          body: `${actorName} поддержал(а): ${titleText}`,
+          url: '/budget',
+          tag: `purchase:${id}`,
+        });
+      } else if (body.vote === 'think') {
+        push?.notifyPartner({
+          actorId: request.currentUser.id,
+          category: 'approvals',
+          title: 'Хочу купить',
+          body: `${actorName} хочет обсудить: ${titleText}`,
+          url: '/budget',
+          tag: `purchase:${id}`,
+        });
+      } else if (body.vote === 'yes') {
+        push?.notifyPartner({
+          actorId: request.currentUser.id,
+          category: 'approvals',
+          title: 'Хочу купить',
+          body: `${actorName} «за» покупку: ${titleText}`,
+          url: '/budget',
+          tag: `purchase:${id}`,
+        });
+      }
+    }
 
     return { items: loadPlannedPurchases(db, request.currentUser.id) };
   });

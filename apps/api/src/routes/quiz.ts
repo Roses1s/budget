@@ -16,6 +16,7 @@ import { type AppEnv } from '../env.js';
 import { generateId } from '../lib/crypto.js';
 import { HttpError } from '../lib/errors.js';
 import { createRequireAuth } from '../plugins/auth.js';
+import { truncatePushText, type PushService } from '../push/service.js';
 import { type RealtimeHub } from '../realtime/hub.js';
 
 const GAME_ID = 'quiz';
@@ -105,9 +106,9 @@ function getParticipantMatch(db: AppDb, matchId: string, userId: string): GameMa
 
 export function registerQuizRoutes(
   app: FastifyInstance,
-  deps: { db: AppDb; env: AppEnv; hub?: RealtimeHub; now?: () => number },
+  deps: { db: AppDb; env: AppEnv; hub?: RealtimeHub; push?: PushService; now?: () => number },
 ): void {
-  const { db, env, hub } = deps;
+  const { db, env, hub, push } = deps;
   const now = deps.now ?? (() => Date.now());
   const requireAuth = createRequireAuth(db, env, now);
 
@@ -212,6 +213,15 @@ export function registerQuizRoutes(
 
     hub?.broadcastSync({ entities: ['games'], actorId: userId });
 
+    push?.notifyPartner({
+      actorId: userId,
+      category: 'games',
+      title: 'Викторина',
+      body: `${authorName} создал(а) викторину: ${truncatePushText(state.title, 65)}`,
+      url: '/games',
+      tag: `game:quiz:${id}`,
+    });
+
     const created = db.select().from(gameMatches).where(eq(gameMatches.id, id)).get()!;
     return reply.code(201).send({ match: toQuizDto(created, userId, usersMap) });
   });
@@ -279,6 +289,16 @@ export function registerQuizRoutes(
     });
 
     hub?.broadcastSync({ entities: ['games', 'analytics'], actorId: userId });
+
+    const finalState = parseState(updated.stateJson);
+    push?.notifyPartner({
+      actorId: userId,
+      category: 'games',
+      title: 'Викторина',
+      body: `${request.currentUser.name} прошёл(а) викторину: ${finalState.correctCount ?? 0} из ${finalState.questions.length}`,
+      url: '/games',
+      tag: `game:quiz:${updated.id}`,
+    });
 
     const usersMap = loadUsersMap(db);
     return { match: toQuizDto(updated, userId, usersMap) };
