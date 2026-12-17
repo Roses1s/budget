@@ -1,6 +1,25 @@
 # История версий
 
-## `v1.21.7` (актуальный релиз) — Рефакторинг, Батч 6 (P1: архитектура API)
+## `v1.21.8` (актуальный релиз) — Рефакторинг, Батч 7 (P1: архитектура Web)
+
+- **Общие утилиты и устранение дублирования (`apps/web/src/`):**
+  - Единый `playTone` (`PlayToneOptions`) экспортирован из `games/shared/sound.ts` и переиспользован в `games/battleship/sound.ts` и `games/uno-deluxe/sound.ts`.
+  - `hooks/usePwaInstall.ts` переиспользует `isIosDevice` из `lib/push.ts` (`lib/webauthn.ts` оставлен без изменений).
+  - `clearSessionLocalState(queryClient)` экспортирован из `hooks/useAuth.ts` и заменил 3 копии очистки локального состояния (`useLogoutMutation`, `useLogoutAllMutation`, `AppLockScreen.forceLogoutLocal`; флаг `tv-biometric-configured-v1` по-прежнему не затрагивается).
+  - В `hooks/useTogether.ts` вынесена фабрика `useTogetherMutation` (17/18 мутаций); в `useUpdateShoppingItemMutation` сохранены оптимистичные `onMutate`/`onError`.
+- **Хуки `App.tsx`, `gomoku` и `quiz` + единые ссылки `?match=`:**
+  - Из `App.tsx` (618 → 466 строк) вынесены `hooks/useAppLockLifecycle.ts` (с сохранением синхронизации `setConfiguredBiometricOnDevice(passkeyCount > 0)` и защитной шторки на `visibilitychange`/`pagehide`/`pageshow`) и `hooks/useAppLiveToasts.ts` (со сбросом `prevPendingKeyRef`/`prevCouponKeyRef` и активных тостов при смене/выходе пользователя).
+  - Созданы `games/gomoku/hooks.ts` и `games/quiz/hooks.ts` (единый `useGamePolling`, кэш-апдейтеры и fallback-запрос одиночного матча `use*MatchQuery(id, enabled)` для диплинков вне последних 12 партий). `GomokuGame.tsx` и `QuizGame.tsx` переведены на `useSearchParams` (`?match=`, `replace: true`).
+  - Ссылки на активную партию в `games/shared/GamesLobby.tsx` и тосте хода в `App.tsx` унифицированы до `/games/${gameId}?match=${matchId}` для всех 4 игр.
+- **Декомпозиция `TogetherPage` и `IdeasSection`:**
+  - `pages/TogetherPage.tsx` (1070 → 184 строки): 3 вкладки Волны 1 вынесены в `components/together/{FridgeNotesSection,ShoppingSection,ImportantDatesSection}.tsx` (в стиле существующих `WishlistSection`, `IdeasSection`, `CouponsSection`). Сохранены оба экспорта, пропсы и бейджи вкладок (`Покупки`, `Купоны`, `Игры`).
+  - `components/together/IdeasSection.tsx` (1086 → 710 строк): вынесены `IdeasRouletteCard.tsx` (сброс таймеров и результата при смене категории через `key={category}`) и `IdeaForms.tsx` (`IdeaAddForm` и `IdeaEditOverlay`).
+- **Бережная декомпозиция `UnoDeluxeGame.tsx` (3198 → 2508 строк) без изменения механики свайпов и FLIP-анимаций:**
+  - Вынесены `games/uno-deluxe/{utils.ts,UnoDeluxeLobby.tsx,UnoDeluxeRulesModal.tsx,UnoDeluxeHistoryPopover.tsx,useUnoTimers.ts}`.
+  - `createUnoTimerRegistry` / `useUnoTimers` заменил 7 отдельных таймеров и закрыл 4 ранее неочищаемых `setTimeout` (drag/snap-back) и 3 вложенных неотменяемых `requestAnimationFrame` (`shake`, `drawnHighlight`, `deckShuffle`) с гарантированной отменой при размонтировании (и поддержкой StrictMode).
+- **Тесты и сборка:** добавлены 4 unit-теста `games/uno-deluxe/useUnoTimers.test.ts` — итого **140/140 Vitest** (`@budget/shared` 41, `@budget/web` 26, `@budget/api` 73); `0 zod` в `apps/web/dist/assets/*.js`; начальный JS **153,79 КБ gzip** (`<= 200 КБ`); CSP-хеш без изменений.
+
+## `v1.21.7` — Рефакторинг, Батч 6 (P1: архитектура API)
 
 - **Общие Zod-free хелперы дат (`packages/shared/src/date.ts`):**
   - 7 функций (`currentMoscowMonth`, `currentMoscowDate`, `currentMoscowHour`, `getMonthTimestampRange`, `getMonthDateRange`, `shiftMonth`, `lastNMonths`) вынесены в `packages/shared` без импорта `zod` (`zod` по-прежнему 0 байт в `apps/web/dist`).
