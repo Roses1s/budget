@@ -3,21 +3,9 @@ import { isIosDevice } from '../lib/push';
 import {
   clearDeferredInstallPrompt,
   getDeferredInstallPrompt,
+  isStandalonePwa,
   subscribePwaInstallPrompt,
 } from '../lib/pwaInstall';
-
-declare global {
-  interface Navigator {
-    standalone?: boolean;
-  }
-}
-
-function detectStandalone(): boolean {
-  if (typeof window === 'undefined') return false;
-  return (
-    window.navigator.standalone === true || window.matchMedia('(display-mode: standalone)').matches
-  );
-}
 
 function detectIosSafari(): boolean {
   if (!isIosDevice()) return false;
@@ -29,14 +17,14 @@ export function usePwaInstall() {
   const [canInstallAndroid, setCanInstallAndroid] = useState(
     () => getDeferredInstallPrompt() !== null,
   );
-  const [isStandalone, setIsStandalone] = useState(detectStandalone);
+  const [isStandalone, setIsStandalone] = useState(isStandalonePwa);
   const [isIosSafari] = useState(detectIosSafari);
   const [installing, setInstalling] = useState(false);
 
   useEffect(() => {
     const sync = () => {
       setCanInstallAndroid(getDeferredInstallPrompt() !== null);
-      setIsStandalone(detectStandalone());
+      setIsStandalone(isStandalonePwa());
     };
     const unsubscribe = subscribePwaInstallPrompt(sync);
 

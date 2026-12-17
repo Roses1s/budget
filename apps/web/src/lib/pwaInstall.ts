@@ -8,6 +8,20 @@ export interface BeforeInstallPromptEvent extends Event {
   userChoice: Promise<{ outcome: 'accepted' | 'dismissed'; platform: string }>;
 }
 
+declare global {
+  interface Navigator {
+    standalone?: boolean;
+  }
+}
+
+export function isStandalonePwa(): boolean {
+  if (typeof window === 'undefined') return false;
+  return (
+    window.navigator.standalone === true ||
+    window.matchMedia?.('(display-mode: standalone)').matches === true
+  );
+}
+
 let deferredPrompt: BeforeInstallPromptEvent | null = null;
 let initialized = false;
 const listeners = new Set<() => void>();
