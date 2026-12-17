@@ -99,6 +99,7 @@ export const transactions = sqliteTable(
     index('idx_transactions_account_id').on(table.accountId),
     index('idx_transactions_to_account_id').on(table.toAccountId),
     index('idx_transactions_category_id').on(table.categoryId),
+    index('idx_transactions_user_id').on(table.userId),
     index('idx_transactions_type_date').on(table.type, table.date),
   ],
 );
@@ -117,7 +118,7 @@ export const budgets = sqliteTable(
   },
   (table) => [
     uniqueIndex('uq_budgets_month_category').on(table.month, table.categoryId),
-    index('idx_budgets_month').on(table.month),
+    index('idx_budgets_category_id').on(table.categoryId),
   ],
 );
 
@@ -165,7 +166,7 @@ export const gameMatches = sqliteTable(
   {
     id: text('id').primaryKey(),
     gameId: text('game_id').notNull(), // e.g. 'battleship'
-    mode: text('mode').notNull(), // 'bot_easy' | 'bot_medium' | 'pvp'
+    mode: text('mode').notNull(), // 'bot_easy' | 'bot_medium' | 'bot_hard' | 'bot' | 'pvp'
     status: text('status').notNull(), // 'setup' | 'playing' | 'finished' | 'abandoned'
     player1Id: text('player1_id')
       .notNull()
@@ -180,6 +181,14 @@ export const gameMatches = sqliteTable(
   },
   (table) => [
     index('idx_game_matches_game_status').on(table.gameId, table.status, table.updatedAt),
+    index('idx_game_matches_status_updated').on(table.status, table.updatedAt),
+    index('idx_game_matches_status_mode_finished').on(
+      table.status,
+      table.mode,
+      table.finishedAt,
+      table.updatedAt,
+    ),
+    index('idx_game_matches_status_finished').on(table.status, table.finishedAt),
     index('idx_game_matches_players').on(table.player1Id, table.player2Id),
   ],
 );
@@ -344,7 +353,10 @@ export const plannedPurchases = sqliteTable(
     createdAt: integer('created_at').notNull(),
     updatedAt: integer('updated_at').notNull(),
   },
-  (table) => [index('idx_planned_purchases_status_created').on(table.status, table.createdAt)],
+  (table) => [
+    index('idx_planned_purchases_status_created').on(table.status, table.createdAt),
+    index('idx_planned_purchases_category_id').on(table.categoryId),
+  ],
 );
 
 export const plannedPurchaseVotes = sqliteTable(
@@ -380,7 +392,10 @@ export const monthlyChallenges = sqliteTable(
     createdAt: integer('created_at').notNull(),
     updatedAt: integer('updated_at').notNull(),
   },
-  (table) => [index('idx_monthly_challenges_month').on(table.month, table.createdAt)],
+  (table) => [
+    index('idx_monthly_challenges_month').on(table.month, table.createdAt),
+    index('idx_monthly_challenges_category_id').on(table.categoryId),
+  ],
 );
 
 export const pushSubscriptions = sqliteTable(
@@ -391,7 +406,7 @@ export const pushSubscriptions = sqliteTable(
       .notNull()
       .references(() => users.id, { onDelete: 'cascade' }),
     sessionId: text('session_id').references(() => sessions.id, { onDelete: 'set null' }),
-    endpoint: text('endpoint').notNull().unique(),
+    endpoint: text('endpoint').notNull(),
     p256dh: text('p256dh').notNull(),
     auth: text('auth').notNull(),
     deviceLabel: text('device_label').notNull().default(''),
@@ -425,7 +440,7 @@ export const webauthnCredentials = sqliteTable(
     userId: text('user_id')
       .notNull()
       .references(() => users.id, { onDelete: 'cascade' }),
-    credentialId: text('credential_id').notNull().unique(),
+    credentialId: text('credential_id').notNull(),
     publicKey: text('public_key').notNull(), // base64-encoded COSE public key
     counter: integer('counter').notNull().default(0),
     transports: text('transports').notNull().default('[]'), // JSON string[]
@@ -446,7 +461,7 @@ export const recurringPayments = sqliteTable(
   {
     id: text('id').primaryKey(),
     title: text('title').notNull(),
-    type: text('type').notNull(), // 'expense' | 'income'
+    type: text('type', { enum: ['expense', 'income'] }).notNull(), // 'expense' | 'income'
     amount: integer('amount').notNull(), // kopecks
     accountId: text('account_id')
       .notNull()
@@ -468,7 +483,9 @@ export const recurringPayments = sqliteTable(
   },
   (table) => [
     index('idx_recurring_payments_next_due').on(table.nextDueDate),
+    index('idx_recurring_payments_active_due').on(table.isActive, table.nextDueDate),
     index('idx_recurring_payments_account').on(table.accountId),
+    index('idx_recurring_payments_category').on(table.categoryId),
   ],
 );
 

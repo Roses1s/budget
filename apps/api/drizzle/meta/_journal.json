@@ -85,6 +85,13 @@
       "when": 1797600000000,
       "tag": "0011_session_pin_attempts",
       "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "6",
+      "when": 1797650000000,
+      "tag": "0012_indexes",
+      "breakpoints": true
     }
   ]
 }
