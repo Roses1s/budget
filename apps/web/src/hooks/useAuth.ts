@@ -23,6 +23,14 @@ export function clearSessionLocalState(queryClient: QueryClient): void {
   queryClient.setQueryData(AUTH_ME_KEY, null);
 }
 
+export function applyAuthenticatedSession(queryClient: QueryClient, data: MeResponse): void {
+  useAppLockStore.getState().markFreshlyUnlocked();
+  queryClient.removeQueries({
+    predicate: (q) => q.queryKey[0] !== AUTH_ME_KEY[0] || q.queryKey[1] !== AUTH_ME_KEY[1],
+  });
+  queryClient.setQueryData(AUTH_ME_KEY, data);
+}
+
 export function useMeQuery() {
   return useQuery({
     queryKey: AUTH_ME_KEY,
@@ -50,9 +58,7 @@ export function useLoginMutation() {
         body: JSON.stringify(input),
       }),
     onSuccess: (data) => {
-      useAppLockStore.getState().markFreshlyUnlocked();
-      queryClient.setQueryData(AUTH_ME_KEY, data);
-      void queryClient.invalidateQueries();
+      applyAuthenticatedSession(queryClient, data);
     },
   });
 }

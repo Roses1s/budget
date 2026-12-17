@@ -77,10 +77,8 @@ export function TransactionsPage({ onEditTransaction }: TransactionsPageProps) {
   // Sync URL query params (?q=, ?categoryId=, ?month=, ?from=, ?to=, ?type=) when navigating from Desktop bar, Analytics, or Budget
   useEffect(() => {
     const urlQ = searchParams.get('q') ?? '';
-    if (urlQ !== searchInput) {
-      setSearchInput(urlQ);
-      setDebouncedQ(urlQ);
-    }
+    setSearchInput((prev) => (prev === urlQ ? prev : urlQ));
+    setDebouncedQ((prev) => (prev === urlQ ? prev : urlQ));
 
     const nextCat = searchParams.get('categoryId');
     if (nextCat !== null) {
@@ -109,7 +107,6 @@ export function TransactionsPage({ onEditTransaction }: TransactionsPageProps) {
       setFrom(nextFrom ?? '');
       setTo(nextTo ?? '');
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [searchParams]);
 
   // Debounce search input

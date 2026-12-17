@@ -355,7 +355,7 @@ export function App() {
       {mode === 'mobile' ? (
         <MobileShell
           onQuickAdd={openQuickAdd}
-          gamesBadgeCount={gamesBadgeCount + togetherBadgeCount}
+          togetherBadgeCount={gamesBadgeCount + togetherBadgeCount}
         >
           {routes}
         </MobileShell>

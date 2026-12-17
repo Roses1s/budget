@@ -86,6 +86,12 @@ export function DesktopShell({
 
   const ThemeIcon = THEME_ICONS[theme];
 
+  // Keep header search box aligned with URL query on /transactions navigation / browser back / reset
+  useEffect(() => {
+    const next = pathname === '/transactions' ? (searchParams.get('q') ?? '') : '';
+    setSearchValue((prev) => (prev === next ? prev : next));
+  }, [pathname, searchParams]);
+
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.ctrlKey || event.metaKey || event.altKey) return;
@@ -102,7 +108,7 @@ export function DesktopShell({
         return;
       }
 
-      if (isEditing) return;
+      if (isEditing || document.querySelector('[aria-modal="true"]')) return;
 
       if (event.key === '/') {
         event.preventDefault();
