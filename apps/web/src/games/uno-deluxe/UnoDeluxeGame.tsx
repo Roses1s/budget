@@ -7,15 +7,10 @@ import {
   canPlayUnoCombo,
   formatUnoCardLabel,
   formatUnoComboLabel,
-  sortUnoHand,
   UNO_COLOR_LABELS,
   UNO_QUICK_PHRASES,
-  type UnoBotStep,
   type UnoCard,
   type UnoColor,
-  type UnoMatchSummaryDto,
-  type UnoMode,
-  type UnoRuleSet,
 } from '@budget/shared';
 import {
   AlertTriangle,
@@ -23,8 +18,6 @@ import {
   ArrowUpDown,
   Bot,
   Check,
-  ChevronDown,
-  ChevronUp,
   Flame,
   Gift,
   HelpCircle,
@@ -37,12 +30,9 @@ import {
   Palette,
   Play,
   Send,
-  Sparkles,
   Trophy,
-  Users,
   Volume2,
   VolumeX,
-  X,
 } from 'lucide-react';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
@@ -52,11 +42,9 @@ import './uno-deluxe.css';
 import { triggerHaptic } from '../../lib/haptics';
 import { useRealtimeStore } from '../../store/realtime';
 import { GameSummaryModal } from '../shared/GameSummaryModal';
-import { GameWagerPicker } from '../shared/GameWagerPicker';
 import {
   useCallUnoDeluxeMutation,
   useClaimUnoDeluxeWagerMutation,
-  useCreateUnoDeluxeMatchMutation,
   useDrawUnoDeluxeCardMutation,
   usePassUnoDeluxeTurnMutation,
   usePlayUnoDeluxeCardsMutation,
@@ -74,240 +62,35 @@ import {
   type DeluxeEffectOrigin,
   type UnoDeluxeEffectsHandle,
 } from './UnoDeluxeEffectsCanvas';
-import { UnoDeluxeFlightLayer, type FlightBox, type FlightItem } from './UnoDeluxeFlightLayer';
+import { UnoDeluxeFlightLayer, type FlightItem } from './UnoDeluxeFlightLayer';
 
-type TableTheme = 'felt' | 'neon' | 'wood';
-type HandSortMode = 'color' | 'value';
-
-const THEME_STORAGE_KEY = 'budget:uno-deluxe:theme';
-const THEME_ORDER: readonly TableTheme[] = ['felt', 'neon', 'wood'];
-
-const TABLE_THEMES: Record<
-  TableTheme,
-  {
-    label: string;
-    bgStyle: React.CSSProperties;
-    ringOpacity: number;
-    hudBg: string;
-  }
-> = {
-  felt: {
-    label: 'Сукно',
-    bgStyle: {
-      background:
-        'radial-gradient(ellipse 85% 65% at 50% 42%, #166534 0%, #0f4c2a 48%, #072617 100%)',
-    },
-    ringOpacity: 0.34,
-    hudBg: 'bg-black/30 border-white/12',
-  },
-  neon: {
-    label: 'Неон',
-    bgStyle: {
-      background:
-        'radial-gradient(ellipse 80% 62% at 50% 42%, #1e1b4b 0%, #0f1024 52%, #05050a 100%)',
-    },
-    ringOpacity: 0.5,
-    hudBg: 'bg-white/6 border-white/12',
-  },
-  wood: {
-    label: 'Дерево',
-    bgStyle: {
-      background:
-        'radial-gradient(ellipse 85% 65% at 50% 42%, #78350f 0%, #451a03 52%, #1c0c04 100%)',
-    },
-    ringOpacity: 0.32,
-    hudBg: 'bg-black/35 border-amber-200/15',
-  },
-};
-
-const PREV_CARD_TRANSFORMS = [
-  'translate(-11px, 3px) rotate(-13deg)',
-  'translate(10px, -2px) rotate(11deg)',
-  'translate(-6px, -4px) rotate(-6deg)',
-  'translate(6px, 3px) rotate(6deg)',
-] as const;
-
-const VALUE_SORT_ORDER: Record<UnoCard['value'], number> = {
-  '0': 0,
-  '1': 1,
-  '2': 2,
-  '3': 3,
-  '4': 4,
-  '5': 5,
-  '6': 6,
-  '7': 7,
-  '8': 8,
-  '9': 9,
-  skip: 10,
-  reverse: 11,
-  draw2: 12,
-  wild: 13,
-  wild4: 14,
-};
-
-function sortHandByMode(hand: readonly UnoCard[], mode: HandSortMode): UnoCard[] {
-  if (mode === 'color') return sortUnoHand(hand);
-  return [...hand].sort((a, b) => {
-    const diff = VALUE_SORT_ORDER[a.value] - VALUE_SORT_ORDER[b.value];
-    if (diff !== 0) return diff;
-    return a.color.localeCompare(b.color);
-  });
-}
-
-function readTableTheme(): TableTheme {
-  try {
-    const saved = window.localStorage.getItem(THEME_STORAGE_KEY);
-    if (saved === 'felt' || saved === 'neon' || saved === 'wood') return saved;
-  } catch {
-    // ignore
-  }
-  return 'felt';
-}
-
-function saveTableTheme(theme: TableTheme): void {
-  try {
-    window.localStorage.setItem(THEME_STORAGE_KEY, theme);
-  } catch {
-    // ignore
-  }
-}
-
-const AURA_COLORS: readonly UnoColor[] = ['red', 'blue', 'green', 'yellow'];
-
-interface BotReplayState {
-  steps: UnoBotStep[];
-  currentIndex: number;
-  previousTopCard: UnoCard | null;
-  handBeforeBot: UnoCard[] | null;
-}
-
-interface OptimisticFlight {
-  cardIds: string[];
-  card: UnoCard;
-  color: UnoColor;
-  landed: boolean;
-  /** Keep showing previous top card underneath until flying card reaches discard pile */
-  previousTopCard: UnoCard | null;
-}
-
-interface ActionCallout {
-  label: string;
-  tone: 'red' | 'blue' | 'green' | 'yellow' | 'amber';
-  key: number;
-}
-
-interface ActiveDragState {
-  card: UnoCard;
-  el: HTMLButtonElement;
-  pointerId: number;
-  startX: number;
-  startY: number;
-  lastY: number;
-  lastTime: number;
-  vy: number;
-  baseTransform: string;
-  baseZIndex: string;
-  engaged: boolean;
-  swiped: boolean;
-  rafId: number | null;
-  dx: number;
-  dy: number;
-}
-
-function rectToFlightBox(rect: DOMRect, rotate = 0): FlightBox {
-  return {
-    cx: rect.left + rect.width / 2,
-    cy: rect.top + rect.height / 2,
-    width: rect.width,
-    height: rect.height,
-    rotate,
-  };
-}
-
-function getSpecialCallout(
-  card: UnoCard | undefined,
-  activeColor: UnoColor,
-): {
-  label: string;
-  tone: ActionCallout['tone'];
-} | null {
-  if (!card) return null;
-  if (card.value === 'wild4') return { label: '+4 карты!', tone: 'red' };
-  if (card.value === 'draw2') return { label: '+2 карты!', tone: activeColor };
-  if (card.value === 'skip') return { label: 'Пропуск!', tone: activeColor };
-  if (card.value === 'reverse') return { label: 'Разворот!', tone: activeColor };
-  return null;
-}
-
-function RulesModal({ open, onClose }: { open: boolean; onClose: () => void }) {
-  if (!open) return null;
-  return (
-    <div
-      role="dialog"
-      aria-modal="true"
-      aria-label="Правила УНО"
-      onClick={(e) => {
-        if (e.target === e.currentTarget) onClose();
-      }}
-      className="animate-fade-in fixed inset-0 z-50 flex items-center justify-center bg-black/65 p-4 backdrop-blur-[3px]"
-    >
-      <div className="animate-pop-in max-h-[84dvh] w-full max-w-md overflow-y-auto rounded-3xl border border-border bg-surface p-5 text-text shadow-2xl">
-        <div className="flex items-center justify-between gap-2">
-          <h3 className="text-base font-semibold">Правила «УНО»</h3>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Закрыть"
-            className="no-select flex h-8 w-8 items-center justify-center rounded-xl text-text-muted hover:bg-surface-subtle hover:text-text"
-          >
-            <X className="h-4 w-4" />
-          </button>
-        </div>
-        <div className="mt-3 space-y-2.5 text-xs leading-relaxed text-text-secondary">
-          <p>
-            <strong className="text-text">Управление на столе:</strong> 1-й тап по карте
-            приподнимает её и подсвечивает дубли для комбо. <strong>2-й тап</strong> или{' '}
-            <strong>свайп вверх с карты</strong> сразу кидает карту в центр стола!
-          </p>
-          <p>
-            <strong className="text-text">Базовые правила:</strong> 108 карт, на старте по 7 карт.
-            Кладите карту того же цвета или номинала, либо чёрную <strong>Wild / +4</strong>. В
-            дуэли вдвоём карты <strong>⊘ (Пропуск)</strong> и <strong>⇄ (Реверс)</strong> дают
-            дополнительный ход!
-          </p>
-          <p>
-            <strong className="text-text">Комбо:</strong> можно выбрать сразу несколько карт одного
-            номинала (например, две «7» или два «+2») и сбросить их за один ход — цвет задаёт
-            последняя выбранная.
-          </p>
-          <p>
-            <strong className="text-text">Цепочка +2/+4 (если выбрана):</strong> штраф можно
-            перевести дальше картой +2 (на +2) или +4 (на +2/+4), увеличивая сумму добора.
-          </p>
-          <p>
-            <strong className="text-text">УНО!:</strong> когда после хода останется 1 карта, нажмите
-            кнопку <strong>«Сказать УНО!»</strong> перед броском предпоследней карты — иначе
-            соперник или бот сможет поймать вас и выдать +2 карты!
-          </p>
-        </div>
-      </div>
-    </div>
-  );
-}
+import { UnoDeluxeHistoryPopover } from './UnoDeluxeHistoryPopover';
+import { UnoDeluxeLobby } from './UnoDeluxeLobby';
+import { UnoDeluxeRulesModal } from './UnoDeluxeRulesModal';
+import { useUnoTimers } from './useUnoTimers';
+import {
+  AURA_COLORS,
+  getSpecialCallout,
+  PREV_CARD_TRANSFORMS,
+  readTableTheme,
+  rectToFlightBox,
+  saveTableTheme,
+  sortHandByMode,
+  TABLE_THEMES,
+  THEME_ORDER,
+  type ActionCallout,
+  type ActiveDragState,
+  type BotReplayState,
+  type HandSortMode,
+  type OptimisticFlight,
+  type TableTheme,
+} from './utils';
 
 export function UnoDeluxeGame() {
   const [searchParams, setSearchParams] = useSearchParams();
   const matchId = searchParams.get('match');
   const { data: meData } = useMeQuery();
   const partnerOnline = useRealtimeStore((s) => s.partnerOnline);
-
-  // Lobby state
-  const [selectedMode, setSelectedMode] = useState<UnoMode>('pvp');
-  const [selectedRules, setSelectedRules] = useState<UnoRuleSet>('stack');
-  const [wager, setWager] = useState('');
-  const [lobbyError, setLobbyError] = useState<string | null>(null);
-  const [historyFilter, setHistoryFilter] = useState<'all' | 'pvp' | 'bot'>('all');
-  const [showAllFinished, setShowAllFinished] = useState(false);
 
   // Table preferences & UI state
   const [tableTheme, setTableTheme] = useState<TableTheme>(() => readTableTheme());
@@ -358,13 +141,7 @@ export function UnoDeluxeGame() {
     null,
   );
 
-  const shakeTimerRef = useRef<number | null>(null);
-  const deckShuffleTimerRef = useRef<number | null>(null);
-  const botStartTimerRef = useRef<number | null>(null);
-  const drawnHighlightTimerRef = useRef<number | null>(null);
-  const drawnOverlayTimerRef = useRef<number | null>(null);
-  const calloutTimerRef = useRef<number | null>(null);
-  const dealTimerRef = useRef<number | null>(null);
+  const timers = useUnoTimers();
   const lastSeenMoveRef = useRef<{ matchId: string; moveCount: number } | null>(null);
   const lastReactionAtRef = useRef<number>(0);
   const [visibleBubble, setVisibleBubble] = useState<{
@@ -377,7 +154,6 @@ export function UnoDeluxeGame() {
   // Queries & mutations
   const listQuery = useUnoDeluxeMatchesQuery();
   const matchQuery = useUnoDeluxeMatchQuery(matchId);
-  const createMut = useCreateUnoDeluxeMatchMutation();
   const playMut = usePlayUnoDeluxeCardsMutation();
   const drawMut = useDrawUnoDeluxeCardMutation();
   const passMut = usePassUnoDeluxeTurnMutation();
@@ -433,25 +209,21 @@ export function UnoDeluxeGame() {
   }, []);
 
   const triggerShake = useCallback(() => {
-    if (shakeTimerRef.current !== null) window.clearTimeout(shakeTimerRef.current);
+    timers.clearNamedTimeout('shake');
     setIsShaking(false);
-    window.requestAnimationFrame(() => {
+    timers.setNamedRaf('shake', () => {
       setIsShaking(true);
-      shakeTimerRef.current = window.setTimeout(() => {
-        setIsShaking(false);
-        shakeTimerRef.current = null;
-      }, 360);
+      timers.setNamedTimeout('shake', () => setIsShaking(false), 360);
     });
-  }, []);
+  }, [timers]);
 
-  const triggerCallout = useCallback((label: string, tone: ActionCallout['tone']) => {
-    if (calloutTimerRef.current !== null) window.clearTimeout(calloutTimerRef.current);
-    setActionCallout({ label, tone, key: Date.now() + Math.random() });
-    calloutTimerRef.current = window.setTimeout(() => {
-      setActionCallout(null);
-      calloutTimerRef.current = null;
-    }, 880);
-  }, []);
+  const triggerCallout = useCallback(
+    (label: string, tone: ActionCallout['tone']) => {
+      setActionCallout({ label, tone, key: Date.now() + Math.random() });
+      timers.setNamedTimeout('callout', () => setActionCallout(null), 880);
+    },
+    [timers],
+  );
 
   const launchDrawCascade = useCallback(
     (dir: 'player' | 'opponent', count = 1) => {
@@ -494,35 +266,37 @@ export function UnoDeluxeGame() {
     [enqueueFlights],
   );
 
-  const scheduleBotReplay = useCallback((nextReplay: BotReplayState, delayMs = 380) => {
-    if (botStartTimerRef.current !== null) window.clearTimeout(botStartTimerRef.current);
-    pendingBotHandRef.current = nextReplay.handBeforeBot;
-    setIsBotTransitioning(true);
-    botStartTimerRef.current = window.setTimeout(() => {
-      botStartTimerRef.current = null;
-      pendingBotHandRef.current = null;
-      setIsBotTransitioning(false);
-      setBotReplay(nextReplay);
-    }, delayMs);
-  }, []);
+  const scheduleBotReplay = useCallback(
+    (nextReplay: BotReplayState, delayMs = 380) => {
+      pendingBotHandRef.current = nextReplay.handBeforeBot;
+      setIsBotTransitioning(true);
+      timers.setNamedTimeout(
+        'botStart',
+        () => {
+          pendingBotHandRef.current = null;
+          setIsBotTransitioning(false);
+          setBotReplay(nextReplay);
+        },
+        delayMs,
+      );
+    },
+    [timers],
+  );
 
-  const highlightDrawnHandCard = useCallback((cardId: string | null) => {
-    if (!cardId) return;
-    if (drawnHighlightTimerRef.current !== null) {
-      window.clearTimeout(drawnHighlightTimerRef.current);
-    }
-    setRecentDrawnHandCardId(cardId);
-    window.requestAnimationFrame(() => {
-      const btn = cardButtonRefs.current.get(cardId);
-      if (btn && typeof btn.scrollIntoView === 'function') {
-        btn.scrollIntoView({ behavior: 'smooth', inline: 'center', block: 'nearest' });
-      }
-    });
-    drawnHighlightTimerRef.current = window.setTimeout(() => {
-      setRecentDrawnHandCardId(null);
-      drawnHighlightTimerRef.current = null;
-    }, 950);
-  }, []);
+  const highlightDrawnHandCard = useCallback(
+    (cardId: string | null) => {
+      if (!cardId) return;
+      setRecentDrawnHandCardId(cardId);
+      timers.setNamedRaf('drawnHighlight', () => {
+        const btn = cardButtonRefs.current.get(cardId);
+        if (btn && typeof btn.scrollIntoView === 'function') {
+          btn.scrollIntoView({ behavior: 'smooth', inline: 'center', block: 'nearest' });
+        }
+      });
+      timers.setNamedTimeout('drawnHighlight', () => setRecentDrawnHandCardId(null), 950);
+    },
+    [timers],
+  );
 
   const syncHandScrollHints = useCallback(() => {
     const el = handScrollRef.current;
@@ -545,17 +319,6 @@ export function UnoDeluxeGame() {
 
   useEffect(() => {
     return () => {
-      if (shakeTimerRef.current !== null) window.clearTimeout(shakeTimerRef.current);
-      if (deckShuffleTimerRef.current !== null) window.clearTimeout(deckShuffleTimerRef.current);
-      if (botStartTimerRef.current !== null) window.clearTimeout(botStartTimerRef.current);
-      if (drawnHighlightTimerRef.current !== null) {
-        window.clearTimeout(drawnHighlightTimerRef.current);
-      }
-      if (drawnOverlayTimerRef.current !== null) {
-        window.clearTimeout(drawnOverlayTimerRef.current);
-      }
-      if (calloutTimerRef.current !== null) window.clearTimeout(calloutTimerRef.current);
-      if (dealTimerRef.current !== null) window.clearTimeout(dealTimerRef.current);
       if (dragRef.current?.rafId !== null && dragRef.current?.rafId !== undefined) {
         window.cancelAnimationFrame(dragRef.current.rafId);
       }
@@ -567,19 +330,12 @@ export function UnoDeluxeGame() {
     if (!match || match.moveCount !== 0 || dealtMatchIdRef.current === match.id) return;
     dealtMatchIdRef.current = match.id;
     setIsDealing(true);
-    if (dealTimerRef.current !== null) window.clearTimeout(dealTimerRef.current);
-    dealTimerRef.current = window.setTimeout(() => {
-      setIsDealing(false);
-      dealTimerRef.current = null;
-    }, 680);
-  }, [match]);
+    timers.setNamedTimeout('deal', () => setIsDealing(false), 680);
+  }, [match, timers]);
 
   const openMatch = useCallback(
     (id: string) => {
-      if (botStartTimerRef.current !== null) {
-        window.clearTimeout(botStartTimerRef.current);
-        botStartTimerRef.current = null;
-      }
+      timers.clearNamedTimeout('botStart');
       pendingBotHandRef.current = null;
       fliedTopCardIdsRef.current.clear();
       wildPickerOriginRef.current = null;
@@ -603,14 +359,11 @@ export function UnoDeluxeGame() {
       setShowMenu(false);
       setSearchParams({ match: id });
     },
-    [setSearchParams],
+    [setSearchParams, timers],
   );
 
   const closeMatch = useCallback(() => {
-    if (botStartTimerRef.current !== null) {
-      window.clearTimeout(botStartTimerRef.current);
-      botStartTimerRef.current = null;
-    }
+    timers.clearNamedTimeout('botStart');
     pendingBotHandRef.current = null;
     fliedTopCardIdsRef.current.clear();
     wildPickerOriginRef.current = null;
@@ -630,7 +383,7 @@ export function UnoDeluxeGame() {
     setShowHistory(false);
     setShowMenu(false);
     setSearchParams({});
-  }, [setSearchParams]);
+  }, [setSearchParams, timers]);
 
   const cycleTheme = () => {
     triggerHaptic(8);
@@ -671,16 +424,11 @@ export function UnoDeluxeGame() {
     if (match.moveCount > prev.moveCount && match.deckCount - prev.deckCount >= 5) {
       setTableNotice('Колода перетасована');
       playDeluxeSound('shuffle', soundEnabled);
+      timers.clearNamedTimeout('deckShuffle');
       setIsDeckShuffling(false);
-      window.requestAnimationFrame(() => {
+      timers.setNamedRaf('deckShuffle', () => {
         setIsDeckShuffling(true);
-        if (deckShuffleTimerRef.current !== null) {
-          window.clearTimeout(deckShuffleTimerRef.current);
-        }
-        deckShuffleTimerRef.current = window.setTimeout(() => {
-          setIsDeckShuffling(false);
-          deckShuffleTimerRef.current = null;
-        }, 480);
+        timers.setNamedTimeout('deckShuffle', () => setIsDeckShuffling(false), 480);
       });
     }
     prevDeckRef.current = {
@@ -688,7 +436,7 @@ export function UnoDeluxeGame() {
       deckCount: match.deckCount,
       moveCount: match.moveCount,
     };
-  }, [match, soundEnabled]);
+  }, [match, soundEnabled, timers]);
 
   // Show speech bubble when new reaction arrives
   useEffect(() => {
@@ -1286,7 +1034,7 @@ export function UnoDeluxeGame() {
       drag.el.style.filter = '';
       const elRef = drag.el;
       const baseZ = drag.baseZIndex;
-      window.setTimeout(() => {
+      timers.scheduleTimeout(() => {
         elRef.style.transition = '';
         elRef.style.zIndex = baseZ;
       }, 270);
@@ -1364,7 +1112,7 @@ export function UnoDeluxeGame() {
     if (drag.dy <= -56) {
       drag.swiped = true;
       suppressNextClickRef.current = true;
-      window.setTimeout(() => {
+      timers.scheduleTimeout(() => {
         suppressNextClickRef.current = false;
       }, 140);
       const launchRect = drag.el.getBoundingClientRect();
@@ -1403,7 +1151,7 @@ export function UnoDeluxeGame() {
     if (isFlickOrThreshold) {
       drag.swiped = true;
       suppressNextClickRef.current = true;
-      window.setTimeout(() => {
+      timers.scheduleTimeout(() => {
         suppressNextClickRef.current = false;
       }, 140);
       const launchRect = drag.el.getBoundingClientRect();
@@ -1416,7 +1164,7 @@ export function UnoDeluxeGame() {
 
     if (drag.engaged) {
       suppressNextClickRef.current = true;
-      window.setTimeout(() => {
+      timers.scheduleTimeout(() => {
         suppressNextClickRef.current = false;
       }, 120);
     }
@@ -1455,13 +1203,7 @@ export function UnoDeluxeGame() {
 
       if (res.drawnCard && res.canPlayDrawn) {
         setTableNotice(`Вытянута ${formatUnoCardLabel(res.drawnCard)} — можно сыграть!`);
-        if (drawnOverlayTimerRef.current !== null) {
-          window.clearTimeout(drawnOverlayTimerRef.current);
-        }
-        drawnOverlayTimerRef.current = window.setTimeout(() => {
-          setDrawnOverlayReady(true);
-          drawnOverlayTimerRef.current = null;
-        }, 210);
+        timers.setNamedTimeout('drawnOverlay', () => setDrawnOverlayReady(true), 210);
       } else {
         setDrawnOverlayReady(true);
         if (res.drawnCard) {
@@ -1552,22 +1294,6 @@ export function UnoDeluxeGame() {
       await reactionMut.mutateAsync({ matchId, text });
     } catch {
       // ignore
-    }
-  };
-
-  const handleCreateMatch = async () => {
-    setLobbyError(null);
-    triggerHaptic(12);
-    try {
-      const res = await createMut.mutateAsync({
-        mode: selectedMode,
-        rules: selectedRules,
-        wager: selectedMode === 'pvp' && wager.trim() ? wager.trim() : undefined,
-      });
-      setWager('');
-      openMatch(res.match.id);
-    } catch (err) {
-      setLobbyError(err instanceof Error ? err.message : 'Не удалось создать партию');
     }
   };
 
@@ -1775,17 +1501,6 @@ export function UnoDeluxeGame() {
       if (showHistory) setShowHistory(false);
       if (selectedCardIds.length > 0 && !suppressNextClickRef.current) {
         setSelectedCardIds([]);
-      }
-    };
-
-    const formatEventClock = (ts: number) => {
-      try {
-        return new Date(ts).toLocaleTimeString('ru-RU', {
-          hour: '2-digit',
-          minute: '2-digit',
-        });
-      } catch {
-        return '';
       }
     };
 
@@ -2030,71 +1745,11 @@ export function UnoDeluxeGame() {
 
         {/* Recent move history popover */}
         {showHistory && match ? (
-          <div
-            data-uno-popover="history"
-            className="animate-fade-in relative z-30 mx-auto w-[calc(100%-24px)] max-w-md px-1"
-          >
-            <div className="rounded-2xl border border-white/15 bg-zinc-950/92 p-3 shadow-2xl backdrop-blur-xl">
-              <div className="mb-2 flex items-center justify-between gap-2">
-                <div className="flex items-center gap-1.5 text-xs font-bold text-white/95">
-                  <History className="h-3.5 w-3.5 text-amber-300" />
-                  <span>Последние ходы</span>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setShowHistory(false)}
-                  aria-label="Закрыть историю"
-                  className="no-select flex h-6 w-6 items-center justify-center rounded-full bg-white/10 text-white/80 hover:bg-white/20"
-                >
-                  <X className="h-3.5 w-3.5" />
-                </button>
-              </div>
-              {match.recentEvents.length === 0 ? (
-                <div className="py-2 text-center text-[11px] text-white/60">
-                  Ходов пока нет — партия только началась
-                </div>
-              ) : (
-                <ul className="max-h-44 space-y-1.5 overflow-y-auto pr-0.5 text-[11px]">
-                  {[...match.recentEvents].reverse().map((ev, idx) => {
-                    const dotColor =
-                      ev.chosenColor && ev.chosenColor in DELUXE_COLORS
-                        ? DELUXE_COLORS[ev.chosenColor].top
-                        : ev.card && ev.card.color !== 'wild'
-                          ? DELUXE_COLORS[ev.card.color].top
-                          : ev.type === 'catch' || ev.type === 'penalty'
-                            ? '#ef4444'
-                            : ev.type === 'uno'
-                              ? '#f59e0b'
-                              : '#a1a1aa';
-                    return (
-                      <li
-                        key={`${ev.at}-${idx}`}
-                        className="flex items-center justify-between gap-2 rounded-xl bg-white/6 px-2.5 py-1.5"
-                      >
-                        <div className="flex min-w-0 items-center gap-2">
-                          <span
-                            className="h-2 w-2 shrink-0 rounded-full"
-                            style={{ backgroundColor: dotColor }}
-                          />
-                          <span
-                            className={`shrink-0 font-semibold ${
-                              ev.by === 'me' ? 'text-emerald-300' : 'text-amber-200'
-                            }`}
-                          >
-                            {ev.by === 'me' ? 'Вы' : match.opponentName}:
-                          </span>
-                          <span className="truncate text-white/90">{ev.text}</span>
-                        </div>
-                        <span className="shrink-0 tabular-nums text-[10px] text-white/45">
-                          {formatEventClock(ev.at)}
-                        </span>
-                      </li>
-                    );
-                  })}
-                </ul>
-              )}
-            </div>
-          </div>
+          <UnoDeluxeHistoryPopover
+            events={match.recentEvents}
+            opponentName={match.opponentName}
+            onClose={() => setShowHistory(false)}
+          />
         ) : null}
 
         {/* Loading or missing state */}
@@ -2763,7 +2418,7 @@ export function UnoDeluxeGame() {
         />
 
         {/* Rules Modal */}
-        <RulesModal open={showRules} onClose={() => setShowRules(false)} />
+        <UnoDeluxeRulesModal open={showRules} onClose={() => setShowRules(false)} />
 
         {/* Surrender / cancel confirmation */}
         <ConfirmDialog
@@ -2839,359 +2494,14 @@ export function UnoDeluxeGame() {
   // =========================================================================
   // LOBBY VIEW (inside normal GamesPage shell)
   // =========================================================================
-  const listData = listQuery.data;
-  const activeMatches: UnoMatchSummaryDto[] = listData?.activeMatches ?? [];
-  const finishedMatches: UnoMatchSummaryDto[] = listData?.recentMatches ?? [];
-  const stats = listData?.stats;
-
   return (
-    <div className="space-y-4">
-      {/* Header banner */}
-      <section className="relative overflow-hidden rounded-3xl border border-border bg-gradient-to-br from-emerald-900 via-emerald-950 to-zinc-950 p-5 text-white shadow-sm">
-        <div className="relative z-10 flex items-start justify-between gap-3">
-          <div>
-            <div className="inline-flex items-center gap-1.5 rounded-full bg-white/15 px-2.5 py-0.5 text-[11px] font-semibold text-amber-200">
-              <Sparkles className="h-3 w-3" />
-              <span>Графический стол · Fullscreen</span>
-            </div>
-            <h1 className="mt-2 text-lg font-bold tracking-tight">УНО</h1>
-            <p className="mt-1 text-xs leading-relaxed text-white/80">
-              Полноэкранный стол, веер карт со свайпом вверх, 3D-переворот, 3 темы стола и живые
-              спецэффекты 60 FPS.
-            </p>
-          </div>
-          <button
-            type="button"
-            onClick={() => setShowRules(true)}
-            aria-label="Правила УНО"
-            className="no-select flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-white/12 text-white/90 hover:bg-white/20"
-          >
-            <HelpCircle className="h-4 w-4" />
-          </button>
-        </div>
-
-        {stats ? (
-          <div className="relative z-10 mt-4 grid grid-cols-2 gap-2">
-            <div className="rounded-2xl bg-black/30 px-3 py-2 backdrop-blur-sm">
-              <div className="text-[10px] uppercase tracking-wide text-white/65">Вдвоём</div>
-              <div className="mt-0.5 text-sm font-bold tabular-nums">
-                {stats.pvpWins} : {stats.pvpLosses}
-              </div>
-            </div>
-            <div className="rounded-2xl bg-black/30 px-3 py-2 backdrop-blur-sm">
-              <div className="text-[10px] uppercase tracking-wide text-white/65">Против бота</div>
-              <div className="mt-0.5 text-sm font-bold tabular-nums">
-                {stats.botWins} : {stats.botLosses}
-              </div>
-            </div>
-          </div>
-        ) : null}
-      </section>
-
-      {/* Active matches */}
-      {activeMatches.length > 0 ? (
-        <section className="space-y-2 rounded-2xl border border-accent/35 bg-accent-soft/30 p-3.5">
-          <div className="text-xs font-semibold text-text">
-            Активные партии ({activeMatches.length})
-          </div>
-          <div className="space-y-2">
-            {activeMatches.map((m) => (
-              <button
-                key={m.id}
-                type="button"
-                onClick={() => {
-                  triggerHaptic(10);
-                  openMatch(m.id);
-                }}
-                className="no-select flex w-full items-center justify-between gap-3 rounded-xl border border-border bg-surface px-3.5 py-2.5 text-left transition-colors hover:border-accent"
-              >
-                <div className="min-w-0">
-                  <div className="flex items-center gap-1.5 text-xs font-semibold text-text">
-                    <span className="truncate">{m.opponentName}</span>
-                    <span className="rounded-full bg-surface-subtle px-2 py-0.5 text-[10px] font-medium text-text-muted">
-                      {m.rules === 'stack' ? 'Цепочка' : 'Классика'}
-                    </span>
-                  </div>
-                  <div className="mt-0.5 text-[11px] text-text-muted">
-                    {m.isMyTurn ? (
-                      <span className="font-semibold text-accent">Ваш ход</span>
-                    ) : (
-                      'Ожидание соперника'
-                    )}
-                    {' · '}Ход {m.moveCount} · Карт: {m.myCardCount} / {m.opponentCardCount}
-                  </div>
-                  {m.wager ? (
-                    <div className="mt-1 inline-flex max-w-full items-center gap-1 rounded-full bg-amber-500/15 px-2 py-0.5 text-[10px] font-semibold text-amber-600 dark:text-amber-300">
-                      <Gift className="h-3 w-3 shrink-0" />
-                      <span className="truncate">{m.wager}</span>
-                    </div>
-                  ) : null}
-                </div>
-                <span className="inline-flex shrink-0 items-center gap-1 rounded-xl bg-accent px-3 py-1.5 text-xs font-semibold text-accent-fg">
-                  <Play className="h-3 w-3" />
-                  <span>Стол</span>
-                </span>
-              </button>
-            ))}
-          </div>
-        </section>
-      ) : null}
-
-      {/* New match card */}
-      <section className="space-y-3.5 rounded-2xl border border-border bg-surface p-4">
-        <div className="text-xs font-semibold text-text">Новая партия</div>
-
-        {/* Mode */}
-        <div className="grid grid-cols-3 gap-2">
-          {(
-            [
-              { id: 'pvp', label: 'Вдвоём', icon: Users },
-              { id: 'bot_easy', label: 'Бот · лёгк.', icon: Bot },
-              { id: 'bot_hard', label: 'Бот · сложн.', icon: Bot },
-            ] as const
-          ).map((item) => {
-            const Icon = item.icon;
-            const active = selectedMode === item.id;
-            return (
-              <button
-                key={item.id}
-                type="button"
-                onClick={() => {
-                  triggerHaptic(6);
-                  setSelectedMode(item.id);
-                }}
-                className={`no-select flex flex-col items-center gap-1 rounded-xl border px-2 py-2.5 text-xs font-semibold transition-colors ${
-                  active
-                    ? 'border-accent bg-accent-soft text-accent'
-                    : 'border-border bg-bg text-text-secondary hover:text-text'
-                }`}
-              >
-                <Icon className="h-4 w-4" />
-                <span>{item.label}</span>
-              </button>
-            );
-          })}
-        </div>
-
-        {/* Rules */}
-        <div className="grid grid-cols-2 gap-2">
-          {(
-            [
-              { id: 'stack', title: 'Цепочка +2/+4', desc: 'Штрафы можно переводить' },
-              { id: 'classic', title: 'Классика', desc: 'Без перевода штрафов' },
-            ] as const
-          ).map((r) => {
-            const active = selectedRules === r.id;
-            return (
-              <button
-                key={r.id}
-                type="button"
-                onClick={() => {
-                  triggerHaptic(6);
-                  setSelectedRules(r.id);
-                }}
-                className={`no-select rounded-xl border p-2.5 text-left transition-colors ${
-                  active
-                    ? 'border-accent bg-accent-soft'
-                    : 'border-border bg-bg hover:border-text-muted/40'
-                }`}
-              >
-                <div className={`text-xs font-semibold ${active ? 'text-accent' : 'text-text'}`}>
-                  {r.title}
-                </div>
-                <div className="mt-0.5 text-[11px] text-text-muted">{r.desc}</div>
-              </button>
-            );
-          })}
-        </div>
-
-        {/* Wager picker for PvP */}
-        {selectedMode === 'pvp' ? <GameWagerPicker value={wager} onChange={setWager} /> : null}
-
-        {lobbyError ? (
-          <div
-            role="alert"
-            className="rounded-xl bg-expense-soft px-3 py-2 text-xs font-medium text-expense"
-          >
-            {lobbyError}
-          </div>
-        ) : null}
-
-        <button
-          type="button"
-          disabled={createMut.isPending}
-          onClick={() => void handleCreateMatch()}
-          className="no-select flex min-h-[48px] w-full items-center justify-center gap-2 rounded-xl bg-accent px-4 text-sm font-semibold text-accent-fg shadow-sm transition-opacity active:opacity-90 disabled:opacity-50"
-        >
-          {createMut.isPending ? (
-            <Loader2 className="h-4 w-4 animate-spin" />
-          ) : (
-            <Sparkles className="h-4 w-4" />
-          )}
-          <span>Открыть игровой стол</span>
-        </button>
-      </section>
-
-      {/* Finished history */}
-      {finishedMatches.length > 0
-        ? (() => {
-            const filteredFinished = finishedMatches.filter((m) => {
-              if (historyFilter === 'pvp') return m.mode === 'pvp';
-              if (historyFilter === 'bot') return m.mode !== 'pvp';
-              return true;
-            });
-            const visibleFinished = showAllFinished
-              ? filteredFinished
-              : filteredFinished.slice(0, 5);
-            const hiddenCount = Math.max(0, filteredFinished.length - visibleFinished.length);
-            const hasMixedModes =
-              finishedMatches.some((m) => m.mode === 'pvp') &&
-              finishedMatches.some((m) => m.mode !== 'pvp');
-
-            return (
-              <section className="space-y-2.5 rounded-2xl border border-border bg-surface p-4">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="text-xs font-semibold text-text">
-                    Последние завершённые ({filteredFinished.length})
-                  </div>
-                  {hasMixedModes ? (
-                    <div className="flex items-center gap-1 rounded-xl bg-bg p-0.5 text-[11px]">
-                      {(
-                        [
-                          { id: 'all', label: 'Все' },
-                          { id: 'pvp', label: 'Вдвоём' },
-                          { id: 'bot', label: 'Бот' },
-                        ] as const
-                      ).map((tab) => {
-                        const active = historyFilter === tab.id;
-                        return (
-                          <button
-                            key={tab.id}
-                            type="button"
-                            onClick={() => {
-                              triggerHaptic(6);
-                              setHistoryFilter(tab.id);
-                              setShowAllFinished(false);
-                            }}
-                            className={`no-select rounded-lg px-2 py-0.5 font-medium transition-colors ${
-                              active
-                                ? 'bg-accent text-accent-fg shadow-xs'
-                                : 'text-text-muted hover:text-text'
-                            }`}
-                          >
-                            {tab.label}
-                          </button>
-                        );
-                      })}
-                    </div>
-                  ) : null}
-                </div>
-
-                {visibleFinished.length === 0 ? (
-                  <div className="rounded-xl border border-dashed border-border py-4 text-center text-xs text-text-muted">
-                    В этом фильтре завершённых партий пока нет
-                  </div>
-                ) : (
-                  <div className="space-y-1.5">
-                    {visibleFinished.map((m) => {
-                      const canClaimPrize =
-                        m.mode === 'pvp' &&
-                        m.didIWin === true &&
-                        Boolean(m.wager) &&
-                        !m.wagerClaimed;
-                      const prizeClaimed =
-                        m.mode === 'pvp' &&
-                        m.didIWin === true &&
-                        Boolean(m.wager) &&
-                        m.wagerClaimed;
-
-                      return (
-                        <button
-                          key={m.id}
-                          type="button"
-                          onClick={() => openMatch(m.id)}
-                          className={`no-select flex w-full items-center justify-between gap-2 rounded-xl border bg-bg px-3 py-2 text-left text-xs transition-colors hover:border-accent ${
-                            canClaimPrize ? 'border-amber-400/60' : 'border-border'
-                          }`}
-                        >
-                          <div className="min-w-0">
-                            <div className="flex items-center gap-1.5">
-                              <span className="truncate font-semibold text-text">
-                                {m.opponentName}
-                              </span>
-                              <span className="rounded-full bg-surface-subtle px-1.5 py-0.5 text-[10px] font-medium text-text-muted">
-                                {m.rules === 'stack' ? 'Цепочка' : 'Классика'}
-                              </span>
-                            </div>
-                            <div className="mt-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11px] text-text-muted">
-                              <span>Ходов: {m.moveCount}</span>
-                              {m.wager ? (
-                                <span className="inline-flex items-center gap-1 text-amber-600 dark:text-amber-300">
-                                  <Gift className="h-3 w-3 shrink-0" />
-                                  <span className="truncate">{m.wager}</span>
-                                </span>
-                              ) : null}
-                            </div>
-                          </div>
-
-                          <div className="flex shrink-0 flex-col items-end gap-1">
-                            {canClaimPrize ? (
-                              <span className="inline-flex items-center gap-1 rounded-full bg-amber-500 px-2.5 py-0.5 text-[10px] font-bold text-zinc-950 shadow-xs">
-                                <Gift className="h-3 w-3" />
-                                <span>Забрать приз</span>
-                              </span>
-                            ) : (
-                              <span
-                                className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${
-                                  m.didIWin
-                                    ? 'bg-income-soft text-income'
-                                    : 'bg-expense-soft text-expense'
-                                }`}
-                              >
-                                {m.didIWin ? 'Победа' : 'Поражение'}
-                              </span>
-                            )}
-                            {prizeClaimed ? (
-                              <span className="text-[10px] font-medium text-text-muted">
-                                Приз получен
-                              </span>
-                            ) : null}
-                          </div>
-                        </button>
-                      );
-                    })}
-                  </div>
-                )}
-
-                {filteredFinished.length > 5 ? (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      triggerHaptic(6);
-                      setShowAllFinished((v) => !v);
-                    }}
-                    className="no-select flex w-full items-center justify-center gap-1.5 rounded-xl border border-border bg-bg py-2 text-xs font-semibold text-text-secondary transition-colors hover:border-accent hover:text-text"
-                  >
-                    {showAllFinished ? (
-                      <>
-                        <ChevronUp className="h-3.5 w-3.5" />
-                        <span>Свернуть</span>
-                      </>
-                    ) : (
-                      <>
-                        <ChevronDown className="h-3.5 w-3.5" />
-                        <span>Показать ещё ({hiddenCount})</span>
-                      </>
-                    )}
-                  </button>
-                ) : null}
-              </section>
-            );
-          })()
-        : null}
-
-      <RulesModal open={showRules} onClose={() => setShowRules(false)} />
-    </div>
+    <UnoDeluxeLobby
+      listData={listQuery.data}
+      showRules={showRules}
+      onOpenRules={() => setShowRules(true)}
+      onCloseRules={() => setShowRules(false)}
+      onOpenMatch={openMatch}
+    />
   );
 }
 
