@@ -269,15 +269,30 @@ test.describe('Tanya & Vanya PWA — End-to-End', () => {
     await expect(page.getByText(buyTitle)).toBeVisible();
     await assertNoHorizontalOverflow(page);
 
-    // 10. Mini-Games: UNO 2.0, Wordle («5 букв»), Gomoku («5 в ряд»), Couple Quiz
+    // 10. Mini-Games: UNO Deluxe, UNO 2.0, Wordle («5 букв»), Gomoku («5 в ряд»), Couple Quiz
     await page.goto('/games');
-    await expect(page.getByRole('link', { name: /УНО.*1–2 игрока/i })).toBeVisible();
+    await expect(page.getByRole('link', { name: /УНО Deluxe.*1–2 игрока/i })).toBeVisible();
+    await expect(page.getByRole('link', { name: /^УНО\s+1–2 игрока/i })).toBeVisible();
     await expect(page.getByRole('link', { name: /5 букв.*1–2 игрока/i })).toBeVisible();
     await expect(page.getByRole('link', { name: /5 в ряд.*1–2 игрока/i })).toBeVisible();
     await expect(
       page.getByRole('link', { name: /Как хорошо ты меня знаешь.*2 игрока/i }),
     ).toBeVisible();
     await assertNoHorizontalOverflow(page);
+
+    // UNO Deluxe fullscreen graphical table vs bot + mobile 360/414px check
+    await page.goto('/games/uno-deluxe');
+    await page.getByRole('button', { name: 'Бот · лёгк.' }).click();
+    await page.getByRole('button', { name: 'Открыть игровой стол' }).click();
+    await expect(page.getByRole('button', { name: 'Выйти в лобби' })).toBeVisible();
+    await assertNoHorizontalOverflow(page);
+    if (isMobile) {
+      for (const width of [360, 414]) {
+        await page.setViewportSize({ width, height: 844 });
+        await expect(page.getByRole('button', { name: 'Выйти в лобби' })).toBeVisible();
+        await assertNoHorizontalOverflow(page);
+      }
+    }
 
     // UNO 2.0 vs bot + mobile 360/414px layout check
     await page.goto('/games/uno');
