@@ -352,7 +352,7 @@ export function App() {
 
   if (meQuery.isError && !meQuery.data) {
     return (
-      <div className="safe-pt safe-pb safe-px flex h-[100dvh] w-full flex-col items-center justify-center gap-4 bg-bg px-6 text-center text-text">
+      <div className="safe-pt safe-pb safe-px flex h-[100dvh] w-full flex-col items-center justify-center gap-4 bg-bg text-center text-text [--safe-px-extra:1.5rem]">
         <div className="max-w-xs space-y-1.5">
           <div className="text-base font-semibold">Нет связи с сервером</div>
           <p className="text-xs text-text-muted">

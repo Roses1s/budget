@@ -824,7 +824,7 @@ export default function QuizGame() {
               onChange={(e) => setQuizTitle(e.target.value)}
               maxLength={60}
               placeholder="Название раунда (необязательно)"
-              className="h-10 min-w-0 flex-1 rounded-xl border border-border bg-bg px-3 text-sm text-text outline-none focus:border-accent"
+              className="h-10 min-w-0 flex-1 rounded-xl border border-border bg-bg px-3 text-base text-text outline-none focus:border-accent lg:text-sm"
             />
             <button
               type="button"
@@ -856,7 +856,7 @@ export default function QuizGame() {
                       )
                     }
                     maxLength={140}
-                    className="h-9 min-w-0 flex-1 rounded-lg border border-border bg-surface px-2.5 text-xs font-medium text-text outline-none focus:border-accent"
+                    className="h-10 min-w-0 flex-1 rounded-lg border border-border bg-surface px-2.5 text-base font-medium text-text outline-none focus:border-accent lg:h-9 lg:text-xs"
                   />
                   <button
                     type="button"
@@ -921,7 +921,7 @@ export default function QuizGame() {
                             )
                           }
                           maxLength={70}
-                          className="h-8 min-w-0 flex-1 rounded-lg border border-border bg-surface px-2 text-xs text-text outline-none focus:border-accent"
+                          className="h-10 min-w-0 flex-1 rounded-lg border border-border bg-surface px-2 text-base text-text outline-none focus:border-accent lg:h-8 lg:text-xs"
                         />
                       </div>
                     );

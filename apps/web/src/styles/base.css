@@ -61,16 +61,16 @@
 }
 
 .safe-pt {
-  padding-top: env(safe-area-inset-top, 0px);
+  padding-top: calc(var(--safe-pt-extra, 0px) + env(safe-area-inset-top, 0px));
 }
 
 .safe-pb {
-  padding-bottom: env(safe-area-inset-bottom, 0px);
+  padding-bottom: calc(var(--safe-pb-extra, 0px) + env(safe-area-inset-bottom, 0px));
 }
 
 .safe-px {
-  padding-left: env(safe-area-inset-left, 0px);
-  padding-right: env(safe-area-inset-right, 0px);
+  padding-left: calc(var(--safe-px-extra, 0px) + env(safe-area-inset-left, 0px));
+  padding-right: calc(var(--safe-px-extra, 0px) + env(safe-area-inset-right, 0px));
 }
 
 /* Lightweight transform/opacity transitions for sheets & modals */
@@ -93,6 +93,17 @@
   to {
     opacity: 1;
     transform: translate(-50%, -50%) scale(1);
+  }
+}
+
+@keyframes pop-in {
+  from {
+    opacity: 0;
+    transform: scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
   }
 }
 
@@ -134,6 +145,10 @@
 
 .animate-modal-in {
   animation: modal-in 150ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.animate-pop-in {
+  animation: pop-in 150ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .animate-fade-in {
@@ -427,7 +442,7 @@
 /* Compact spacing for shorter mobile viewports (e.g. open browser bar or <= 700px height) */
 @media (max-height: 700px) {
   .uno-deluxe-compact-header {
-    padding-top: 0.375rem;
+    --safe-pt-extra: 0.375rem;
     padding-bottom: 0.25rem;
   }
   .uno-deluxe-compact-orbit {
@@ -447,6 +462,7 @@
 @media (prefers-reduced-motion: reduce) {
   .animate-sheet-in,
   .animate-modal-in,
+  .animate-pop-in,
   .animate-fade-in,
   .animate-fab-item-in,
   .animate-shot-pop,

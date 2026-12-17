@@ -250,7 +250,7 @@ function RulesModal({ open, onClose }: { open: boolean; onClose: () => void }) {
       }}
       className="animate-fade-in fixed inset-0 z-50 flex items-center justify-center bg-black/65 p-4 backdrop-blur-[3px]"
     >
-      <div className="animate-modal-in max-h-[84dvh] w-full max-w-md overflow-y-auto rounded-3xl border border-border bg-surface p-5 text-text shadow-2xl">
+      <div className="animate-pop-in max-h-[84dvh] w-full max-w-md overflow-y-auto rounded-3xl border border-border bg-surface p-5 text-text shadow-2xl">
         <div className="flex items-center justify-between gap-2">
           <h3 className="text-base font-semibold">Правила «УНО»</h3>
           <button
@@ -1849,7 +1849,7 @@ export function UnoDeluxeGame() {
         ) : null}
 
         {/* TOP HUD BAR (safe-area aware) */}
-        <header className="safe-pt safe-px uno-deluxe-compact-header relative z-20 flex shrink-0 items-center justify-between gap-2 px-3 pb-1.5 pt-2">
+        <header className="safe-pt safe-px uno-deluxe-compact-header relative z-20 flex shrink-0 items-center justify-between gap-2 pb-1.5 [--safe-pt-extra:0.5rem] [--safe-px-extra:0.75rem]">
           <button
             type="button"
             onClick={() => {
@@ -2558,7 +2558,7 @@ export function UnoDeluxeGame() {
             </div>
 
             {/* =============== BOTTOM ZONE: PLAYER CONTROLS + ADAPTIVE CARD FAN =============== */}
-            <div className="safe-pb relative z-20 shrink-0 pb-2">
+            <div className="safe-pb relative z-20 shrink-0 [--safe-pb-extra:0.5rem]">
               {/* My speech bubble */}
               {visibleBubble && visibleBubble.by === 'me' ? (
                 <div

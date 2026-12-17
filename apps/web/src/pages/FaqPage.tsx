@@ -209,7 +209,7 @@ export function FaqPage() {
           onChange={(e) => setQuery(e.target.value)}
           placeholder="Поиск по вопросам..."
           aria-label="Поиск по FAQ"
-          className="h-10 w-full rounded-xl border border-border bg-surface pl-10 pr-3.5 text-sm text-text outline-none placeholder:text-text-muted focus:border-accent"
+          className="h-10 w-full rounded-xl border border-border bg-surface pl-10 pr-3.5 text-base text-text outline-none placeholder:text-text-muted focus:border-accent lg:text-sm"
         />
       </div>
 

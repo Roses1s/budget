@@ -74,7 +74,7 @@ export function BattleshipSummaryModal({
       }}
       className="animate-fade-in fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-4 backdrop-blur-[2px]"
     >
-      <div className="animate-modal-in relative max-h-[90dvh] w-full max-w-md overflow-y-auto rounded-2xl border border-border bg-surface-elevated p-5 shadow-2xl">
+      <div className="animate-pop-in relative max-h-[90dvh] w-full max-w-md overflow-y-auto rounded-2xl border border-border bg-surface-elevated p-5 shadow-2xl">
         {/* Close X */}
         <button
           type="button"

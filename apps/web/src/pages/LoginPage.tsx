@@ -93,8 +93,8 @@ export function LoginPage() {
       : null);
 
   return (
-    <div className="safe-pt safe-pb safe-px flex h-[100dvh] w-full items-center justify-center bg-bg px-4 text-text">
-      <div className="w-full max-w-[360px]">
+    <div className="scroll-pane safe-pt safe-pb safe-px flex h-[100dvh] w-full bg-bg text-text">
+      <div className="m-auto w-full max-w-[392px] px-4 py-6">
         <form
           onSubmit={handleSubmit}
           method="post"
