@@ -1,3 +1,8 @@
+/**
+ * Серверные маршруты «УНО» (`/api/games/uno-deluxe/*`):
+ * хранение партий в `game_matches` (`game_id = 'uno-deluxe'`), Zero-Card-Leak,
+ * комбо-сброс, цепочка +2/+4, честный «УНО!», ставки на желание и реванши.
+ */
 import {
   canPlayUnoCard,
   canPlayUnoCombo,
