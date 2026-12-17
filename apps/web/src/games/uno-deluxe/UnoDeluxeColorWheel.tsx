@@ -6,64 +6,72 @@ interface UnoDeluxeColorWheelProps {
   open: boolean;
   onSelect: (color: UnoColor) => void;
   onClose: () => void;
+  /** Количество карт каждого цвета в руке игрока для удобного выбора. */
+  colorCounts?: Record<UnoColor, number>;
 }
 
 const SEGMENTS: Array<{
   color: UnoColor;
   label: string;
   fill: string;
-  hoverFill: string;
   path: string;
   textX: number;
   textY: number;
+  badgeY: number;
 }> = [
   {
     color: 'red',
     label: 'Красный',
     fill: '#ef4444',
-    hoverFill: '#f87171',
-    // Top-left quadrant
     path: 'M 100 100 L 100 12 A 88 88 0 0 0 12 100 Z',
     textX: 60,
-    textY: 64,
+    textY: 60,
+    badgeY: 75,
   },
   {
     color: 'blue',
     label: 'Синий',
     fill: '#3b82f6',
-    hoverFill: '#60a5fa',
-    // Top-right quadrant
     path: 'M 100 100 L 188 100 A 88 88 0 0 0 100 12 Z',
     textX: 140,
-    textY: 64,
+    textY: 60,
+    badgeY: 75,
   },
   {
     color: 'green',
     label: 'Зелёный',
     fill: '#22c55e',
-    hoverFill: '#4ade80',
-    // Bottom-right quadrant
     path: 'M 100 100 L 100 188 A 88 88 0 0 0 188 100 Z',
     textX: 140,
-    textY: 142,
+    textY: 134,
+    badgeY: 149,
   },
   {
     color: 'yellow',
     label: 'Жёлтый',
     fill: '#eab308',
-    hoverFill: '#facc15',
-    // Bottom-left quadrant
     path: 'M 100 100 L 12 100 A 88 88 0 0 0 100 188 Z',
     textX: 60,
-    textY: 142,
+    textY: 134,
+    badgeY: 149,
   },
 ];
 
 /**
- * Радиальное 4-секторное колесо выбора цвета в центре стола для Wild / +4.
+ * Радиальное 4-секторное колесо выбора цвета в центре стола для Wild / +4
+ * с подсказкой количества карт каждого цвета в руке.
  */
-export function UnoDeluxeColorWheel({ open, onSelect, onClose }: UnoDeluxeColorWheelProps) {
+export function UnoDeluxeColorWheel({
+  open,
+  onSelect,
+  onClose,
+  colorCounts,
+}: UnoDeluxeColorWheelProps) {
   if (!open) return null;
+
+  const maxCount = colorCounts
+    ? Math.max(colorCounts.red, colorCounts.blue, colorCounts.green, colorCounts.yellow)
+    : 0;
 
   return (
     <div
@@ -80,7 +88,7 @@ export function UnoDeluxeColorWheel({ open, onSelect, onClose }: UnoDeluxeColorW
           Выберите новый цвет
         </div>
 
-        <div className="relative h-[236px] w-[236px] drop-shadow-[0_18px_40px_rgba(0,0,0,0.65)]">
+        <div className="relative h-[244px] w-[244px] drop-shadow-[0_18px_40px_rgba(0,0,0,0.65)]">
           <svg viewBox="0 0 200 200" className="h-full w-full overflow-visible">
             <circle
               cx="100"
@@ -90,47 +98,74 @@ export function UnoDeluxeColorWheel({ open, onSelect, onClose }: UnoDeluxeColorW
               stroke="rgba(255,255,255,0.2)"
               strokeWidth="2"
             />
-            {SEGMENTS.map((seg) => (
-              <g
-                key={seg.color}
-                role="button"
-                tabIndex={0}
-                aria-label={seg.label}
-                onClick={() => {
-                  triggerHaptic(14);
-                  onSelect(seg.color);
-                }}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter' || e.key === ' ') {
-                    e.preventDefault();
+            {SEGMENTS.map((seg) => {
+              const count = colorCounts ? colorCounts[seg.color] : null;
+              const isBest = count !== null && count > 0 && count === maxCount;
+              return (
+                <g
+                  key={seg.color}
+                  role="button"
+                  tabIndex={0}
+                  aria-label={count !== null ? `${seg.label} — карт в руке: ${count}` : seg.label}
+                  onClick={() => {
                     triggerHaptic(14);
                     onSelect(seg.color);
-                  }
-                }}
-                className="cursor-pointer transition-transform duration-150 hover:scale-[1.03] active:scale-[0.97]"
-                style={{ transformOrigin: '100px 100px' }}
-              >
-                <path
-                  d={seg.path}
-                  fill={seg.fill}
-                  stroke="#09090b"
-                  strokeWidth="4"
-                  strokeLinejoin="round"
-                />
-                <text
-                  x={seg.textX}
-                  y={seg.textY}
-                  textAnchor="middle"
-                  fill="#ffffff"
-                  fontSize="11.5"
-                  fontWeight="800"
-                  fontFamily="system-ui, -apple-system, sans-serif"
-                  style={{ pointerEvents: 'none', textShadow: '0 1px 3px rgba(0,0,0,0.55)' }}
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault();
+                      triggerHaptic(14);
+                      onSelect(seg.color);
+                    }
+                  }}
+                  className="cursor-pointer transition-transform duration-150 hover:scale-[1.03] active:scale-[0.97]"
+                  style={{ transformOrigin: '100px 100px' }}
                 >
-                  {seg.label}
-                </text>
-              </g>
-            ))}
+                  <path
+                    d={seg.path}
+                    fill={seg.fill}
+                    stroke={isBest ? '#ffffff' : '#09090b'}
+                    strokeWidth={isBest ? '4.5' : '4'}
+                    strokeLinejoin="round"
+                  />
+                  <text
+                    x={seg.textX}
+                    y={count !== null ? seg.textY : seg.textY + 6}
+                    textAnchor="middle"
+                    fill="#ffffff"
+                    fontSize="11.5"
+                    fontWeight="800"
+                    fontFamily="system-ui, -apple-system, sans-serif"
+                    style={{ pointerEvents: 'none', textShadow: '0 1px 3px rgba(0,0,0,0.55)' }}
+                  >
+                    {seg.label}
+                  </text>
+                  {count !== null ? (
+                    <g style={{ pointerEvents: 'none' }}>
+                      <rect
+                        x={seg.textX - 18}
+                        y={seg.badgeY - 9}
+                        width="36"
+                        height="15"
+                        rx="7.5"
+                        fill={isBest ? 'rgba(255,255,255,0.95)' : 'rgba(9,9,11,0.45)'}
+                      />
+                      <text
+                        x={seg.textX}
+                        y={seg.badgeY + 2}
+                        textAnchor="middle"
+                        fill={isBest ? '#09090b' : '#ffffff'}
+                        fontSize="9.5"
+                        fontWeight="800"
+                        fontFamily="system-ui, -apple-system, sans-serif"
+                      >
+                        {count} шт
+                      </text>
+                    </g>
+                  ) : null}
+                </g>
+              );
+            })}
 
             {/* Center cancel hub */}
             <circle

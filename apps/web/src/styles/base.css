@@ -376,6 +376,36 @@
   }
 }
 
+@keyframes uno-callout-pop {
+  0% {
+    transform: translate3d(-50%, -35%, 0) scale(0.62);
+    opacity: 0;
+  }
+  20% {
+    transform: translate3d(-50%, -52%, 0) scale(1.06);
+    opacity: 1;
+  }
+  72% {
+    transform: translate3d(-50%, -56%, 0) scale(1);
+    opacity: 1;
+  }
+  100% {
+    transform: translate3d(-50%, -72%, 0) scale(0.92);
+    opacity: 0;
+  }
+}
+
+@keyframes uno-deal-card {
+  0% {
+    transform: translate3d(0, -34px, 0) scale(0.84);
+    opacity: 0;
+  }
+  100% {
+    transform: translate3d(0, 0, 0) scale(1);
+    opacity: 1;
+  }
+}
+
 .animate-uno-fly-player {
   animation: uno-fly-from-player 420ms cubic-bezier(0.22, 1, 0.36, 1) both;
   will-change: transform, opacity;
@@ -408,6 +438,16 @@
 
 .animate-uno-card-enter {
   animation: uno-card-enter 380ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.animate-uno-callout {
+  animation: uno-callout-pop 860ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  will-change: transform, opacity;
+}
+
+.animate-uno-deal-card {
+  animation: uno-deal-card 320ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  will-change: transform, opacity;
 }
 
 .animate-uno-flip-reveal {
@@ -451,6 +491,8 @@
   .animate-uno-deck-pulse,
   .animate-uno-deck-ripple,
   .animate-uno-card-enter,
+  .animate-uno-callout,
+  .animate-uno-deal-card,
   .animate-uno-flip-reveal,
   .animate-uno-table-shake,
   .animate-uno-orbit-cw,

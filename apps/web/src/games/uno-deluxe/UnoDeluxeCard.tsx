@@ -118,7 +118,6 @@ export const UnoDeluxeCard = memo(function UnoDeluxeCard({
 
   const bgGradId = `bg-${uid}`;
   const glossGradId = `gl-${uid}`;
-  const shadowFilterId = `sh-${uid}`;
 
   const ringClass = selected
     ? 'ring-[3px] ring-white shadow-[0_14px_30px_rgba(0,0,0,0.55)]'
@@ -152,15 +151,6 @@ export const UnoDeluxeCard = memo(function UnoDeluxeCard({
             <stop offset="48%" stopColor="#ffffff" stopOpacity="0.08" />
             <stop offset="100%" stopColor="#ffffff" stopOpacity="0" />
           </linearGradient>
-          <filter id={shadowFilterId} x="-15%" y="-15%" width="130%" height="130%">
-            <feDropShadow
-              dx="0"
-              dy="2"
-              stdDeviation="1.4"
-              floodColor="#000000"
-              floodOpacity="0.38"
-            />
-          </filter>
         </defs>
 
         {/* Outer white glossy card body */}
@@ -191,9 +181,10 @@ export const UnoDeluxeCard = memo(function UnoDeluxeCard({
           fillOpacity={card.color === 'wild' && !activeWildColor ? '0.96' : '0.94'}
         />
 
-        {/* Center artwork by card value */}
+        {/* Center artwork by card value (pure vector, no heavy feDropShadow filter passes) */}
         {card.value === 'wild' ? (
-          <g transform="translate(50 74) rotate(24)" filter={`url(#${shadowFilterId})`}>
+          <g transform="translate(50 74) rotate(24)">
+            <ellipse cx="1.2" cy="2.6" rx="24.5" ry="30.5" fill="rgba(0,0,0,0.22)" />
             <path d="M 0 0 L 0 -30 A 24 30 0 0 1 24 0 Z" fill="#ef4444" />
             <path d="M 0 0 L 24 0 A 24 30 0 0 1 0 30 Z" fill="#3b82f6" />
             <path d="M 0 0 L 0 30 A 24 30 0 0 1 -24 0 Z" fill="#facc15" />
@@ -201,7 +192,7 @@ export const UnoDeluxeCard = memo(function UnoDeluxeCard({
             <ellipse cx="0" cy="0" rx="24" ry="30" fill="none" stroke="#ffffff" strokeWidth="2.5" />
           </g>
         ) : card.value === 'wild4' ? (
-          <g filter={`url(#${shadowFilterId})`}>
+          <g>
             <rect
               x="25"
               y="62"
@@ -248,7 +239,16 @@ export const UnoDeluxeCard = memo(function UnoDeluxeCard({
             />
           </g>
         ) : card.value === 'draw2' ? (
-          <g filter={`url(#${shadowFilterId})`}>
+          <g>
+            <rect
+              x="32"
+              y="62.2"
+              width="25"
+              height="36"
+              rx="4.5"
+              transform="rotate(-10 43 78)"
+              fill="rgba(0,0,0,0.22)"
+            />
             <rect
               x="31"
               y="60"
@@ -259,6 +259,15 @@ export const UnoDeluxeCard = memo(function UnoDeluxeCard({
               fill={`url(#${bgGradId})`}
               stroke="#ffffff"
               strokeWidth="2.4"
+            />
+            <rect
+              x="46"
+              y="52.2"
+              width="25"
+              height="36"
+              rx="4.5"
+              transform="rotate(8 57 68)"
+              fill="rgba(0,0,0,0.22)"
             />
             <rect
               x="45"
@@ -273,7 +282,19 @@ export const UnoDeluxeCard = memo(function UnoDeluxeCard({
             />
           </g>
         ) : card.value === 'skip' ? (
-          <g transform="translate(50 74)" filter={`url(#${shadowFilterId})`}>
+          <g transform="translate(50 74)">
+            <g transform="translate(0 2.4)" opacity="0.22">
+              <circle cx="0" cy="0" r="22" fill="none" stroke="#000000" strokeWidth="7" />
+              <line
+                x1="-15"
+                y1="15"
+                x2="15"
+                y2="-15"
+                stroke="#000000"
+                strokeWidth="7"
+                strokeLinecap="round"
+              />
+            </g>
             <circle cx="0" cy="0" r="22" fill="none" stroke={palette.accent} strokeWidth="7" />
             <line
               x1="-15"
@@ -286,18 +307,37 @@ export const UnoDeluxeCard = memo(function UnoDeluxeCard({
             />
           </g>
         ) : card.value === 'reverse' ? (
-          <g
-            transform="translate(50 74) rotate(-25)"
-            fill={palette.accent}
-            filter={`url(#${shadowFilterId})`}
-          >
+          <g transform="translate(50 74) rotate(-25)">
+            <g transform="translate(0 2.6)" fill="rgba(0,0,0,0.2)">
+              <path d="M -20 -8 L 6 -8 L 6 -16 L 22 -3 L 6 10 L 6 2 L -20 2 Z" />
+              <path d="M 20 8 L -6 8 L -6 16 L -22 3 L -6 -10 L -6 -2 L 20 -2 Z" />
+            </g>
             {/* Top arrow right */}
-            <path d="M -20 -8 L 6 -8 L 6 -16 L 22 -3 L 6 10 L 6 2 L -20 2 Z" />
+            <path
+              d="M -20 -8 L 6 -8 L 6 -16 L 22 -3 L 6 10 L 6 2 L -20 2 Z"
+              fill={palette.accent}
+            />
             {/* Bottom arrow left */}
-            <path d="M 20 8 L -6 8 L -6 16 L -22 3 L -6 -10 L -6 -2 L 20 -2 Z" opacity="0.92" />
+            <path
+              d="M 20 8 L -6 8 L -6 16 L -22 3 L -6 -10 L -6 -2 L 20 -2 Z"
+              fill={palette.accent}
+              opacity="0.92"
+            />
           </g>
         ) : (
-          <g filter={`url(#${shadowFilterId})`}>
+          <g>
+            <text
+              x="50"
+              y="93.4"
+              textAnchor="middle"
+              fill="rgba(0,0,0,0.2)"
+              fontSize="56"
+              fontWeight="900"
+              fontFamily="system-ui, -apple-system, sans-serif"
+              letterSpacing="-2"
+            >
+              {card.value}
+            </text>
             <text
               x="50"
               y="91"
@@ -311,12 +351,25 @@ export const UnoDeluxeCard = memo(function UnoDeluxeCard({
               {card.value}
             </text>
             {needsUnderline ? (
-              <rect x="35" y="96" width="30" height="4.5" rx="2.2" fill={palette.accent} />
+              <>
+                <rect x="35" y="98" width="30" height="4.5" rx="2.2" fill="rgba(0,0,0,0.2)" />
+                <rect x="35" y="96" width="30" height="4.5" rx="2.2" fill={palette.accent} />
+              </>
             ) : null}
           </g>
         )}
 
         {/* Top-left corner index */}
+        <text
+          x="13.8"
+          y="26.4"
+          fill="rgba(0,0,0,0.28)"
+          fontSize={corner.length > 1 ? '15' : '18'}
+          fontWeight="900"
+          fontFamily="system-ui, -apple-system, sans-serif"
+        >
+          {corner}
+        </text>
         <text
           x="13"
           y="25"
@@ -324,7 +377,6 @@ export const UnoDeluxeCard = memo(function UnoDeluxeCard({
           fontSize={corner.length > 1 ? '15' : '18'}
           fontWeight="900"
           fontFamily="system-ui, -apple-system, sans-serif"
-          filter={`url(#${shadowFilterId})`}
         >
           {corner}
         </text>
@@ -333,12 +385,22 @@ export const UnoDeluxeCard = memo(function UnoDeluxeCard({
         <text
           x="87"
           y="123"
+          fill="rgba(0,0,0,0.28)"
+          fontSize={corner.length > 1 ? '15' : '18'}
+          fontWeight="900"
+          fontFamily="system-ui, -apple-system, sans-serif"
+          transform="translate(-0.8 -1.4) rotate(180 87 123)"
+        >
+          {corner}
+        </text>
+        <text
+          x="87"
+          y="123"
           fill="#ffffff"
           fontSize={corner.length > 1 ? '15' : '18'}
           fontWeight="900"
           fontFamily="system-ui, -apple-system, sans-serif"
           transform="rotate(180 87 123)"
-          filter={`url(#${shadowFilterId})`}
         >
           {corner}
         </text>
