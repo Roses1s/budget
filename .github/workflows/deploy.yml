@@ -34,8 +34,10 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
-      - name: Build, lint, typecheck, and test (incl. CSP hash check)
+      - name: Format check, prod audit, build, lint, typecheck, and test (incl. CSP hash check)
         run: |
+          pnpm format:check
+          pnpm audit --prod
           pnpm build
           pnpm lint
           pnpm typecheck
@@ -50,6 +52,7 @@ jobs:
       - name: Deploy to VPS (tanyavanya.ru)
         env:
           VPS_SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
+          VPS_HOST_KEY: ${{ secrets.VPS_HOST_KEY }}
           VPS_HOST: ${{ secrets.VPS_HOST || '193.232.90.237' }}
           VPS_USER: ${{ secrets.VPS_USER || 'deploy' }}
           SKIP_BUILD: '1'
@@ -64,15 +67,21 @@ jobs:
           printf '%s\n' "$VPS_SSH_KEY" > ~/.ssh/deploy_key
           chmod 600 ~/.ssh/deploy_key
 
-          for attempt in 1 2 3; do
-            if ssh-keyscan -T 10 -H "$VPS_HOST" >> ~/.ssh/known_hosts 2>/dev/null && [ -s ~/.ssh/known_hosts ]; then
-              break
-            fi
-            echo "ssh-keyscan attempt ${attempt} failed, retrying..."
-            sleep 3
-          done
+          if [ -n "$VPS_HOST_KEY" ]; then
+            printf '%s\n' "$VPS_HOST_KEY" > ~/.ssh/known_hosts
+            echo "Using pinned VPS_HOST_KEY from repository secrets."
+          else
+            echo "::notice::Secret VPS_HOST_KEY is not set — falling back to ssh-keyscan for ${VPS_HOST}."
+            for attempt in 1 2 3; do
+              if ssh-keyscan -T 10 -H "$VPS_HOST" >> ~/.ssh/known_hosts 2>/dev/null && [ -s ~/.ssh/known_hosts ]; then
+                break
+              fi
+              echo "ssh-keyscan attempt ${attempt} failed, retrying..."
+              sleep 3
+            done
+          fi
           if [ ! -s ~/.ssh/known_hosts ]; then
-            echo "::error::ssh-keyscan failed after 3 attempts for ${VPS_HOST}"
+            echo "::error::Failed to populate ~/.ssh/known_hosts for ${VPS_HOST}"
             exit 1
           fi
           chmod 644 ~/.ssh/known_hosts
@@ -83,6 +92,7 @@ jobs:
             User ${VPS_USER}
             IdentityFile ~/.ssh/deploy_key
             IdentitiesOnly yes
+            StrictHostKeyChecking yes
             ConnectTimeout 15
             ServerAliveInterval 15
           EOF
