@@ -1,6 +1,20 @@
 # История версий
 
-## `v1.21.1+` (актуальный релиз) — Регулярные платежи, авто-напоминания, единое «УНО», компактное «Ещё» и умный вход по биометрии
+## `v1.21.2` (актуальный релиз) — Рефакторинг, Батч 1 (P0: PIN/Argon2id, бэкапы, защита регулярных платежей)
+
+- **Защита PIN, пароля и памяти от параллельных атак (`crypto.ts`, `rate-limit.ts`, `errors.ts`, `auth.ts`, `security.ts`, `app.ts`, миграция `0011_session_pin_attempts.sql`):**
+  - Добавлен ограниченный семафор `Argon2ConcurrencyLimiter` (`maxConcurrent = 4`, `maxQueued = 4`, пик ~76 MiB при `MemoryMax=600M`); лишние параллельные запросы получают `429` с `Retry-After`. В `getDummyPasswordHash()` сброс кэша при ошибке, чтобы отклонённый промис не залипал.
+  - В `LoginRateLimiter` добавлен синхронный `consume()` с возвратом слота `release()`: `POST /api/auth/login`, `/api/profile/password`, `/api/profile/email` и `assertCurrentPassword` резервируют попытку _до_ `await verifyPassword`, исключая обход лимита параллельным залпом.
+  - Счётчик неудачных попыток PIN перенесён из памяти в `sessions.pin_failed_attempts` (миграция `0011_session_pin_attempts.sql`, переживает рестарт), инкрементируется атомарно _до_ `await verifyPassword`, дополнен per-session in-flight блокировкой (`429` на одновременный запрос) и межсессионным лимитером `userPinRateLimiter` (10 попыток / 15 мин на пользователя, сбрасывается при успешном PIN, смене/удалении PIN и входе по паролю/Passkey).
+- **Надёжность бэкапов (`infra/backup.sh`, `infra/deploy.sh`):**
+  - `infra/backup.sh` автоматически подгружает `DATABASE_PATH` из `ENV_FILE` (по умолчанию `/opt/tanyavanya/.env`), возвращает код `1`, если файл БД не найден, и поддерживает явный флаг `--allow-missing` для первичной инициализации.
+  - `infra/deploy.sh` больше не глушит вывод pre-deploy `backup.sh`: при отсутствии права `NOPASSWD` в `sudoers` выводит понятное предупреждение без остановки деплоя, а при реальном сбое самого `backup.sh` прерывает деплой и удаляет незапущенный релиз до переключения `current`.
+- **Защита регулярных платежей от тихого `ON DELETE CASCADE` (`accounts.ts`, `categories.ts`):**
+  - `DELETE /api/accounts/:id` и `DELETE /api/categories/:id` выполняют проверки в `db.transaction` и возвращают `409 Conflict`, если к счёту/категории привязаны регулярные платежи (в том числе приостановленные).
+  - При удалении категории, на которую ссылаются планируемые покупки (`ON DELETE SET NULL`), в `broadcastSync` дополнительно включается `'purchases'`.
+- **Тесты:** добавлены 3 теста (`security.test.ts`, `recurring-reminders.test.ts`) на конкурентный залп PIN/логина, персистентность счётчика PIN, межсессионный лимит, `Argon2ConcurrencyLimiter` и защиту от удаления счёта/категории с регулярными платежами (итого **110/110 Vitest**).
+
+## `v1.21.1+` — Регулярные платежи, авто-напоминания, единое «УНО», компактное «Ещё» и умный вход по биометрии
 
 - **Умный вход по биометрии (`LoginPage.tsx`, `webauthn.ts`, `App.tsx`, `AppLockScreen.tsx`, `SecurityAccessCard.tsx`, `security.ts`):**
   - На компьютерах и ноутбуках экран входа всегда показывает только `Email` и `Пароль` (без кнопки «Войти по Face ID / отпечатку», без фонового запроса Conditional UI и с обычным `autoComplete="username"`).

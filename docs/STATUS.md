@@ -2,13 +2,13 @@
 
 ## Сейчас
 
-- **Статус:** стабильный релиз в продакшене (`v1.21.1+`, `/api/health` → `{"status":"ok","version":"1.21.1","stage":"mvp"}`).
-- **Актуальная рабочая ветка:** `arena/b3cf3be5-budget` (в `main` ничего не вливается; автодеплой работает с любой ветки `arena/**`).
+- **Статус:** стабильный релиз в продакшене (`v1.21.2`, `/api/health` → `{"status":"ok","version":"1.21.2","stage":"mvp"}`).
+- **Актуальная рабочая ветка:** `arena/0e8131d0-budget` (в `main` ничего не вливается; автодеплой работает с любой ветки `arena/**`).
 - **Домен:** `https://tanyavanya.ru` (оба пользователя созданы, приложение проверено и работает на Samsung Galaxy A55 и iPhone 11; закрыто от поисковиков и ИИ-ботов через `robots.txt` + `X-Robots-Tag` + `404` на сканеры в Caddy).
 - **Последняя проверенная сборка:**
   - Начальный JS-бандл: **180,93 КБ gzip** (`index` 150,83 + `react` 15,67 + `query` 14,43; `<= 200 КБ` лимит), CSS: **11,59 КБ gzip**, Service Worker (`sw.js`): **6,16 КБ gzip**.
   - Ленивые чанки: `AnalyticsPage` (Chart.js + мини-Wrapped) **65,16 КБ**, `UnoDeluxeGame` («УНО») **26,57 КБ**, `TogetherPage` (включая «Идеи для свиданий», свайпы и 47 пресетов) **23,12 КБ**, `BattleshipGame` **19,90 КБ**, `QuizGame` **14,10 КБ**, `BudgetPage` (Лимиты + Регулярные + Челленджи + Покупки) **13,64 КБ**, `MorePage` **8,06 КБ**, `ProfileSecurityPage` **7,63 КБ**, `GomokuGame` **5,97 КБ**, `GoalsPage` **5,95 КБ**, `FaqPage` **5,37 КБ**, `GamesLobby` **3,48 КБ**, `AccountsPage` **3,07 КБ**, `CategoriesPage` **2,60 КБ**, `GamesPage` **0,61 КБ** gzip.
-  - Автотесты: **107/107 Vitest** (`@budget/shared` 32, `@budget/web` 15, `@budget/api` 60) + **6/6 Playwright E2E** (`iphone-11` WebKit `414×896`, `android-a55` Chromium `412×915` + `360/390/414 px`, `desktop` Chromium `1280×720`) + **0 уязвимостей** в `pnpm audit --prod`.
+  - Автотесты: **110/110 Vitest** (`@budget/shared` 32, `@budget/web` 15, `@budget/api` 63) + **6/6 Playwright E2E** (`iphone-11` WebKit `414×896`, `android-a55` Chromium `412×915` + `360/390/414 px`, `desktop` Chromium `1280×720`) + **0 уязвимостей** в `pnpm audit --prod`.
 
 ### Реализованные модули
 
@@ -40,6 +40,7 @@
 - `apps/api/drizzle/0008_security_passkeys_pin.sql` — `users.pin_hash` и таблица `webauthn_credentials`.
 - `apps/api/drizzle/0009_recurring_and_reminders.sql` — `recurring_payments` и `reminder_deliveries`.
 - `apps/api/drizzle/0010_cleanup_removed_games.sql` — очистка исторических партий удалённых игр (`wordle`, классическое `uno`).
+- `apps/api/drizzle/0011_session_pin_attempts.sql` — колонка `sessions.pin_failed_attempts` (`DEFAULT 0`) для персистентного учёта неудачных попыток PIN.
 
 ## Сервер и команды для владельца
 
