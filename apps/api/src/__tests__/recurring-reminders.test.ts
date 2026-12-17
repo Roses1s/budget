@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { buildApp } from '../app.js';
 import { openDatabase } from '../db/index.js';
 import { runMigrations } from '../db/migrate.js';
@@ -406,5 +406,124 @@ describe('Recurring payments, quick templates & reminder scheduler', () => {
     });
     expect(repeatTick.dateRemindersSent).toBe(0);
     expect(repeatTick.recurringRemindersSent).toBe(0);
+  });
+
+  it('blocks deleting an account or category referenced by recurring payments (even paused) and broadcasts purchases sync on SET NULL', async () => {
+    const h = await createHarness();
+    cleanup = h.close;
+
+    // Create dedicated empty account and custom expense category
+    const accRes = await h.app.inject({
+      method: 'POST',
+      url: '/api/accounts',
+      headers: { cookie: h.vanyaCookie },
+      payload: { name: 'Для подписок', type: 'card', initialBalance: 0, isPersonal: false },
+    });
+    expect(accRes.statusCode).toBe(201);
+    const accId = accRes.json().account.id as string;
+
+    const catRes = await h.app.inject({
+      method: 'POST',
+      url: '/api/categories',
+      headers: { cookie: h.vanyaCookie },
+      payload: { name: 'Подписки тест', type: 'expense', icon: 'Repeat', color: '#2563eb' },
+    });
+    expect(catRes.statusCode).toBe(201);
+    const catId = catRes.json().category.id as string;
+
+    const recRes = await h.app.inject({
+      method: 'POST',
+      url: '/api/recurring',
+      headers: { cookie: h.vanyaCookie },
+      payload: {
+        title: 'Музыка',
+        type: 'expense',
+        amount: 29_900,
+        accountId: accId,
+        categoryId: catId,
+        dayOfMonth: 10,
+      },
+    });
+    expect(recRes.statusCode).toBe(201);
+    const recId = recRes.json().item.id as string;
+
+    // Pause the recurring payment — deletion must still be blocked to avoid silent CASCADE wipe
+    const pauseRes = await h.app.inject({
+      method: 'PATCH',
+      url: `/api/recurring/${recId}`,
+      headers: { cookie: h.vanyaCookie },
+      payload: { isActive: false },
+    });
+    expect(pauseRes.statusCode).toBe(200);
+
+    const delAccBlocked = await h.app.inject({
+      method: 'DELETE',
+      url: `/api/accounts/${accId}`,
+      headers: { cookie: h.vanyaCookie },
+    });
+    expect(delAccBlocked.statusCode).toBe(409);
+
+    const delCatBlocked = await h.app.inject({
+      method: 'DELETE',
+      url: `/api/categories/${catId}`,
+      headers: { cookie: h.vanyaCookie },
+    });
+    expect(delCatBlocked.statusCode).toBe(409);
+
+    // Attach a planned purchase to the category (uses ON DELETE SET NULL)
+    const purchaseRes = await h.app.inject({
+      method: 'POST',
+      url: '/api/purchases',
+      headers: { cookie: h.vanyaCookie },
+      payload: { title: 'Колонка', amountKopecks: 500_000, categoryId: catId },
+    });
+    expect(purchaseRes.statusCode).toBe(201);
+    const purchaseId = (purchaseRes.json() as { items: Array<{ id: string }> }).items[0]!.id;
+
+    // Delete the recurring payment first
+    const delRec = await h.app.inject({
+      method: 'DELETE',
+      url: `/api/recurring/${recId}`,
+      headers: { cookie: h.vanyaCookie },
+    });
+    expect(delRec.statusCode).toBe(200);
+
+    const broadcastSpy = vi.spyOn(RealtimeHub.prototype, 'broadcastSync');
+    try {
+      const delAccOk = await h.app.inject({
+        method: 'DELETE',
+        url: `/api/accounts/${accId}`,
+        headers: { cookie: h.vanyaCookie },
+      });
+      expect(delAccOk.statusCode).toBe(204);
+
+      broadcastSpy.mockClear();
+      const delCatOk = await h.app.inject({
+        method: 'DELETE',
+        url: `/api/categories/${catId}`,
+        headers: { cookie: h.vanyaCookie },
+      });
+      expect(delCatOk.statusCode).toBe(204);
+
+      expect(broadcastSpy).toHaveBeenCalledWith(
+        expect.objectContaining({
+          entities: expect.arrayContaining(['categories', 'budgets', 'purchases']),
+        }),
+      );
+    } finally {
+      broadcastSpy.mockRestore();
+    }
+
+    // Planned purchase stays intact with categoryId cleared to null
+    const purchasesList = await h.app.inject({
+      method: 'GET',
+      url: '/api/purchases',
+      headers: { cookie: h.vanyaCookie },
+    });
+    expect(purchasesList.statusCode).toBe(200);
+    const updatedPurchase = (
+      purchasesList.json().items as Array<{ id: string; categoryId: string | null }>
+    ).find((p) => p.id === purchaseId);
+    expect(updatedPurchase?.categoryId).toBeNull();
   });
 });
