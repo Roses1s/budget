@@ -1,6 +1,29 @@
 # История версий
 
-## `v1.21.8` (актуальный релиз) — Рефакторинг, Батч 7 (P1: архитектура Web)
+## `v1.22.0` (актуальный релиз) — Завершение цикла рефакторинга, Батч 8 (P2: чистка, тесты, документация)
+
+Завершён полный 8-батчевый цикл код-ревью, hardening и рефакторинга (`v1.21.2`–`v1.22.0`).
+
+- **Клиентские улучшения P2 (`apps/web/src/`):**
+  - `lib/api.ts`: таймаут `timeoutMs` теперь работает и при переданном внешнем `AbortSignal` (композитный `AbortController`, совместимый с iOS Safari 16+; уже отменённый сигнал не стартует `fetch`; внешний abort пробрасывает `AbortError`, а не `ApiError(408)`; слушатель очищается в `finally`).
+  - `hooks/useVisualViewport.ts`: обновление состояния только при фактическом изменении `keyboardInset`/`visibleHeight` (убраны лишние ререндеры при `scroll`/`resize` и `active === false`).
+  - `hooks/useLayoutMode.ts`: удалена недостижимая ветка `isCoarse && width < 900` и лишний `matchMedia('(pointer: coarse)')`/`resize`-слушатель; выделена чистая функция `resolveLayoutMode(width)`.
+  - `hooks/useAuth.ts` и `hooks/useSecurity.ts`: выделен общий хелпер `applyAuthenticatedSession(queryClient, data)` для `useLoginMutation` и `usePasskeyLoginMutation` (удаляет кэш прочих ключей без дублирующего повторного `GET /api/auth/me` сразу после входа); добавлен `encodeURIComponent(id)` в URL переименования/удаления passkey.
+  - `layouts/DesktopShell.tsx`: поле поиска синхронизируется с `?q=` при навигации/сбросе; горячие клавиши `/` и `n`/`т` игнорируются при открытом модальном окне (`[aria-modal="true"]`).
+  - `layouts/MobileShell.tsx` и `App.tsx`: проп `gamesBadgeCount` переименован в `togetherBadgeCount`, уточнён `aria-label` (отражает и ходы в играх, и активированные купоны).
+  - `components/together/DateSwipeOverlay.tsx`: последний эмодзи в UI (`Хочу ❤️`) заменён на иконку `Heart` из `lucide-react` (теперь **0 эмодзи** в интерфейсе).
+  - `pages/TransactionsPage.tsx`: синхронизация `urlQ` переведена на функциональные апдейтеры, удалён последний `eslint-disable` в репозитории.
+- **Конфигурация (`eslint.config.js`, `infra/Caddyfile`, `.env.example`):**
+  - В `eslint.config.js` `globals.browser` убран из `apps/api/src/**/*.ts` и `packages/shared/src/**/*.ts` (оставлен только `globals.node`; в `e2e/` сохранены оба).
+  - В `infra/Caddyfile` на блок редиректа `www.tanyavanya.ru` добавлены `Strict-Transport-Security`, `X-Robots-Tag "noindex, nofollow"` и `-Server` (основной блок `tanyavanya.ru` и CSP-хеш без изменений).
+  - В `.env.example` добавлены закомментированные опциональные переменные `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT`.
+- **Расширение тестов (+15 Vitest, 12/12 Playwright E2E):**
+  - `apps/web`: добавлены `lib/api.test.ts` (6 тестов), `hooks/useLayoutMode.test.ts` (3 теста), `games/uno-deluxe/utils.test.ts` (3 теста).
+  - `apps/api`: добавлен `src/__tests__/overview-and-filters.test.ts` (3 теста: изоляция `GET /api/overview` `1A` и запрет перевода `общий → личный`, поиск кириллицы через `ru_lower`, `/api/health` + JSON `404` + приватность `GET /api/games/gomoku/matches/:id`).
+  - `e2e/tests/`: монолитный `app.spec.ts` разделён на `helpers.ts`, `auth-and-layout.spec.ts`, `finance.spec.ts`, `together.spec.ts` (плюс проверка редактирования идеи) и `games.spec.ts` (плюс модалка правил УНО и сохранение `?match=` в «5 в ряд» после `reload()` и в «Викторине») — **12/12** тестов на 3 профилях.
+- **Документация:** синхронизированы `README.md`, `infra/SERVER_SETUP.md`, `AGENTS.md`, `docs/MASTER_PROMPT.md`, `docs/STATUS.md`, `docs/CHANGELOG.md`; `docs/HANDOVER.md` очищен.
+
+## `v1.21.8` — Рефакторинг, Батч 7 (P1: архитектура Web)
 
 - **Общие утилиты и устранение дублирования (`apps/web/src/`):**
   - Единый `playTone` (`PlayToneOptions`) экспортирован из `games/shared/sound.ts` и переиспользован в `games/battleship/sound.ts` и `games/uno-deluxe/sound.ts`.

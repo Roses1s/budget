@@ -1,6 +1,6 @@
 # Таня и Ваня — Общий бюджет, «Мы вдвоём» и мини-игры (PWA)
 
-Приватное PWA-приложение для двоих пользователей на одном домене `https://tanyavanya.ru` (текущий релиз — **`v1.21.1`**).
+Приватное PWA-приложение для двоих пользователей на одном домене `https://tanyavanya.ru` (текущий релиз — **`v1.22.0`**).
 
 ## Возможности
 
@@ -38,10 +38,10 @@
 ```text
 AGENTS.md          — обязательная инструкция и ловушки проекта для ИИ-агентов
 docs/              — STATUS.md, HANDOVER.md, MASTER_PROMPT.md, CHANGELOG.md
-packages/shared/   — деньги в копейках (integer), темы, Zod-схемы бюджета/«Мы вдвоём»/Push и движки всех 4 мини-игр
-apps/api/          — Fastify REST API, аутентификация (Argon2id + cookie-сессия 30д), /api/ws, Web Push, Drizzle-миграции
+packages/shared/   — деньги в копейках (integer), MSK-даты, парсер UA, темы, чистые константы/движки игр (без Zod в web-бандле) и Zod-схемы
+apps/api/          — Fastify REST API (`routes/`, `routes/together/`, `services/`, `lib/game-routes.ts`), Argon2id + cookie-сессия 30д, /api/ws, Web Push, Drizzle-миграции
 apps/web/          — адаптивный PWA (MobileShell <768px + DesktopShell ≥768px), бюджет, «Мы вдвоём», аналитика и мини-игры (lazy)
-e2e/               — Playwright E2E-тесты (iPhone 11 WebKit, Android Galaxy A55 Chromium, Desktop)
+e2e/               — Playwright E2E-тесты (`auth-and-layout`, `finance`, `together`, `games` — 12 тестов на iPhone 11 WebKit, Android A55 Chromium, Desktop)
 infra/             — Caddyfile, systemd unit, setup.sh, deploy.sh, backup.sh, SERVER_SETUP.md
 scripts/           — генерация PWA-иконок и проверка CSP SHA-256 хеша
 ```
@@ -67,9 +67,9 @@ pnpm run user:create      # CLI создания пользователя (жё�
 
 Каждый `push` в рабочую ветку `arena/**` (или `main`) запускает `.github/workflows/deploy.yml`:
 
-1. `pnpm build && pnpm lint && pnpm typecheck && pnpm test` (включая `[csp-check] OK`).
-2. `pnpm test:e2e` — прогон Playwright в 3 профилях (WebKit iPhone 11 `414×896`, Chromium Android `412×915` + проверка `360px`/`390px`, Desktop `1280×720`).
-3. Стейджинг релиза на сервер, нативная сборка prod-зависимостей на VPS, прогон SQLite-миграций (`/opt/tanyavanya/run-migrate.sh`), перезапуск `tanyavanya.service`, проверка `/api/health` с автооткатом при сбое.
+1. `pnpm format:check && pnpm audit --prod && pnpm build && pnpm lint && pnpm typecheck && pnpm test` (включая `[csp-check] OK`).
+2. `pnpm test:e2e` — прогон Playwright (12 тестов: 4 сценария × 3 профиля — WebKit iPhone 11 `414×896`, Chromium Android `412×915` + проверка `360/390/414px`, Desktop `1280×720`).
+3. Стейджинг релиза на сервер (секрет `VPS_HOST_KEY` опционален — без него используется fallback на `ssh-keyscan`), нативная сборка prod-зависимостей на VPS, переключение `current` и прогон SQLite-миграций (`/opt/tanyavanya/run-migrate.sh`), перезапуск `tanyavanya.service`, проверка `/api/health` с автооткатом при сбое.
 
 ### Создание пользователей (максимум 2)
 
@@ -81,7 +81,7 @@ sudo -u budget bash -c 'set -a; source /opt/tanyavanya/.env; set +a; /usr/local/
 
 ### Резервные копии SQLite и восстановление
 
-Ежедневно в `04:00` cron запускает `/opt/tanyavanya/backup.sh` (`sqlite3 .backup` — консистентно для WAL-режима, сжатие `gzip -9`, хранение 14 последних копий в `/opt/tanyavanya/backups`).
+Ежедневно в `04:00` cron запускает `/opt/tanyavanya/backup.sh` (подгружает `DATABASE_PATH` из `/opt/tanyavanya/.env`, делает `sqlite3 .backup` с `PRAGMA integrity_check` — консистентно для WAL-режима, сжимает `gzip -9`, хранит 14 последних копий в `/opt/tanyavanya/backups`; при отсутствии файла БД завершается с ошибкой, если не передан `--allow-missing`). Обычный `deploy.sh` не перезаписывает `/opt/tanyavanya/backup.sh` — при обновлении скрипта в репозитории обновите его на сервере вручную.
 
 Для восстановления из бэкапа:
 
@@ -104,6 +104,6 @@ curl -s https://tanyavanya.ru/api/health
 Раздел игр модульный (`apps/web/src/games/`):
 
 1. Создайте папку `apps/web/src/games/<game-id>/` с ленивым компонентом игры.
-2. Переиспользуйте общие компоненты из `apps/web/src/games/shared/` (`sound.ts`, `PartnerOnlineBadge`, `GameWagerPicker`, `GameReactionBar`, `GameSummaryModal`).
+2. Переиспользуйте общие компоненты из `apps/web/src/games/shared/` (`sound.ts` и `playTone`, `useGamePolling.ts`, `PartnerOnlineBadge`, `GameWagerPicker`, `GameReactionBar`, `GameSummaryModal`). Поддержите открытие конкретной партии по `?match=<id>` (с fallback-запросом одиночной партии).
 3. Зарегистрируйте объект `GameModule` в `apps/web/src/games/registry.ts` — игра автоматически появится в едином лобби `GamesLobby` (`/games` и «Вместе → Игры») и загрузится отдельным чанком, не влияя на стартовый бандл бюджета.
-4. На бэкенде переиспользуйте таблицу `game_matches` (`game_id`, `state_json`), хелперы `apps/api/src/lib/game-wager.ts`, каналы `/api/ws` (`entities: ['games']`) и добавьте игру в агрегатор `apps/api/src/routes/games-attention.ts` (`/api/games/attention` и `/api/games/overview`).
+4. На бэкенде переиспользуйте таблицу `game_matches` (`game_id`, `state_json`), общий слой `apps/api/src/lib/game-routes.ts` (`reaction`, `claim-wager` → `201`, `rematch` со сбросом `wager: null`, `403`/`409`, пуши `/games/<id>?match=<matchId>`), хелперы `apps/api/src/lib/game-wager.ts`, каналы `/api/ws` (`entities: ['games']`) и добавьте игру в агрегатор `apps/api/src/routes/games-attention.ts` (`/api/games/attention` и `/api/games/overview`).

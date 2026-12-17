@@ -53,6 +53,6 @@ README.md, docs/CHANGELOG.md и infra/SERVER_SETUP.md читай по мере �
 1. Локально проходят: pnpm format, pnpm build (включая проверку CSP-хеша), pnpm lint, pnpm typecheck, pnpm test, pnpm format:check.
 2. Если менялся код API/версия релиза — обнови версию в apps/api/package.json и apps/api/src/app.ts (/api/health).
 3. Обнови docs/STATUS.md (включая актуальную рабочую ветку), docs/CHANGELOG.md и очисти docs/HANDOVER.md («незакрытых задач нет»). Если текущая ветка новая — обнови строку «Ветка с кодом» в docs/MASTER_PROMPT.md и напиши заказчику, какую ветку указывать в следующий раз.
-4. Запушь в текущую ветку и дождись зелёного GitHub Actions CI: build + Vitest + Playwright E2E (6/6 на iPhone 11 WebKit, Android A55 Chromium, Desktop) + автодеплой на https://tanyavanya.ru.
+4. Запушь в текущую ветку и дождись зелёного GitHub Actions CI: format:check + audit --prod + build + Vitest + Playwright E2E (12/12 на iPhone 11 WebKit, Android A55 Chromium, Desktop) + автодеплой на https://tanyavanya.ru.
    (Отдельно переключать сервер на новую ветку не нужно — CI деплоит любую ветку arena/** автоматически по SSH.)
 ```
