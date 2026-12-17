@@ -343,10 +343,7 @@ test.describe('Tanya & Vanya PWA — End-to-End', () => {
     await page.goto('/more', { waitUntil: 'domcontentloaded' });
     await expect(page.getByRole('button', { name: /Push-уведомления/i })).toBeVisible();
     await assertNoHorizontalOverflow(page);
-    await page
-      .getByRole('link', { name: /Профиль/i })
-      .first()
-      .click();
+    await page.locator('a[href="/more/profile"]').click();
     await expect(page).toHaveURL(/\/more\/profile$/);
     await expect(page.getByRole('button', { name: /Сменить почту/i })).toBeVisible();
     await expect(page.getByText('Вход по биометрии и код-паролю')).toBeVisible();
