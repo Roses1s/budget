@@ -113,9 +113,25 @@ fi
 ln -sfn "${RELEASE_DIR}/workspace/apps/api" "${RELEASE_DIR}/api"
 chmod -R a+rX "${RELEASE_DIR}"
 
-# Optional pre-deploy DB backup before running migrations (if permitted by sudoers)
-if [[ -x /opt/tanyavanya/backup.sh ]] && sudo -n -u budget /opt/tanyavanya/backup.sh >/dev/null 2>&1; then
-  echo "[remote] Created pre-deploy SQLite backup."
+# Optional pre-deploy DB backup before running migrations (if permitted by sudoers).
+# Note: /opt/tanyavanya/backup.sh is installed by setup.sh (not overwritten by deploy.sh),
+# and older sudoers configs may not grant NOPASSWD for it — warn without failing the deploy
+# when sudo denies permission, but surface output and abort if backup.sh itself fails.
+if [[ -x /opt/tanyavanya/backup.sh ]]; then
+  BACKUP_RC=0
+  BACKUP_OUT="$(LC_ALL=C sudo -n -u budget /opt/tanyavanya/backup.sh 2>&1)" || BACKUP_RC=$?
+  if [[ "$BACKUP_RC" -eq 0 ]]; then
+    echo "[remote] ${BACKUP_OUT:-Created pre-deploy SQLite backup.}"
+  elif grep -qiE '(sudo:.*(password is required|not allowed)|sorry, user .* is not allowed|not in the sudoers)' <<< "$BACKUP_OUT"; then
+    echo "[remote][WARN] Pre-deploy backup skipped: 'deploy' lacks NOPASSWD sudo for /opt/tanyavanya/backup.sh. Update /etc/sudoers.d/deploy-tanyavanya." >&2
+  else
+    echo "[remote][ERROR] Pre-deploy backup failed (exit ${BACKUP_RC}):" >&2
+    printf '%s\n' "$BACKUP_OUT" >&2
+    rm -rf -- "$RELEASE_DIR"
+    exit 1
+  fi
+else
+  echo "[remote][WARN] /opt/tanyavanya/backup.sh is missing or not executable — skipping pre-deploy backup." >&2
 fi
 
 echo "[remote] Switching current symlink -> ${RELEASE_DIR}..."
