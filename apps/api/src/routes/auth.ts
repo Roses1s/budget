@@ -30,6 +30,7 @@ export interface AuthRoutesDeps {
   loginRateLimiter: LoginRateLimiter;
   globalLoginRateLimiter?: LoginRateLimiter;
   profilePasswordRateLimiter?: LoginRateLimiter;
+  userPinRateLimiter?: LoginRateLimiter;
   hub?: RealtimeHub;
   push?: PushService;
   now?: () => number;
@@ -45,7 +46,7 @@ function getPartner(db: AppDb, userId: string) {
 }
 
 export function registerAuthRoutes(app: FastifyInstance, deps: AuthRoutesDeps): void {
-  const { db, env, loginRateLimiter, hub, push } = deps;
+  const { db, env, loginRateLimiter, userPinRateLimiter, hub, push } = deps;
   const now = deps.now ?? (() => Date.now());
   const globalLoginRateLimiter =
     deps.globalLoginRateLimiter ??
@@ -96,17 +97,54 @@ export function registerAuthRoutes(app: FastifyInstance, deps: AuthRoutesDeps): 
       });
     }
 
+    // Atomically reserve attempt slots BEFORE async Argon2id so concurrent bursts cannot bypass limits
+    const ipReservation = loginRateLimiter.consume(ipKey);
+    if (!ipReservation.status.allowed) {
+      reply.header('Retry-After', String(ipReservation.status.retryAfterSeconds));
+      return reply.code(429).send({
+        error: 'Слишком много попыток входа. Попробуйте снова через несколько минут.',
+        retryAfterSeconds: ipReservation.status.retryAfterSeconds,
+      });
+    }
+    const globalReservation = globalLoginRateLimiter.consume('global');
+    if (!globalReservation.status.allowed) {
+      ipReservation.release();
+      reply.header('Retry-After', String(globalReservation.status.retryAfterSeconds));
+      return reply.code(429).send({
+        error: 'Слишком много попыток входа. Попробуйте снова через несколько минут.',
+        retryAfterSeconds: globalReservation.status.retryAfterSeconds,
+      });
+    }
+    const emailReservation = loginRateLimiter.consume(emailKey);
+    if (!emailReservation.status.allowed) {
+      ipReservation.release();
+      globalReservation.release();
+      reply.header('Retry-After', String(emailReservation.status.retryAfterSeconds));
+      return reply.code(429).send({
+        error: 'Слишком много попыток входа. Попробуйте снова через несколько минут.',
+        retryAfterSeconds: emailReservation.status.retryAfterSeconds,
+      });
+    }
+
     const user = db.select().from(users).where(eq(users.email, normalizedEmail)).get();
 
     // Always run Argon2id verification even for unknown emails to prevent timing-based email enumeration
-    const isValid = user
-      ? await verifyPassword(user.passwordHash, input.password)
-      : await verifyPassword(await getDummyPasswordHash(), input.password).then(() => false);
+    let isValid: boolean;
+    try {
+      isValid = user
+        ? await verifyPassword(user.passwordHash, input.password)
+        : await verifyPassword(await getDummyPasswordHash(), input.password).then(() => false);
+    } catch (err) {
+      ipReservation.release();
+      globalReservation.release();
+      emailReservation.release();
+      throw err;
+    }
 
     if (!user || !isValid) {
-      const updatedIp = loginRateLimiter.recordAttempt(ipKey);
-      const updatedEmail = loginRateLimiter.recordAttempt(emailKey);
-      const updatedGlobal = globalLoginRateLimiter.recordAttempt('global');
+      const updatedIp = loginRateLimiter.check(ipKey);
+      const updatedEmail = loginRateLimiter.check(emailKey);
+      const updatedGlobal = globalLoginRateLimiter.check('global');
       const retryAfter = Math.max(
         updatedIp.allowed ? 0 : updatedIp.retryAfterSeconds,
         updatedEmail.allowed ? 0 : updatedEmail.retryAfterSeconds,
@@ -120,6 +158,9 @@ export function registerAuthRoutes(app: FastifyInstance, deps: AuthRoutesDeps): 
 
     loginRateLimiter.reset(ipKey);
     loginRateLimiter.reset(emailKey);
+    // Release only our own slot on the shared global counter without clearing other failed attempts
+    globalReservation.release();
+    userPinRateLimiter?.reset(`pin-user:${user.id}`);
 
     const userAgent =
       typeof request.headers['user-agent'] === 'string' ? request.headers['user-agent'] : '';
@@ -247,9 +288,24 @@ export function registerAuthRoutes(app: FastifyInstance, deps: AuthRoutesDeps): 
 
     const input = changePasswordSchema.parse(request.body);
 
-    const valid = await verifyPassword(request.currentUser.passwordHash, input.currentPassword);
+    const reservation = profilePasswordRateLimiter.consume(limitKey);
+    if (!reservation.status.allowed) {
+      reply.header('Retry-After', String(reservation.status.retryAfterSeconds));
+      return reply.code(429).send({
+        error: 'Слишком много неверных попыток ввода пароля. Попробуйте позже.',
+        retryAfterSeconds: reservation.status.retryAfterSeconds,
+      });
+    }
+
+    let valid: boolean;
+    try {
+      valid = await verifyPassword(request.currentUser.passwordHash, input.currentPassword);
+    } catch (err) {
+      reservation.release();
+      throw err;
+    }
     if (!valid) {
-      const updated = profilePasswordRateLimiter.recordAttempt(limitKey);
+      const updated = profilePasswordRateLimiter.check(limitKey);
       if (!updated.allowed) {
         reply.header('Retry-After', String(updated.retryAfterSeconds));
       }
@@ -293,9 +349,24 @@ export function registerAuthRoutes(app: FastifyInstance, deps: AuthRoutesDeps): 
     const input = changeEmailSchema.parse(request.body);
     const normalizedEmail = input.newEmail.trim().toLowerCase();
 
-    const valid = await verifyPassword(request.currentUser.passwordHash, input.currentPassword);
+    const reservation = profilePasswordRateLimiter.consume(limitKey);
+    if (!reservation.status.allowed) {
+      reply.header('Retry-After', String(reservation.status.retryAfterSeconds));
+      return reply.code(429).send({
+        error: 'Слишком много неверных попыток ввода пароля. Попробуйте позже.',
+        retryAfterSeconds: reservation.status.retryAfterSeconds,
+      });
+    }
+
+    let valid: boolean;
+    try {
+      valid = await verifyPassword(request.currentUser.passwordHash, input.currentPassword);
+    } catch (err) {
+      reservation.release();
+      throw err;
+    }
     if (!valid) {
-      const updated = profilePasswordRateLimiter.recordAttempt(limitKey);
+      const updated = profilePasswordRateLimiter.check(limitKey);
       if (!updated.allowed) {
         reply.header('Retry-After', String(updated.retryAfterSeconds));
       }

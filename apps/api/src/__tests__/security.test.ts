@@ -1,7 +1,10 @@
 import { type MeResponse, type PasskeysResponse } from '@budget/shared';
 import { eq } from 'drizzle-orm';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { buildApp } from '../app.js';
 import { pushSubscriptions, webauthnCredentials } from '../db/schema.js';
+import { loadEnv } from '../env.js';
+import { Argon2BusyError, Argon2ConcurrencyLimiter } from '../lib/crypto.js';
 import { createTestHarness, type TestHarness } from './test-helpers.js';
 
 describe('Security API: 4-digit PIN & WebAuthn Passkeys (v1.21.0)', () => {
@@ -553,5 +556,174 @@ describe('Security API: 4-digit PIN & WebAuthn Passkeys (v1.21.0)', () => {
     });
     expect(globalBlocked.statusCode).toBe(429);
     expect(globalBlocked.headers['retry-after']).toBeDefined();
+  });
+
+  it('prevents concurrent PIN burst bypass, persists attempts across app restarts, and caps cross-session PIN retries', async () => {
+    const setRes = await harness.app.inject({
+      method: 'POST',
+      url: '/api/auth/pin',
+      headers: { cookie: vanyaCookie },
+      payload: { pin: '2580', currentPassword: 'Password123!' },
+    });
+    expect(setRes.statusCode).toBe(200);
+
+    // 1. Concurrent burst of 10 wrong PIN requests in one session: only 1 executes, 9 get 429
+    const burst = await Promise.all(
+      Array.from({ length: 10 }, () =>
+        harness.app.inject({
+          method: 'POST',
+          url: '/api/auth/pin/verify',
+          headers: { cookie: vanyaCookie },
+          payload: { pin: '9999' },
+        }),
+      ),
+    );
+    const invalid = burst.filter((r) => r.statusCode === 401);
+    const throttled = burst.filter((r) => r.statusCode === 429);
+    expect(invalid).toHaveLength(1);
+    expect(throttled).toHaveLength(9);
+    expect(invalid[0]!.json() as { code: string; remainingAttempts: number }).toMatchObject({
+      code: 'INVALID_PIN',
+      remainingAttempts: 4,
+    });
+
+    // 2. Two more failures (total 3/5), then simulate process restart on the same SQLite DB
+    for (let i = 0; i < 2; i++) {
+      const r = await harness.app.inject({
+        method: 'POST',
+        url: '/api/auth/pin/verify',
+        headers: { cookie: vanyaCookie },
+        payload: { pin: '9999' },
+      });
+      expect(r.statusCode).toBe(401);
+    }
+
+    const restartedEnv = loadEnv({
+      NODE_ENV: 'test',
+      DATABASE_PATH: ':memory:',
+      SESSION_TTL_DAYS: '30',
+    });
+    const restartedApp = buildApp({
+      env: restartedEnv,
+      db: harness.dbCtx.db,
+      logger: false,
+      now: () => harness.getTime(),
+    });
+    try {
+      // 4th attempt -> INVALID_PIN with 1 remaining (counter survived restart)
+      const fourth = await restartedApp.inject({
+        method: 'POST',
+        url: '/api/auth/pin/verify',
+        headers: { cookie: vanyaCookie },
+        payload: { pin: '9999' },
+      });
+      expect(fourth.statusCode).toBe(401);
+      expect(fourth.json()).toMatchObject({ code: 'INVALID_PIN', remainingAttempts: 1 });
+
+      // 5th attempt -> PIN_LOCKOUT, session deleted
+      const fifth = await restartedApp.inject({
+        method: 'POST',
+        url: '/api/auth/pin/verify',
+        headers: { cookie: vanyaCookie },
+        payload: { pin: '9999' },
+      });
+      expect(fifth.statusCode).toBe(401);
+      expect(fifth.json()).toMatchObject({ code: 'PIN_LOCKOUT', remainingAttempts: 0 });
+
+      const meAfter = await restartedApp.inject({
+        method: 'GET',
+        url: '/api/auth/me',
+        headers: { cookie: vanyaCookie },
+      });
+      expect(meAfter.statusCode).toBe(401);
+    } finally {
+      await restartedApp.close();
+    }
+
+    // 3. Cross-session PIN cap: 3 stolen sessions of the same user cannot exceed 10 failed attempts / 15 min
+    const s1 = await harness.loginAs('vanya@tanyavanya.ru', 'Password123!', '10.1.0.1');
+    const s2 = await harness.loginAs('vanya@tanyavanya.ru', 'Password123!', '10.1.0.2');
+    const s3 = await harness.loginAs('vanya@tanyavanya.ru', 'Password123!', '10.1.0.3');
+
+    for (const cookie of [s1, s2]) {
+      for (let i = 0; i < 5; i++) {
+        const res = await harness.app.inject({
+          method: 'POST',
+          url: '/api/auth/pin/verify',
+          headers: { cookie },
+          payload: { pin: '0000' },
+        });
+        expect(res.statusCode).toBe(401);
+      }
+    }
+
+    const blockedOnThird = await harness.app.inject({
+      method: 'POST',
+      url: '/api/auth/pin/verify',
+      headers: { cookie: s3 },
+      payload: { pin: '0000' },
+    });
+    expect(blockedOnThird.statusCode).toBe(429);
+    expect(blockedOnThird.headers['retry-after']).toBeDefined();
+
+    // Fresh password login resets the cross-session PIN counter for the legitimate owner
+    const s4 = await harness.loginAs('vanya@tanyavanya.ru', 'Password123!', '10.1.0.4');
+    const okAfterRelogin = await harness.app.inject({
+      method: 'POST',
+      url: '/api/auth/pin/verify',
+      headers: { cookie: s4 },
+      payload: { pin: '2580' },
+    });
+    expect(okAfterRelogin.statusCode).toBe(200);
+  });
+
+  it('prevents concurrent login burst from bypassing 5-attempt rate limit and bounds Argon2id concurrency', async () => {
+    const burst = await Promise.all(
+      Array.from({ length: 8 }, () =>
+        harness.app.inject({
+          method: 'POST',
+          url: '/api/auth/login',
+          remoteAddress: '10.22.33.44',
+          payload: { email: 'vanya@tanyavanya.ru', password: 'WrongPassword!' },
+        }),
+      ),
+    );
+    const rejected = burst.filter((r) => r.statusCode === 401);
+    const rateLimited = burst.filter((r) => r.statusCode === 429);
+    expect(rejected).toHaveLength(5);
+    expect(rateLimited).toHaveLength(3);
+
+    // Bounded Argon2ConcurrencyLimiter: max 2 active + max 2 queued, 5th fails immediately with 429
+    const limiter = new Argon2ConcurrencyLimiter(2, 2);
+    const resolvers: Array<() => void> = [];
+    let maxObservedActive = 0;
+    let currentActive = 0;
+
+    const makeTask = () =>
+      limiter.run(async () => {
+        currentActive += 1;
+        maxObservedActive = Math.max(maxObservedActive, currentActive);
+        await new Promise<void>((resolve) => {
+          resolvers.push(resolve);
+        });
+        currentActive -= 1;
+        return 'ok';
+      });
+
+    const p1 = makeTask();
+    const p2 = makeTask();
+    const p3 = makeTask();
+    const p4 = makeTask();
+    await expect(makeTask()).rejects.toBeInstanceOf(Argon2BusyError);
+    expect(maxObservedActive).toBe(2);
+
+    while (resolvers.length > 0 || currentActive > 0) {
+      const fn = resolvers.shift();
+      if (fn) fn();
+      await Promise.resolve();
+      await Promise.resolve();
+    }
+    expect(await Promise.all([p1, p2, p3, p4])).toEqual(['ok', 'ok', 'ok', 'ok']);
+    expect(maxObservedActive).toBe(2);
   });
 });

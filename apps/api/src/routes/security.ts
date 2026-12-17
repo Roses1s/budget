@@ -21,7 +21,7 @@ import {
   type AuthenticatorTransport,
   type RegistrationResponseJSON,
 } from '@simplewebauthn/server';
-import { and, desc, eq, ne } from 'drizzle-orm';
+import { and, desc, eq, ne, sql } from 'drizzle-orm';
 import { type FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { type AppDb } from '../db/index.js';
@@ -46,6 +46,7 @@ export interface SecurityRoutesDeps {
   loginRateLimiter: LoginRateLimiter;
   globalLoginRateLimiter?: LoginRateLimiter;
   profilePasswordRateLimiter?: LoginRateLimiter;
+  userPinRateLimiter?: LoginRateLimiter;
   hub?: RealtimeHub;
   push?: PushService;
   now?: () => number;
@@ -56,7 +57,6 @@ const CHALLENGE_TTL_MS = 5 * 60 * 1000;
 const MAX_AUTH_CHALLENGES = 100;
 const MAX_LOGIN_CHALLENGES = 100;
 const MAX_PIN_ATTEMPTS = 5;
-const MAX_PIN_TRACKED_SESSIONS = 200;
 
 interface StoredChallenge {
   challenge: string;
@@ -203,10 +203,19 @@ export function registerSecurityRoutes(app: FastifyInstance, deps: SecurityRoute
     now,
   });
 
+  const userPinRateLimiter =
+    deps.userPinRateLimiter ??
+    new LoginRateLimiter({
+      maxAttempts: 10,
+      windowMs: 15 * 60 * 1000, // 10 failed PIN checks per 15 min across all sessions of a user
+      now,
+    });
+
   // Separate one-time challenge stores so unauthenticated login floods can never evict authenticated challenges
   const authChallenges = new Map<string, StoredChallenge>();
   const loginChallenges = new Map<string, StoredChallenge>();
-  const pinFailedAttempts = new Map<string, number>();
+  // Serialize concurrent PIN verifications per session so bursts cannot race past MAX_PIN_ATTEMPTS
+  const inFlightPinSessions = new Set<string>();
 
   function getChallengeMap(kind: StoredChallenge['kind']): {
     store: Map<string, StoredChallenge>;
@@ -278,21 +287,37 @@ export function registerSecurityRoutes(app: FastifyInstance, deps: SecurityRoute
     reply: { header: (name: string, value: string) => unknown },
   ): Promise<void> {
     const rateKey = `profile-auth:${userId}`;
-    const rateStatus = passwordCheckLimiter.check(rateKey);
-    if (!rateStatus.allowed) {
-      reply.header('Retry-After', String(rateStatus.retryAfterSeconds));
+    const reservation = passwordCheckLimiter.consume(rateKey);
+    if (!reservation.status.allowed) {
+      reply.header('Retry-After', String(reservation.status.retryAfterSeconds));
       throw new HttpError(429, 'Слишком много попыток проверки пароля. Подождите 15 минут.');
     }
 
-    const ok = await verifyPassword(passwordHash, currentPassword);
+    let ok: boolean;
+    try {
+      ok = await verifyPassword(passwordHash, currentPassword);
+    } catch (err) {
+      reservation.release();
+      throw err;
+    }
     if (!ok) {
-      const updated = passwordCheckLimiter.recordAttempt(rateKey);
+      const updated = passwordCheckLimiter.check(rateKey);
       if (!updated.allowed) {
         reply.header('Retry-After', String(updated.retryAfterSeconds));
       }
       throw new HttpError(401, 'Текущий пароль указан неверно');
     }
     passwordCheckLimiter.reset(rateKey);
+  }
+
+  function revokeSessionForPinLockout(
+    sessionId: string,
+    reply: Parameters<typeof clearSessionCookie>[0],
+  ): void {
+    push?.deleteSubscriptionsForSession(sessionId);
+    db.delete(sessions).where(eq(sessions.id, sessionId)).run();
+    hub?.disconnectSession(sessionId);
+    clearSessionCookie(reply, env);
   }
 
   // ==================== 4-DIGIT PIN CODE ====================
@@ -308,12 +333,18 @@ export function registerSecurityRoutes(app: FastifyInstance, deps: SecurityRoute
 
     const pinHash = await hashPassword(input.pin);
     const ts = now();
-    db.update(users)
-      .set({ pinHash, updatedAt: ts })
-      .where(eq(users.id, request.currentUser.id))
-      .run();
+    db.transaction((tx) => {
+      tx.update(users)
+        .set({ pinHash, updatedAt: ts })
+        .where(eq(users.id, request.currentUser.id))
+        .run();
+      tx.update(sessions)
+        .set({ pinFailedAttempts: 0 })
+        .where(eq(sessions.userId, request.currentUser.id))
+        .run();
+    });
 
-    pinFailedAttempts.delete(request.sessionId);
+    userPinRateLimiter.reset(`pin-user:${request.currentUser.id}`);
 
     const updated = db.select().from(users).where(eq(users.id, request.currentUser.id)).get()!;
     return { user: toUserDto(updated, getUserPasskeyCount(db, updated.id)) };
@@ -329,12 +360,18 @@ export function registerSecurityRoutes(app: FastifyInstance, deps: SecurityRoute
     );
 
     const ts = now();
-    db.update(users)
-      .set({ pinHash: null, updatedAt: ts })
-      .where(eq(users.id, request.currentUser.id))
-      .run();
+    db.transaction((tx) => {
+      tx.update(users)
+        .set({ pinHash: null, updatedAt: ts })
+        .where(eq(users.id, request.currentUser.id))
+        .run();
+      tx.update(sessions)
+        .set({ pinFailedAttempts: 0 })
+        .where(eq(sessions.userId, request.currentUser.id))
+        .run();
+    });
 
-    pinFailedAttempts.delete(request.sessionId);
+    userPinRateLimiter.reset(`pin-user:${request.currentUser.id}`);
 
     const updated = db.select().from(users).where(eq(users.id, request.currentUser.id)).get()!;
     return { user: toUserDto(updated, getUserPasskeyCount(db, updated.id)) };
@@ -347,20 +384,41 @@ export function registerSecurityRoutes(app: FastifyInstance, deps: SecurityRoute
       throw new HttpError(400, 'Код-пароль не установлен');
     }
 
-    const ok = await verifyPassword(user.pinHash, input.pin);
-    if (ok) {
-      pinFailedAttempts.delete(request.sessionId);
-      return { ok: true as const };
+    if (inFlightPinSessions.has(request.sessionId)) {
+      reply.header('Retry-After', '1');
+      return reply.code(429).send({
+        error: 'Проверка код-пароля уже выполняется. Подождите секунду.',
+        retryAfterSeconds: 1,
+      });
     }
 
-    const attempts = (pinFailedAttempts.get(request.sessionId) ?? 0) + 1;
-    if (attempts >= MAX_PIN_ATTEMPTS) {
-      // Security lockout: invalidate current session, revoke push subscription, and close WebSocket
-      pinFailedAttempts.delete(request.sessionId);
-      push?.deleteSubscriptionsForSession(request.sessionId);
-      db.delete(sessions).where(eq(sessions.id, request.sessionId)).run();
-      hub?.disconnectSession(request.sessionId);
+    const userPinKey = `pin-user:${user.id}`;
+    const userPinReservation = userPinRateLimiter.consume(userPinKey);
+    if (!userPinReservation.status.allowed) {
+      reply.header('Retry-After', String(userPinReservation.status.retryAfterSeconds));
+      return reply.code(429).send({
+        error: 'Слишком много неверных попыток код-пароля. Войдите по паролю или попробуйте позже.',
+        retryAfterSeconds: userPinReservation.status.retryAfterSeconds,
+      });
+    }
+
+    // Atomically increment persisted attempt counter BEFORE async Argon2id (fail-closed on crash/restart)
+    const incremented = db
+      .update(sessions)
+      .set({ pinFailedAttempts: sql`${sessions.pinFailedAttempts} + 1` })
+      .where(eq(sessions.id, request.sessionId))
+      .returning({ pinFailedAttempts: sessions.pinFailedAttempts })
+      .get();
+
+    if (!incremented) {
+      userPinReservation.release();
       clearSessionCookie(reply, env);
+      throw new HttpError(401, 'Сессия истекла, войдите снова');
+    }
+
+    const attempts = incremented.pinFailedAttempts;
+    if (attempts > MAX_PIN_ATTEMPTS) {
+      revokeSessionForPinLockout(request.sessionId, reply);
       return reply.code(401).send({
         error: 'Слишком много неверных попыток. Войдите по паролю или биометрии.',
         code: 'PIN_LOCKOUT',
@@ -368,12 +426,44 @@ export function registerSecurityRoutes(app: FastifyInstance, deps: SecurityRoute
       });
     }
 
-    pinFailedAttempts.delete(request.sessionId);
-    pinFailedAttempts.set(request.sessionId, attempts);
-    while (pinFailedAttempts.size > MAX_PIN_TRACKED_SESSIONS) {
-      const oldest = pinFailedAttempts.keys().next().value;
-      if (oldest === undefined) break;
-      pinFailedAttempts.delete(oldest);
+    inFlightPinSessions.add(request.sessionId);
+    let ok: boolean;
+    try {
+      ok = await verifyPassword(user.pinHash, input.pin);
+    } catch (err) {
+      userPinReservation.release();
+      db.update(sessions)
+        .set({ pinFailedAttempts: sql`MAX(0, ${sessions.pinFailedAttempts} - 1)` })
+        .where(eq(sessions.id, request.sessionId))
+        .run();
+      throw err;
+    } finally {
+      inFlightPinSessions.delete(request.sessionId);
+    }
+
+    if (ok) {
+      const resetRes = db
+        .update(sessions)
+        .set({ pinFailedAttempts: 0 })
+        .where(eq(sessions.id, request.sessionId))
+        .run();
+      if (resetRes.changes === 0) {
+        userPinReservation.release();
+        clearSessionCookie(reply, env);
+        throw new HttpError(401, 'Сессия истекла, войдите снова');
+      }
+      userPinRateLimiter.reset(userPinKey);
+      return { ok: true as const };
+    }
+
+    if (attempts >= MAX_PIN_ATTEMPTS) {
+      // Security lockout: invalidate current session, revoke push subscription, and close WebSocket
+      revokeSessionForPinLockout(request.sessionId, reply);
+      return reply.code(401).send({
+        error: 'Слишком много неверных попыток. Войдите по паролю или биометрии.',
+        code: 'PIN_LOCKOUT',
+        remainingAttempts: 0,
+      });
     }
 
     const remainingAttempts = MAX_PIN_ATTEMPTS - attempts;
@@ -662,6 +752,7 @@ export function registerSecurityRoutes(app: FastifyInstance, deps: SecurityRoute
       .run();
 
     loginRateLimiter.reset(ipKey);
+    userPinRateLimiter.reset(`pin-user:${user.id}`);
 
     const userAgent =
       typeof request.headers['user-agent'] === 'string' ? request.headers['user-agent'] : '';
@@ -775,7 +866,11 @@ export function registerSecurityRoutes(app: FastifyInstance, deps: SecurityRoute
         .run();
 
       // Unlocking via biometrics also clears any prior PIN/unlock attempt counters for this session
-      pinFailedAttempts.delete(request.sessionId);
+      db.update(sessions)
+        .set({ pinFailedAttempts: 0 })
+        .where(eq(sessions.id, request.sessionId))
+        .run();
+      userPinRateLimiter.reset(`pin-user:${user.id}`);
       passkeyUnlockLimiter.reset(unlockRateKey);
 
       return { ok: true as const };

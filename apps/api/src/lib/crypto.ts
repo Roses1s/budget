@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import { hash, verify } from '@node-rs/argon2';
+import { HttpError } from './errors.js';
 
 // OWASP-aligned Argon2id (algorithm = 2) parameters tuned for a 2 GB RAM VPS
 const ARGON2_OPTIONS = {
@@ -9,6 +10,55 @@ const ARGON2_OPTIONS = {
   parallelism: 1,
 };
 
+// Cap simultaneous Argon2id allocations (~76 MiB peak RAM) under systemd MemoryMax=600M,
+// while allowing a tiny FIFO queue so concurrent partner/E2E logins do not spuriously get 429.
+export const MAX_CONCURRENT_ARGON2 = 4;
+export const MAX_QUEUED_ARGON2 = 4;
+
+export class Argon2BusyError extends HttpError {
+  constructor() {
+    super(429, 'Сервер занят проверкой доступа. Попробуйте через пару секунд.', 2);
+    this.name = 'Argon2BusyError';
+  }
+}
+
+/**
+ * Bounded semaphore with a small bounded queue to prevent memory-hard Argon2id OOM floods.
+ */
+export class Argon2ConcurrencyLimiter {
+  private active = 0;
+  private readonly queue: Array<() => void> = [];
+
+  constructor(
+    private readonly maxConcurrent: number,
+    private readonly maxQueued: number,
+  ) {}
+
+  async run<T>(task: () => Promise<T>): Promise<T> {
+    if (this.active >= this.maxConcurrent) {
+      if (this.queue.length >= this.maxQueued) {
+        throw new Argon2BusyError();
+      }
+      await new Promise<void>((resolve) => {
+        this.queue.push(resolve);
+      });
+    }
+
+    this.active += 1;
+    try {
+      return await task();
+    } finally {
+      this.active -= 1;
+      const next = this.queue.shift();
+      if (next) {
+        next();
+      }
+    }
+  }
+}
+
+const argon2Limiter = new Argon2ConcurrencyLimiter(MAX_CONCURRENT_ARGON2, MAX_QUEUED_ARGON2);
+
 let dummyHashPromise: Promise<string> | null = null;
 
 /**
@@ -17,21 +67,28 @@ let dummyHashPromise: Promise<string> | null = null;
  */
 export function getDummyPasswordHash(): Promise<string> {
   if (!dummyHashPromise) {
-    dummyHashPromise = hash('dummy-timing-guard-password', ARGON2_OPTIONS);
+    dummyHashPromise = argon2Limiter
+      .run(() => hash('dummy-timing-guard-password', ARGON2_OPTIONS))
+      .catch((err) => {
+        dummyHashPromise = null;
+        throw err;
+      });
   }
   return dummyHashPromise;
 }
 
 export async function hashPassword(password: string): Promise<string> {
-  return hash(password, ARGON2_OPTIONS);
+  return argon2Limiter.run(() => hash(password, ARGON2_OPTIONS));
 }
 
 export async function verifyPassword(passwordHash: string, password: string): Promise<boolean> {
-  try {
-    return await verify(passwordHash, password);
-  } catch {
-    return false;
-  }
+  return argon2Limiter.run(async () => {
+    try {
+      return await verify(passwordHash, password);
+    } catch {
+      return false;
+    }
+  });
 }
 
 export function generateId(prefix: string): string {

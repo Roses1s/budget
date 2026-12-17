@@ -95,6 +95,12 @@ export function buildApp({
     now,
   });
 
+  const userPinRateLimiter = new LoginRateLimiter({
+    maxAttempts: 10,
+    windowMs: 15 * 60 * 1000, // 10 failed PIN checks per 15 min across all sessions of a user
+    now,
+  });
+
   const hub = new RealtimeHub(db, env, now);
   hub.attach(app);
 
@@ -107,7 +113,7 @@ export function buildApp({
   app.get('/api/health', async () => {
     return {
       status: 'ok',
-      version: '1.21.1',
+      version: '1.21.2',
       stage: 'mvp',
       time: new Date().toISOString(),
     };
@@ -119,6 +125,7 @@ export function buildApp({
     loginRateLimiter: limiter,
     globalLoginRateLimiter,
     profilePasswordRateLimiter,
+    userPinRateLimiter,
     hub,
     push,
     now,
@@ -129,6 +136,7 @@ export function buildApp({
     loginRateLimiter: limiter,
     globalLoginRateLimiter,
     profilePasswordRateLimiter,
+    userPinRateLimiter,
     hub,
     push,
     now,
@@ -198,6 +206,13 @@ export function buildApp({
     }
 
     if (error instanceof HttpError) {
+      if (error.retryAfterSeconds !== undefined) {
+        reply.header('Retry-After', String(error.retryAfterSeconds));
+        return reply.code(error.statusCode).send({
+          error: error.message,
+          retryAfterSeconds: error.retryAfterSeconds,
+        });
+      }
       return reply.code(error.statusCode).send({
         error: error.message,
       });
