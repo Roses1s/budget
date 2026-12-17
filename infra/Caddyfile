@@ -1,4 +1,9 @@
 www.tanyavanya.ru {
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		X-Robots-Tag "noindex, nofollow"
+		-Server
+	}
 	redir https://tanyavanya.ru{uri} 301
 }
 
