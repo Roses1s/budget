@@ -2,13 +2,13 @@
 
 ## Сейчас
 
-- **Статус:** стабильный релиз в продакшене (`v1.21.4`, `/api/health` → `{"status":"ok","version":"1.21.4","stage":"mvp"}`).
+- **Статус:** стабильный релиз в продакшене (`v1.21.5`, `/api/health` → `{"status":"ok","version":"1.21.5","stage":"mvp"}`).
 - **Актуальная рабочая ветка:** `arena/0e8131d0-budget` (в `main` ничего не вливается; автодеплой работает с любой ветки `arena/**`).
 - **Домен:** `https://tanyavanya.ru` (оба пользователя созданы, приложение проверено и работает на Samsung Galaxy A55 и iPhone 11; закрыто от поисковиков и ИИ-ботов через `robots.txt` + `X-Robots-Tag` + `404` на сканеры в Caddy).
 - **Последняя проверенная сборка:**
-  - Начальный JS-бандл: **153,35 КБ gzip** (`index` 58,15 + `react` 80,77 + `query` 14,43; `<= 200 КБ` лимит; `zod` полностью исключён из клиентского бандла), CSS: **10,75 КБ gzip** (+ ленивый `UnoDeluxeGame` CSS **1,03 КБ gzip**), Service Worker (`sw.js`): **6,16 КБ gzip** (precache 66 файлов, 1522,74 KiB).
-  - Ленивые чанки: `AnalyticsPage` (Chart.js + мини-Wrapped) **65,16 КБ**, `UnoDeluxeGame` («УНО») **26,23 КБ**, `TogetherPage` (включая «Идеи для свиданий», свайпы и 47 пресетов) **23,12 КБ**, `BattleshipGame` **19,63 КБ**, `QuizGame` **13,82 КБ**, `BudgetPage` (Лимиты + Регулярные + Челленджи + Покупки) **13,26 КБ**, `MorePage` **7,98 КБ**, `ProfileSecurityPage` **7,63 КБ**, `GoalsPage` **5,94 КБ**, `GomokuGame` **5,81 КБ**, `FaqPage` **5,37 КБ**, `GamesLobby` **3,49 КБ**, `AccountsPage` **3,07 КБ**, `CategoriesPage` **2,60 КБ**, `GamesPage` **0,61 КБ** gzip.
-  - Автотесты: **115/115 Vitest** (`@budget/shared` 32, `@budget/web` 19, `@budget/api` 64) + **6/6 Playwright E2E** (`iphone-11` WebKit `414×896`, `android-a55` Chromium `412×915` + `360/390/414 px`, `desktop` Chromium `1280×720`) + **0 уязвимостей** в `pnpm audit --prod`.
+  - Начальный JS-бандл: **153,50 КБ gzip** (`index` 58,30 + `react` 80,77 + `query` 14,43; `<= 200 КБ` лимит; `zod` полностью исключён из клиентского бандла), CSS: **10,75 КБ gzip** (+ ленивый `UnoDeluxeGame` CSS **1,03 КБ gzip**), Service Worker (`sw.js`): **6,16 КБ gzip** (precache 66 файлов, 1525,47 KiB).
+  - Ленивые чанки: `AnalyticsPage` (Chart.js + мини-Wrapped) **65,16 КБ**, `UnoDeluxeGame` («УНО») **26,44 КБ**, `TogetherPage` (включая «Идеи для свиданий», свайпы и 47 пресетов) **23,12 КБ**, `BattleshipGame` **19,71 КБ**, `QuizGame` **13,84 КБ**, `BudgetPage` (Лимиты + Регулярные + Челленджи + Покупки) **13,28 КБ**, `MorePage` **7,98 КБ**, `ProfileSecurityPage` **7,64 КБ**, `GoalsPage` **5,95 КБ**, `GomokuGame` **5,83 КБ**, `FaqPage` **5,38 КБ**, `GamesLobby` **3,50 КБ**, `AccountsPage` **3,07 КБ**, `CategoriesPage` **2,60 КБ**, `GamesPage` **0,61 КБ** gzip.
+  - Автотесты: **122/122 Vitest** (`@budget/shared` 32, `@budget/web` 22, `@budget/api` 68) + **6/6 Playwright E2E** (`iphone-11` WebKit `414×896`, `android-a55` Chromium `412×915` + `360/390/414 px`, `desktop` Chromium `1280×720`) + **0 уязвимостей** в `pnpm audit --prod`.
 
 ### Реализованные модули
 

@@ -1,6 +1,27 @@
 # История версий
 
-## `v1.21.4` (актуальный релиз) — Рефакторинг, Батч 3 (P1: оптимизация клиентского бандла)
+## `v1.21.5` (актуальный релиз) — Рефакторинг, Батч 4 (P1: логика API, SQL, синхронизация и кэш)
+
+- **Исправление 2 багов бота «УНО» (`apps/api/src/routes/uno.ts`, `executeBotTurns`):**
+  - При доборе и мгновенной игре карты (`canPlayDrawn`) в `chooseUnoBotDecision` теперь передаётся полная рука бота `state.p2Hand` вместо `[drawnCard]` — после добора `wild`/`wild4` бот выбирает цвет с учётом оставшихся карт, а не случайно.
+  - Если серия ходов бота (например, длинная цепочка `Skip`/`Reverse` в 1v1) достигает предохранителя `safety = 14`, добавлен явный `pass`-шаг и возврат хода игроку (`turn = 'p1'`), чтобы партия никогда не зависала.
+- **Регулярные платежи, архив и защита от двойного списания (`packages/shared/src/schemas/recurring.ts`, `apps/api/src/routes/recurring.ts`, `RecurringSection.tsx`, `OverviewPage.tsx`):**
+  - `validateAccountAndCategory` теперь проверяет `cat.isArchived` (нельзя создать платёж или переключить его на архивную категорию/счёт), но в `PATCH` разрешает редактировать и ставить на паузу (`isActive: false`) уже существующий платёж с заархивированным счётом или категорией; при попытке реактивировать (`isActive: true`) такой платёж возвращается `400`.
+  - `POST /api/recurring/:id/pay` перенесён целиком в `db.transaction` (чтение платежа, проверка архивного счёта и категории, создание операции, обновление баланса и `nextDueDate`). Добавлена двухуровневая защита от двойного тапа и гонки между двумя устройствами: 10-секундное окно дедупликации по `lastPaidAt` (`409`) и опциональное поле `expectedNextDueDate` (`409` при устаревшей дате; передаётся с `RecurringSection` и `OverviewPage`).
+- **Бюджеты, цели, шаблоны, голосование и оптимизация запросов:**
+  - `budgets.ts`: `POST /api/budgets/copy-previous` и флаг `hasPreviousBudgets` в `GET /api/budgets` пропускают архивные (и нерасходные) категории.
+  - `goals.ts`: `GET /api/goals` фильтрует `loadGoalContributions` по списку возвращённых `goalIds` (`inArray`, с ранним выходом при пустом списке); `DELETE /api/goals/:goalId/contributions/:contributionId` теперь запрещает изменять архивную цель (`400`), как и `POST`.
+  - `transactions.ts`: `GET /api/transactions/quick-templates` вычисляет 90-дневную границу через `currentMoscowDate` (`Europe/Moscow`) вместо UTC `toISOString().slice(0, 10)`.
+  - `finance-plus.ts`: `POST /api/purchases/:id/vote` обёрнут целиком в `db.transaction` (исключена гонка между голосом и автопереключением статуса `discussing` ↔ `approved`).
+  - `analytics.ts`: 3 перекрывающихся SQL-запроса по `transactions` (текущий месяц, прошлый месяц, 6-месячная динамика) объединены в 1 запрос динамики, из которого выводятся `monthIncome`/`monthExpense` и `prevMonthIncome`/`prevMonthExpense`.
+  - `games-attention.ts`: `GET /api/games/overview` запрашивает только 5 колонок (`gameId`, `player1Id`, `winnerRole`, `finishedAt`, `updatedAt`) без загрузки тяжёлого `stateJson` для всех завершённых партий; в обоих эндпоинтах из `users` выбираются только `{ id, name }`.
+- **WebSocket-инвалидации, `onlyUserId`, кэш TanStack Query и единый поллинг игр:**
+  - Сервер: в `transactions.ts` (`POST`/`PATCH`/`DELETE`) и `recurring.ts` (`/pay`) добавлен `'challenges'` для общих счетов; в `accounts.ts` `PATCH` добавлен `'recurring'`; в `categories.ts` `PATCH` добавлены `'challenges'`, `'purchases'`, `'recurring'`; в `auth.ts` приватные правки профиля (`theme`/`hapticsEnabled`) и `POST /api/profile/email` отправляются строго с `onlyUserId`, а смена `name`/`avatarColor` дополнительно инвалидирует `together`, `games`, `analytics`, `purchases`, `recurring`; в `gomoku.ts` и `uno.ts` добавлен `onlyUserId` для бот-матчей; в `uno.ts` (`play`/`draw`/`pass`/`surrender`) и `battleship.ts` (`shot`/`surrender`) добавлен `'analytics'` при завершении матча.
+  - Клиент: обновлены `onSuccess`/`onError` инвалидации в `useBudgetData.ts` (`updateAccount`, `updateCategory`, `deleteCategory`, `payRecurring`), `useAuth.ts` (`updateProfile` — без лишних refetch при смене темы/вибрации), `battleship/hooks.ts`, `uno-deluxe/hooks.ts`, `GomokuGame.tsx` и `QuizGame.tsx` (`['games', 'overview']`, `['analytics']`, обновление старого матча после реванша).
+  - Добавлен единый хук `apps/web/src/games/shared/useGamePolling.ts` (и чистая функция `resolveGamePollInterval`), подключённый во всех 4 играх (включая «УНО», где раньше fallback-поллинга не было): частый поллинг (3,5–5 с) при отключённом WebSocket и щадящий (8–10 с) при подключённом WS только в ожидании хода партнёра.
+- **Тесты:** добавлены 3 unit-теста `useGamePolling.test.ts` и 4 API-теста (2 бага бота УНО + `onlyUserId`/`analytics`; `recurring` архив + double-tap + `challenges`; `budgets`/`goals` архив; `quick-templates` МСК + `analytics` 3→1 + `purchases/vote` + `games/overview` без `stateJson` + WS-скоупинг профиля/транзакций/гомоку) — итого **122/122 Vitest**.
+
+## `v1.21.4` — Рефакторинг, Батч 3 (P1: оптимизация клиентского бандла)
 
 - **Исключение `zod` из клиентской сборки (`packages/shared`):**
   - В 9 модулях, экспортирующих одновременно Zod-схемы и чистые константы/хелперы/движки для веба, чистый код вынесен в отдельные файлы без импорта `zod` (с сохранением всех прежних реэкспортов `export *` для обратной совместимости): `theme-constants.ts`, `schemas/{recurring,finance-plus,together}-helpers.ts`, `games/{overview-constants,quiz-helpers,battleship-engine,gomoku-engine,uno-engine}.ts`.
