@@ -1,8 +1,11 @@
+import { type GameSlug } from '@budget/shared';
 import { Check, Gift, RotateCcw, Trophy, X } from 'lucide-react';
 import { useEffect } from 'react';
 import { Link } from 'react-router-dom';
 import { useHistoryDismiss } from '../../hooks/useHistoryDismiss';
 import { triggerHaptic } from '../../lib/haptics';
+import { HeadToHeadBadge } from './HeadToHeadBadge';
+import { VictoryConfetti } from './VictoryConfetti';
 
 interface GameSummaryModalProps {
   open: boolean;
@@ -10,6 +13,8 @@ interface GameSummaryModalProps {
   outcome: 'win' | 'lose' | 'draw';
   title: string;
   subtitle: string;
+  gameSlug?: GameSlug;
+  isPvp?: boolean;
   metrics?: Array<{ label: string; value: string }>;
   wager?: string | null;
   wagerCouponId?: string | null;
@@ -28,6 +33,8 @@ export function GameSummaryModal({
   outcome,
   title,
   subtitle,
+  gameSlug,
+  isPvp = false,
   metrics = [],
   wager,
   wagerCouponId,
@@ -68,8 +75,9 @@ export function GameSummaryModal({
       }}
       className="animate-fade-in fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-4 backdrop-blur-[2px]"
     >
-      <div className="w-full max-w-sm rounded-3xl border border-border bg-surface p-5 shadow-xl">
-        <div className="flex items-start justify-between gap-3">
+      <div className="relative w-full max-w-sm rounded-3xl border border-border bg-surface p-5 shadow-xl">
+        {outcome === 'win' ? <VictoryConfetti /> : null}
+        <div className="relative flex items-start justify-between gap-3">
           <div className="flex items-center gap-3">
             <span
               className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl ${toneClass}`}
@@ -90,6 +98,12 @@ export function GameSummaryModal({
             <X className="h-4 w-4" />
           </button>
         </div>
+
+        {isPvp && gameSlug ? (
+          <div className="mt-3 flex justify-center">
+            <HeadToHeadBadge gameSlug={gameSlug} enabled={open} />
+          </div>
+        ) : null}
 
         {metrics.length > 0 ? (
           <div className="mt-4 grid grid-cols-2 gap-2">

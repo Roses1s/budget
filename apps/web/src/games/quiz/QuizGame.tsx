@@ -426,6 +426,7 @@ export default function QuizGame() {
                   partnerName={
                     activeMatch.role === 'author' ? activeMatch.guesserName : activeMatch.authorName
                   }
+                  matchKey={`quiz:${activeMatch.id}`}
                 />
                 <button
                   type="button"
@@ -922,6 +923,8 @@ export default function QuizGame() {
         <GameSummaryModal
           open={summaryOpen}
           onClose={() => setSummaryOpen(false)}
+          gameSlug="quiz"
+          isPvp
           outcome={
             activeMatch.mode === 'sync'
               ? (activeMatch.percent ?? 0) >= 60

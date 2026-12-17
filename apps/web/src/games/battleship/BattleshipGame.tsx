@@ -41,6 +41,9 @@ import { useNavigate, useSearchParams } from 'react-router-dom';
 import { ConfirmDialog } from '../../components/ConfirmDialog';
 import { triggerHaptic } from '../../lib/haptics';
 import { useRealtimeStore } from '../../store/realtime';
+import { CleanupBotMatchesButton } from '../shared/CleanupBotMatchesButton';
+import { formatMovesCount } from '../shared/format';
+import { GameReactionBar } from '../shared/GameReactionBar';
 import { PartnerOnlineBadge } from '../shared/PartnerOnlineBadge';
 import { BattleshipBoard } from './BattleshipBoard';
 import { BattleshipSetup } from './BattleshipSetup';
@@ -509,7 +512,10 @@ export function BattleshipGame() {
             {match &&
             match.mode === 'pvp' &&
             (match.status === 'setup' || match.status === 'playing') ? (
-              <PartnerOnlineBadge partnerName={match.opponentName} />
+              <PartnerOnlineBadge
+                partnerName={match.opponentName}
+                matchKey={`battleship:${match.id}`}
+              />
             ) : null}
             {match && (match.status === 'setup' || match.status === 'playing') ? (
               <button
@@ -636,7 +642,7 @@ export function BattleshipGame() {
                     </div>
                     <div className="text-xs text-text-secondary">
                       {match.didIWin
-                        ? `Вы победили (${match.opponentName}) за ${match.moveCount} ходов`
+                        ? `Вы победили (${match.opponentName}) за ${formatMovesCount(match.moveCount)}`
                         : `${match.opponentName} победил · на поле соперника открыт весь флот`}
                     </div>
                   </div>
@@ -1072,19 +1078,12 @@ export function BattleshipGame() {
             {match.mode === 'pvp' && (match.status === 'playing' || match.status === 'finished') ? (
               <div className="rounded-2xl border border-border bg-surface p-3">
                 <div className="mb-2 text-xs font-medium text-text-muted">Быстрые фразы</div>
-                <div className="flex flex-wrap gap-2">
-                  {BATTLESHIP_QUICK_PHRASES.map((phrase) => (
-                    <button
-                      key={phrase}
-                      type="button"
-                      disabled={reactionMut.isPending}
-                      onClick={() => handleSendReaction(phrase)}
-                      className="no-select inline-flex h-9 items-center rounded-full border border-border bg-bg px-3 text-xs font-medium text-text transition-colors hover:border-accent hover:bg-accent-soft hover:text-accent active:scale-95 disabled:opacity-50"
-                    >
-                      {phrase}
-                    </button>
-                  ))}
-                </div>
+                <GameReactionBar
+                  phrases={BATTLESHIP_QUICK_PHRASES}
+                  lastReaction={null}
+                  pending={reactionMut.isPending}
+                  onSend={(text) => handleSendReaction(text)}
+                />
               </div>
             ) : null}
           </div>
@@ -1198,9 +1197,15 @@ export function BattleshipGame() {
       {/* Active matches */}
       {data && data.activeMatches.length > 0 ? (
         <section className="space-y-2.5">
-          <h2 className="text-xs font-semibold uppercase tracking-wide text-text-muted">
-            Активные матчи
-          </h2>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h2 className="text-xs font-semibold uppercase tracking-wide text-text-muted">
+              Активные матчи
+            </h2>
+            <CleanupBotMatchesButton
+              gameSlug="battleship"
+              count={data.activeMatches.filter((m) => m.mode !== 'pvp').length}
+            />
+          </div>
           <div className="space-y-2">
             {data.activeMatches.map((m) => (
               <button
@@ -1474,7 +1479,7 @@ export function BattleshipGame() {
                     ) : null}
                   </div>
                   <div className="text-xs text-text-muted tabular-nums">
-                    {MODE_LABELS[m.mode]} · {m.moveCount} ходов
+                    {MODE_LABELS[m.mode]} · {formatMovesCount(m.moveCount)}
                   </div>
                 </div>
                 <span

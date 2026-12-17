@@ -14,6 +14,8 @@ import {
 import { useEffect } from 'react';
 import { useHistoryDismiss } from '../../hooks/useHistoryDismiss';
 import { triggerHaptic } from '../../lib/haptics';
+import { HeadToHeadBadge } from '../shared/HeadToHeadBadge';
+import { VictoryConfetti } from '../shared/VictoryConfetti';
 
 interface BattleshipSummaryModalProps {
   open: boolean;
@@ -75,6 +77,7 @@ export function BattleshipSummaryModal({
       className="animate-fade-in fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-4 backdrop-blur-[2px]"
     >
       <div className="animate-pop-in relative max-h-[90dvh] w-full max-w-md overflow-y-auto rounded-2xl border border-border bg-surface-elevated p-5 shadow-2xl">
+        {won ? <VictoryConfetti /> : null}
         {/* Close X */}
         <button
           type="button"
@@ -103,6 +106,11 @@ export function BattleshipSummaryModal({
               : `${match.opponentName} оказался точнее в этой партии`}
             {match.rules === 'salvo' ? ' · Залп' : ''}
           </p>
+          {match.mode === 'pvp' ? (
+            <div className="mt-2.5 flex justify-center">
+              <HeadToHeadBadge gameSlug="battleship" enabled={open} />
+            </div>
+          ) : null}
         </div>
 
         {/* Wager ("Партия на желание") */}

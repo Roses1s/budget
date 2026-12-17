@@ -13,6 +13,7 @@ import {
 import { useState } from 'react';
 import { triggerHaptic } from '../../lib/haptics';
 import { GameWagerPicker } from '../shared/GameWagerPicker';
+import { CleanupBotMatchesButton } from '../shared/CleanupBotMatchesButton';
 import { useCreateUnoDeluxeMatchMutation } from './hooks';
 import { UnoDeluxeRulesModal } from './UnoDeluxeRulesModal';
 
@@ -117,8 +118,14 @@ export function UnoDeluxeLobby({
       {/* Active matches */}
       {activeMatches.length > 0 ? (
         <section className="space-y-2 rounded-2xl border border-accent/35 bg-accent-soft/30 p-3.5">
-          <div className="text-xs font-semibold text-text">
-            Активные партии ({activeMatches.length})
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="text-xs font-semibold text-text">
+              Активные партии ({activeMatches.length})
+            </div>
+            <CleanupBotMatchesButton
+              gameSlug="uno-deluxe"
+              count={activeMatches.filter((m) => m.mode !== 'pvp').length}
+            />
           </div>
           <div className="space-y-2">
             {activeMatches.map((m) => (

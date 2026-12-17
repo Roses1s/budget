@@ -7,6 +7,7 @@ import {
   canPlayUnoCombo,
   formatUnoCardLabel,
   formatUnoComboLabel,
+  GAME_REACTION_MAX_LENGTH,
   UNO_COLOR_LABELS,
   UNO_QUICK_PHRASES,
   type UnoCard,
@@ -45,6 +46,7 @@ import './uno-deluxe.css';
 import { triggerHaptic } from '../../lib/haptics';
 import { isStandalonePwa } from '../../lib/pwaInstall';
 import { useRealtimeStore } from '../../store/realtime';
+import { formatMovesCount } from '../shared/format';
 import { GameSummaryModal } from '../shared/GameSummaryModal';
 import {
   useCallUnoDeluxeMutation,
@@ -105,6 +107,7 @@ export function UnoDeluxeGame() {
   const matchId = searchParams.get('match');
   const { data: meData } = useMeQuery();
   const partnerOnline = useRealtimeStore((s) => s.partnerOnline);
+  const partnerMatchKey = useRealtimeStore((s) => s.partnerMatchKey);
 
   // Table preferences & UI state
   const [tableTheme, setTableTheme] = useState<TableTheme>(() => readTableTheme());
@@ -117,6 +120,7 @@ export function UnoDeluxeGame() {
   const [tableNotice, setTableNotice] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [showPhrases, setShowPhrases] = useState(false);
+  const [customPhrase, setCustomPhrase] = useState('');
   const [showHistory, setShowHistory] = useState(false);
   const [showMenu, setShowMenu] = useState(false);
   const [showRules, setShowRules] = useState(false);
@@ -1362,11 +1366,13 @@ export function UnoDeluxeGame() {
   };
 
   const handleSendPhrase = async (text: string) => {
-    if (!matchId || reactionMut.isPending) return;
+    const trimmed = text.trim();
+    if (!matchId || !trimmed || reactionMut.isPending) return;
     setShowPhrases(false);
+    setCustomPhrase('');
     triggerHaptic(8);
     try {
-      await reactionMut.mutateAsync({ matchId, text });
+      await reactionMut.mutateAsync({ matchId, text: trimmed });
     } catch {
       // ignore
     }
@@ -1861,17 +1867,45 @@ export function UnoDeluxeGame() {
             data-uno-popover="phrases"
             className="animate-fade-in relative z-30 mx-auto w-[calc(100%-24px)] max-w-md px-1"
           >
-            <div className="flex flex-wrap justify-center gap-1.5 rounded-2xl border border-white/15 bg-zinc-950/90 p-2.5 shadow-2xl backdrop-blur-xl">
-              {UNO_QUICK_PHRASES.map((phrase) => (
+            <div className="space-y-2 rounded-2xl border border-white/15 bg-zinc-950/90 p-2.5 shadow-2xl backdrop-blur-xl">
+              <div className="flex flex-wrap justify-center gap-1.5">
+                {UNO_QUICK_PHRASES.map((phrase) => (
+                  <button
+                    key={phrase}
+                    type="button"
+                    onClick={() => void handleSendPhrase(phrase)}
+                    className="no-select rounded-full border border-white/15 bg-white/10 px-3 py-1.5 text-xs font-medium text-white transition-colors hover:bg-white/20 active:scale-95"
+                  >
+                    {phrase}
+                  </button>
+                ))}
+              </div>
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  void handleSendPhrase(customPhrase);
+                }}
+                className="flex items-center gap-1.5"
+              >
+                <input
+                  type="text"
+                  value={customPhrase}
+                  onChange={(e) => setCustomPhrase(e.target.value)}
+                  maxLength={GAME_REACTION_MAX_LENGTH}
+                  disabled={reactionMut.isPending}
+                  placeholder="Своя фраза…"
+                  aria-label="Своя короткая фраза"
+                  className="h-9 min-w-0 flex-1 rounded-xl border border-white/15 bg-white/10 px-3 text-base text-white placeholder:text-white/50 focus:border-amber-300/70 focus:outline-none disabled:opacity-50 lg:text-xs"
+                />
                 <button
-                  key={phrase}
-                  type="button"
-                  onClick={() => void handleSendPhrase(phrase)}
-                  className="no-select rounded-full border border-white/15 bg-white/10 px-3 py-1.5 text-xs font-medium text-white transition-colors hover:bg-white/20 active:scale-95"
+                  type="submit"
+                  disabled={reactionMut.isPending || customPhrase.trim().length === 0}
+                  aria-label="Отправить фразу"
+                  className="no-select inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-amber-400 text-zinc-950 transition-opacity hover:opacity-95 active:scale-95 disabled:opacity-40"
                 >
-                  {phrase}
+                  <Send className="h-3.5 w-3.5" />
                 </button>
-              ))}
+              </form>
             </div>
           </div>
         ) : null}
@@ -1927,8 +1961,14 @@ export function UnoDeluxeGame() {
                   )}
                   {match.mode === 'pvp' && partnerOnline ? (
                     <span
-                      className="absolute -bottom-0.5 -right-0.5 h-2.5 w-2.5 rounded-full border-2 border-zinc-900 bg-emerald-400"
-                      title="В сети"
+                      className={`absolute -bottom-0.5 -right-0.5 h-2.5 w-2.5 rounded-full border-2 border-zinc-900 ${
+                        partnerMatchKey === `uno-deluxe:${match.id}`
+                          ? 'animate-pulse bg-amber-300'
+                          : 'bg-emerald-400'
+                      }`}
+                      title={
+                        partnerMatchKey === `uno-deluxe:${match.id}` ? 'За этим столом' : 'В сети'
+                      }
                     />
                   ) : null}
                 </div>
@@ -1941,6 +1981,13 @@ export function UnoDeluxeGame() {
                     <span className="rounded-full bg-black/45 px-2 py-0.5 text-[10px] font-bold tabular-nums text-white/90 ring-1 ring-white/15">
                       {formatCardCount(displayedOppCount)}
                     </span>
+                    {match.mode === 'pvp' &&
+                    partnerOnline &&
+                    partnerMatchKey === `uno-deluxe:${match.id}` ? (
+                      <span className="rounded-full bg-amber-400/20 px-1.5 py-0.5 text-[9px] font-semibold text-amber-200 ring-1 ring-amber-300/35">
+                        за столом
+                      </span>
+                    ) : null}
                     {displayedOpponentUno ? (
                       <span className="rounded-full bg-amber-500 px-2 py-0.5 text-[10px] font-black uppercase text-white shadow">
                         UNO!
@@ -2640,6 +2687,8 @@ export function UnoDeluxeGame() {
           <GameSummaryModal
             open={showSummary}
             onClose={() => setShowSummary(false)}
+            gameSlug="uno-deluxe"
+            isPvp={match.mode === 'pvp'}
             outcome={match.didIWin === true ? 'win' : match.didIWin === false ? 'lose' : 'draw'}
             title={
               match.didIWin === true
@@ -2650,8 +2699,8 @@ export function UnoDeluxeGame() {
             }
             subtitle={
               match.didIWin === true
-                ? `Вы сбросили все карты за ${match.moveCount} ходов`
-                : `${match.opponentName} оказался быстрее (${match.moveCount} ходов)`
+                ? `Вы сбросили все карты за ${formatMovesCount(match.moveCount)}`
+                : `${match.opponentName} оказался быстрее (${formatMovesCount(match.moveCount)})`
             }
             metrics={
               match.matchSummary

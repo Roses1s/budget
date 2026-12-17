@@ -30,6 +30,7 @@ import { useSearchParams } from 'react-router-dom';
 import { ConfirmDialog } from '../../components/ConfirmDialog';
 import { triggerHaptic } from '../../lib/haptics';
 import { GameReactionBar } from '../shared/GameReactionBar';
+import { CleanupBotMatchesButton } from '../shared/CleanupBotMatchesButton';
 import { GameSummaryModal } from '../shared/GameSummaryModal';
 import { GameWagerPicker } from '../shared/GameWagerPicker';
 import { PartnerOnlineBadge } from '../shared/PartnerOnlineBadge';
@@ -55,11 +56,15 @@ export default function GomokuGame() {
   const [searchParams, setSearchParams] = useSearchParams();
   const selectedId = searchParams.get('match');
   const setSelectedId = useCallback(
-    (id: string) => {
+    (id: string | null) => {
       setSearchParams(
         (prev) => {
           const next = new URLSearchParams(prev);
-          next.set('match', id);
+          if (id) {
+            next.set('match', id);
+          } else {
+            next.delete('match');
+          }
           return next;
         },
         { replace: true },
@@ -360,34 +365,45 @@ export default function GomokuGame() {
 
       {/* Active matches switcher */}
       {activeMatches.length > 0 ? (
-        <div className="flex flex-wrap gap-1.5">
-          {activeMatches.map((m) => {
-            const isSelected = activeMatch?.id === m.id;
-            return (
-              <button
-                key={m.id}
-                type="button"
-                onClick={() => {
-                  setSelectedId(m.id);
-                  setPendingCell(null);
-                  setErrorText(null);
-                }}
-                className={`no-select inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-medium transition-colors ${
-                  isSelected
-                    ? 'border-accent bg-accent-soft text-accent'
-                    : 'border-border bg-surface text-text-secondary hover:text-text'
-                }`}
-              >
-                <span>
-                  {m.mode === 'pvp'
-                    ? `vs ${m.opponentName ?? 'партнёр'}`
-                    : `Бот (${DIFFICULTY_LABELS[m.botDifficulty ?? 'medium']})`}
-                </span>
-                <span className="text-[11px] opacity-75 tabular-nums">ход {m.moveCount}</span>
-                {m.isMyTurn ? <span className="h-2 w-2 rounded-full bg-accent" /> : null}
-              </button>
-            );
-          })}
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap gap-1.5">
+            {activeMatches.map((m) => {
+              const isSelected = activeMatch?.id === m.id;
+              return (
+                <button
+                  key={m.id}
+                  type="button"
+                  onClick={() => {
+                    setSelectedId(m.id);
+                    setPendingCell(null);
+                    setErrorText(null);
+                  }}
+                  className={`no-select inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-medium transition-colors ${
+                    isSelected
+                      ? 'border-accent bg-accent-soft text-accent'
+                      : 'border-border bg-surface text-text-secondary hover:text-text'
+                  }`}
+                >
+                  <span>
+                    {m.mode === 'pvp'
+                      ? `vs ${m.opponentName ?? 'партнёр'}`
+                      : `Бот (${DIFFICULTY_LABELS[m.botDifficulty ?? 'medium']})`}
+                  </span>
+                  <span className="text-[11px] opacity-75 tabular-nums">ход {m.moveCount}</span>
+                  {m.isMyTurn ? <span className="h-2 w-2 rounded-full bg-accent" /> : null}
+                </button>
+              );
+            })}
+          </div>
+          <CleanupBotMatchesButton
+            gameSlug="gomoku"
+            count={activeMatches.filter((m) => m.mode !== 'pvp').length}
+            onCleaned={() => {
+              if (activeMatch && activeMatch.mode !== 'pvp') {
+                setSelectedId(null);
+              }
+            }}
+          />
         </div>
       ) : null}
 
@@ -440,7 +456,10 @@ export default function GomokuGame() {
 
             <div className="flex flex-wrap items-center gap-1.5">
               {activeMatch.mode === 'pvp' && activeMatch.status === 'playing' ? (
-                <PartnerOnlineBadge partnerName={activeMatch.opponentName} />
+                <PartnerOnlineBadge
+                  partnerName={activeMatch.opponentName}
+                  matchKey={`gomoku:${activeMatch.id}`}
+                />
               ) : null}
               {activeMatch.status === 'playing' ? (
                 <>
@@ -751,6 +770,8 @@ export default function GomokuGame() {
         <GameSummaryModal
           open={summaryOpen}
           onClose={() => setSummaryOpen(false)}
+          gameSlug="gomoku"
+          isPvp={activeMatch.mode === 'pvp'}
           outcome={
             activeMatch.isDraw
               ? 'draw'

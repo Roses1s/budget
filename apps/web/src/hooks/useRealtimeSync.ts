@@ -28,12 +28,25 @@ const ENTITY_TO_QUERY_KEYS: Record<SyncEntity, readonly (readonly string[])[]> =
  * - Automatic wake-up recovery on visibilitychange, pageshow, and online events
  *   plus TanStack Query cache invalidation so waking from iOS sleep never shows stale data.
  */
-export function useRealtimeSync(enabled: boolean): void {
+export function useRealtimeSync(enabled: boolean, activeMatchKey: string | null = null): void {
   const qc = useQueryClient();
   const setStatus = useRealtimeStore((s) => s.setStatus);
-  const setPartnerOnline = useRealtimeStore((s) => s.setPartnerOnline);
+  const setPartnerPresence = useRealtimeStore((s) => s.setPartnerPresence);
   const reset = useRealtimeStore((s) => s.reset);
   const lastWakeInvalidateRef = useRef<number>(0);
+  const activeMatchKeyRef = useRef<string | null>(activeMatchKey);
+  activeMatchKeyRef.current = activeMatchKey;
+  const socketRef = useRef<WebSocket | null>(null);
+
+  useEffect(() => {
+    const current = socketRef.current;
+    if (!enabled || !current || current.readyState !== WebSocket.OPEN) return;
+    try {
+      current.send(JSON.stringify({ type: 'view', matchKey: activeMatchKey }));
+    } catch {
+      // ignore
+    }
+  }, [enabled, activeMatchKey]);
 
   useEffect(() => {
     if (!enabled) {
@@ -111,6 +124,20 @@ export function useRealtimeSync(enabled: boolean): void {
       }
     };
 
+    const sendActiveView = () => {
+      if (!ws || ws.readyState !== WebSocket.OPEN) return;
+      try {
+        ws.send(
+          JSON.stringify({
+            type: 'view',
+            matchKey: activeMatchKeyRef.current,
+          }),
+        );
+      } catch {
+        // ignore
+      }
+    };
+
     const sendAppPing = (timeoutMs = 5_000) => {
       if (!ws || ws.readyState !== WebSocket.OPEN) {
         if (!ws || ws.readyState === WebSocket.CLOSED) {
@@ -127,12 +154,15 @@ export function useRealtimeSync(enabled: boolean): void {
           if (!ws || disposed) return;
           const stale = ws;
           ws = null;
+          if (socketRef.current === stale) {
+            socketRef.current = null;
+          }
           stale.onopen = null;
           stale.onclose = null;
           stale.onerror = null;
           stale.onmessage = null;
           clearTimers();
-          setPartnerOnline(false);
+          setPartnerPresence(false, null);
           try {
             stale.close();
           } catch {
@@ -165,6 +195,7 @@ export function useRealtimeSync(enabled: boolean): void {
       }
 
       const socket = ws;
+      socketRef.current = socket;
 
       socket.onopen = () => {
         if (disposed || ws !== socket) return;
@@ -174,6 +205,7 @@ export function useRealtimeSync(enabled: boolean): void {
         consecutiveAbnormalCloses = 0;
         setStatus('connected');
         sendVisibility();
+        sendActiveView();
 
         // Catch up any moves / sync events that happened while socket was disconnected.
         // Skip /api/health inside checkForAppUpdate because invalidating ['health'] already fetches it
@@ -199,9 +231,9 @@ export function useRealtimeSync(enabled: boolean): void {
               pongTimeoutTimer = null;
             }
           } else if (msg.type === 'connected') {
-            setPartnerOnline(msg.partnerOnline);
+            setPartnerPresence(msg.partnerOnline, msg.partnerMatchKey ?? null);
           } else if (msg.type === 'presence') {
-            setPartnerOnline(msg.partnerOnline);
+            setPartnerPresence(msg.partnerOnline, msg.partnerMatchKey ?? null);
           } else if (msg.type === 'sync') {
             const seen = new Set<string>();
             for (const entity of msg.entities) {
@@ -223,8 +255,11 @@ export function useRealtimeSync(enabled: boolean): void {
         if (ws === socket) {
           ws = null;
         }
+        if (socketRef.current === socket) {
+          socketRef.current = null;
+        }
         clearTimers();
-        setPartnerOnline(false);
+        setPartnerPresence(false, null);
         if (disposed) return;
 
         // 4401: server explicitly revoked this session — refresh auth state immediately instead of reconnecting
@@ -297,7 +332,8 @@ export function useRealtimeSync(enabled: boolean): void {
         ws.close();
         ws = null;
       }
+      socketRef.current = null;
       reset();
     };
-  }, [enabled, qc, setStatus, setPartnerOnline, reset]);
+  }, [enabled, qc, setStatus, setPartnerPresence, reset]);
 }

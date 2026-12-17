@@ -186,6 +186,26 @@
   animation: shot-pop 240ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
+@keyframes confetti-burst {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 0, 0) rotate(0deg) scale(0.7);
+  }
+  12% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(var(--cf-x, 0px), var(--cf-y, 120px), 0) rotate(var(--cf-r, 240deg))
+      scale(0.95);
+  }
+}
+
+.animate-confetti-piece {
+  animation: confetti-burst var(--cf-d, 1150ms) cubic-bezier(0.16, 1, 0.3, 1) var(--cf-delay, 0ms)
+    forwards;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .animate-sheet-in,
   .animate-modal-in,
@@ -193,8 +213,13 @@
   .animate-fade-in,
   .animate-fab-item-in,
   .animate-shot-pop,
-  .animate-pin-shake {
+  .animate-pin-shake,
+  .animate-confetti-piece {
     animation: none !important;
+  }
+
+  .animate-confetti-piece {
+    display: none !important;
   }
 
   *,

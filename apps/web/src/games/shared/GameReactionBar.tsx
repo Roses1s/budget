@@ -1,5 +1,6 @@
-import { type GameReactionDto } from '@budget/shared';
-import { MessageSquare } from 'lucide-react';
+import { GAME_REACTION_MAX_LENGTH, type GameReactionDto } from '@budget/shared';
+import { MessageSquare, Send } from 'lucide-react';
+import { useState, type FormEvent } from 'react';
 import { triggerHaptic } from '../../lib/haptics';
 
 interface GameReactionBarProps {
@@ -9,13 +10,24 @@ interface GameReactionBarProps {
   onSend: (text: string) => void;
 }
 
-/** Панель быстрых текстовых реакций и показа последней фразы партнёра в PvP-партиях. */
+/** Панель быстрых текстовых реакций, своей короткой фразы (до 80 символов) и показа последней фразы партнёра в PvP-партиях. */
 export function GameReactionBar({
   phrases,
   lastReaction,
   pending = false,
   onSend,
 }: GameReactionBarProps) {
+  const [customText, setCustomText] = useState('');
+
+  const handleSubmit = (e: FormEvent) => {
+    e.preventDefault();
+    const trimmed = customText.trim();
+    if (!trimmed || pending) return;
+    triggerHaptic(6);
+    onSend(trimmed);
+    setCustomText('');
+  };
+
   return (
     <div className="space-y-2">
       {lastReaction ? (
@@ -52,6 +64,27 @@ export function GameReactionBar({
           </button>
         ))}
       </div>
+
+      <form onSubmit={handleSubmit} className="flex items-center gap-1.5">
+        <input
+          type="text"
+          value={customText}
+          onChange={(e) => setCustomText(e.target.value)}
+          maxLength={GAME_REACTION_MAX_LENGTH}
+          disabled={pending}
+          placeholder="Своя фраза…"
+          aria-label="Своя короткая фраза"
+          className="h-9 min-w-0 flex-1 rounded-xl border border-border bg-bg px-3 text-base text-text placeholder:text-text-muted focus:border-accent focus:outline-none disabled:opacity-50 lg:text-xs"
+        />
+        <button
+          type="submit"
+          disabled={pending || customText.trim().length === 0}
+          aria-label="Отправить фразу"
+          className="no-select inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-accent text-accent-fg transition-opacity hover:opacity-95 active:scale-95 disabled:opacity-40"
+        >
+          <Send className="h-3.5 w-3.5" />
+        </button>
+      </form>
     </div>
   );
 }

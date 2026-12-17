@@ -64,6 +64,11 @@ export function App() {
   const { pathname } = useLocation();
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
+  const gameRouteMatch = /^\/games\/(battleship|gomoku|quiz|uno-deluxe)$/.exec(pathname);
+  const activeGameSlug = gameRouteMatch?.[1] ?? null;
+  const activeMatchParam = activeGameSlug ? searchParams.get('match') : null;
+  const activeMatchKey =
+    activeGameSlug && activeMatchParam ? `${activeGameSlug}:${activeMatchParam}` : null;
   const [txOverlayOpen, setTxOverlayOpen] = useState(false);
   const [txInitialType, setTxInitialType] = useState<TransactionType>('expense');
   const [txInitialDraft, setTxInitialDraft] = useState<TransactionDraft | null>(null);
@@ -80,7 +85,7 @@ export function App() {
   );
 
   // Realtime WebSocket sync (/api/ws) + iOS background recovery ONLY when authenticated AND unlocked
-  useRealtimeSync(isUnlockedAuth);
+  useRealtimeSync(isUnlockedAuth, activeMatchKey);
 
   // Keep existing browser Web Push subscription synced with backend
   usePushAutoSync(isUnlockedAuth);
@@ -115,8 +120,9 @@ export function App() {
     useAppLiveToasts({
       userId: myUserId,
       pathname,
+      activeMatchKey,
       isUnlockedAuth,
-      pendingItem: gamesAttention.data?.pendingItem ?? null,
+      pendingItems: gamesAttention.data?.pendingItems,
       gamesSuccess: gamesAttention.isSuccess,
       coupons: togetherQuery.data?.coupons,
       togetherSuccess: togetherQuery.isSuccess,
@@ -374,7 +380,7 @@ export function App() {
         style={{ marginTop: 'env(safe-area-inset-top, 0px)' }}
       >
         <UpdateBanner />
-        {!(pathname === '/games/uno-deluxe' && Boolean(searchParams.get('match'))) ? (
+        {!activeMatchKey ? (
           <FridgeNoteBanner note={togetherQuery.data?.currentNote ?? null} />
         ) : null}
         {couponToast ? (

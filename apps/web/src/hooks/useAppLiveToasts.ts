@@ -17,26 +17,49 @@ export interface CouponToastState {
   label: string;
 }
 
+export function isGameTurnToastSuppressed(params: {
+  gameId: string;
+  matchId: string;
+  pathname: string;
+  activeMatchKey: string | null;
+}): boolean {
+  const { gameId, matchId, pathname, activeMatchKey } = params;
+  if (pathname === '/games') return true;
+  if (activeMatchKey) {
+    return activeMatchKey === `${gameId}:${matchId}`;
+  }
+  return pathname === `/games/${gameId}`;
+}
+
 export function useAppLiveToasts(params: {
   userId: string;
   pathname: string;
+  activeMatchKey: string | null;
   isUnlockedAuth: boolean;
-  pendingItem: GamesAttentionItem | null;
+  pendingItems: readonly GamesAttentionItem[] | undefined;
   gamesSuccess: boolean;
   coupons: readonly CouponDto[] | undefined;
   togetherSuccess: boolean;
 }) {
-  const { userId, pathname, isUnlockedAuth, pendingItem, gamesSuccess, coupons, togetherSuccess } =
-    params;
+  const {
+    userId,
+    pathname,
+    activeMatchKey,
+    isUnlockedAuth,
+    pendingItems,
+    gamesSuccess,
+    coupons,
+    togetherSuccess,
+  } = params;
 
   const [turnToast, setTurnToast] = useState<TurnToastState | null>(null);
   const [couponToast, setCouponToast] = useState<CouponToastState | null>(null);
-  const prevPendingKeyRef = useRef<string | null>(null);
+  const seenPendingMapRef = useRef<Map<string, number> | null>(null);
   const prevCouponKeyRef = useRef<string | null>(null);
 
   // Reset baselines and hide stale toasts whenever session ends or user switches
   useEffect(() => {
-    prevPendingKeyRef.current = null;
+    seenPendingMapRef.current = null;
     prevCouponKeyRef.current = null;
     setTurnToast(null);
     setCouponToast(null);
@@ -95,39 +118,58 @@ export function useAppLiveToasts(params: {
 
   useEffect(() => {
     if (!isUnlockedAuth || !userId) return;
-    const key = pendingItem
-      ? `${pendingItem.gameId}:${pendingItem.matchId}:${pendingItem.updatedAt}`
-      : '';
-    const isOnGames = pathname === '/games' || pathname.startsWith('/games/');
+    const list = pendingItems ?? [];
+    const nextMap = new Map<string, number>();
+    for (const item of list) {
+      nextMap.set(`${item.gameId}:${item.matchId}`, item.updatedAt);
+    }
 
-    if (prevPendingKeyRef.current === null) {
+    if (seenPendingMapRef.current === null) {
       // Initial load: record baseline without firing a toast
       if (gamesSuccess) {
-        prevPendingKeyRef.current = key;
+        seenPendingMapRef.current = nextMap;
       }
       return;
     }
 
-    if (key && key !== prevPendingKeyRef.current) {
-      prevPendingKeyRef.current = key;
-      if (!isOnGames && pendingItem && pendingItem.opponentName) {
-        const label = `${pendingItem.gameTitle}: ${pendingItem.actionLabel} (${pendingItem.opponentName})`;
-        setTurnToast({ gameId: pendingItem.gameId, matchId: pendingItem.matchId, label });
-      }
-    } else if (!key) {
-      prevPendingKeyRef.current = '';
+    const prevMap = seenPendingMapRef.current;
+    seenPendingMapRef.current = nextMap;
+
+    const freshItem = list.find((item) => {
+      const key = `${item.gameId}:${item.matchId}`;
+      const prevTs = prevMap.get(key);
+      if (prevTs !== undefined && prevTs >= item.updatedAt) return false;
+      if (!item.opponentName) return false;
+      return !isGameTurnToastSuppressed({
+        gameId: item.gameId,
+        matchId: item.matchId,
+        pathname,
+        activeMatchKey,
+      });
+    });
+
+    if (freshItem) {
+      const label = `${freshItem.gameTitle}: ${freshItem.actionLabel} (${freshItem.opponentName})`;
+      setTurnToast({ gameId: freshItem.gameId, matchId: freshItem.matchId, label });
     }
-  }, [isUnlockedAuth, userId, pendingItem, gamesSuccess, pathname]);
+  }, [isUnlockedAuth, userId, pendingItems, gamesSuccess, pathname, activeMatchKey]);
 
   useEffect(() => {
     if (!turnToast) return;
-    if (pathname === '/games' || pathname.startsWith('/games/')) {
+    if (
+      isGameTurnToastSuppressed({
+        gameId: turnToast.gameId,
+        matchId: turnToast.matchId,
+        pathname,
+        activeMatchKey,
+      })
+    ) {
       setTurnToast(null);
       return;
     }
     const timer = setTimeout(() => setTurnToast(null), 6500);
     return () => clearTimeout(timer);
-  }, [turnToast, pathname]);
+  }, [turnToast, pathname, activeMatchKey]);
 
   const dismissTurnToast = useCallback(() => setTurnToast(null), []);
   const dismissCouponToast = useCallback(() => setCouponToast(null), []);
