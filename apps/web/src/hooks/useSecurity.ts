@@ -16,6 +16,7 @@ import { apiFetch } from '../lib/api';
 import {
   loginWithPasskey,
   registerPasskey,
+  setConfiguredBiometricOnDevice,
   unlockWithPasskey,
   type RegisterPasskeyInput,
 } from '../lib/webauthn';
@@ -85,6 +86,7 @@ export function useRegisterPasskeyMutation() {
   return useMutation({
     mutationFn: (input: RegisterPasskeyInput) => registerPasskey(input),
     onSuccess: ({ user }) => {
+      setConfiguredBiometricOnDevice(user.passkeyCount > 0);
       queryClient.setQueryData<MeResponse | null>(AUTH_ME_KEY, (prev) =>
         prev ? { ...prev, user } : null,
       );
@@ -116,6 +118,7 @@ export function useDeletePasskeyMutation() {
         method: 'DELETE',
       }),
     onSuccess: ({ user }) => {
+      setConfiguredBiometricOnDevice(user.passkeyCount > 0);
       queryClient.setQueryData<MeResponse | null>(AUTH_ME_KEY, (prev) =>
         prev ? { ...prev, user } : null,
       );
@@ -132,6 +135,7 @@ export function usePasskeyLoginMutation() {
   return useMutation({
     mutationFn: (useBrowserAutofill: boolean) => loginWithPasskey(useBrowserAutofill),
     onSuccess: (data) => {
+      setConfiguredBiometricOnDevice(data.user.passkeyCount > 0);
       useAppLockStore.getState().markFreshlyUnlocked();
       queryClient.setQueryData(AUTH_ME_KEY, data);
       void queryClient.invalidateQueries();
@@ -142,5 +146,8 @@ export function usePasskeyLoginMutation() {
 export function usePasskeyUnlockMutation() {
   return useMutation({
     mutationFn: () => unlockWithPasskey(),
+    onSuccess: () => {
+      setConfiguredBiometricOnDevice(true);
+    },
   });
 }

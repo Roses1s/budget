@@ -3,12 +3,14 @@ import { Fingerprint, Loader2 } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { AUTH_ME_KEY, useLoginMutation } from '../hooks/useAuth';
 import { usePasskeyLoginMutation } from '../hooks/useSecurity';
+import { ApiError } from '../lib/api';
 import { triggerHaptic } from '../lib/haptics';
 import {
   cancelWebAuthnCeremony,
   isConditionalMediationAvailable,
-  isWebAuthnSupported,
   loginWithPasskey,
+  setConfiguredBiometricOnDevice,
+  shouldShowBiometricLogin,
   WebAuthnCancelledError,
 } from '../lib/webauthn';
 import { useAppLockStore } from '../store/appLock';
@@ -18,13 +20,13 @@ export function LoginPage() {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [biometricError, setBiometricError] = useState<string | null>(null);
+  const [showBiometricLogin, setShowBiometricLogin] = useState(() => shouldShowBiometricLogin());
   const loginMut = useLoginMutation();
   const passkeyLoginMut = usePasskeyLoginMutation();
-  const canBiometric = isWebAuthnSupported();
 
-  // Activate browser Conditional UI autofill (iOS Safari / Android Chrome passkey suggestion on Email focus)
+  // Activate browser Conditional UI autofill only on mobile devices where biometrics are configured
   useEffect(() => {
-    if (!canBiometric) return;
+    if (!showBiometricLogin) return;
     let active = true;
 
     void isConditionalMediationAvailable().then(async (available) => {
@@ -32,10 +34,15 @@ export function LoginPage() {
       try {
         const data = await loginWithPasskey(true);
         if (!active) return;
+        setConfiguredBiometricOnDevice(data.user.passkeyCount > 0);
         useAppLockStore.getState().markFreshlyUnlocked();
         queryClient.setQueryData(AUTH_ME_KEY, data);
         void queryClient.invalidateQueries();
-      } catch {
+      } catch (err) {
+        if (active && err instanceof ApiError && err.code === 'PASSKEY_NOT_FOUND') {
+          setConfiguredBiometricOnDevice(false);
+          setShowBiometricLogin(false);
+        }
         // Silent — conditional UI is opportunistic and aborted when user logs in manually
       }
     });
@@ -44,14 +51,16 @@ export function LoginPage() {
       active = false;
       void cancelWebAuthnCeremony();
     };
-  }, [canBiometric, queryClient]);
+  }, [showBiometricLogin, queryClient]);
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!email.trim() || !password) return;
     setBiometricError(null);
     triggerHaptic(10);
-    void cancelWebAuthnCeremony();
+    if (showBiometricLogin) {
+      void cancelWebAuthnCeremony();
+    }
     loginMut.mutate({ email: email.trim(), password });
   };
 
@@ -64,6 +73,10 @@ export function LoginPage() {
       triggerHaptic(20);
     } catch (err) {
       if (err instanceof WebAuthnCancelledError) return;
+      if (err instanceof ApiError && err.code === 'PASSKEY_NOT_FOUND') {
+        setConfiguredBiometricOnDevice(false);
+        setShowBiometricLogin(false);
+      }
       triggerHaptic(30);
       setBiometricError(
         err instanceof Error ? err.message : 'Не удалось выполнить вход по биометрии',
@@ -96,7 +109,7 @@ export function LoginPage() {
               name="username"
               type="email"
               inputMode="email"
-              autoComplete="username webauthn"
+              autoComplete={showBiometricLogin ? 'username webauthn' : 'username'}
               autoCapitalize="none"
               autoCorrect="off"
               spellCheck={false}
@@ -143,7 +156,7 @@ export function LoginPage() {
             {loginMut.isPending ? 'Вход...' : 'Войти'}
           </button>
 
-          {canBiometric ? (
+          {showBiometricLogin ? (
             <>
               <div className="flex items-center gap-3 text-[11px] text-text-muted">
                 <span className="h-px flex-1 bg-border" />

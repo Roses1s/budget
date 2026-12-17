@@ -611,7 +611,10 @@ export function registerSecurityRoutes(app: FastifyInstance, deps: SecurityRoute
     if (!credRow) {
       loginRateLimiter.recordAttempt(ipKey);
       globalLoginRateLimiter.recordAttempt('global');
-      throw new HttpError(401, 'Ключ не найден. Войдите по почте и паролю и привяжите биометрию.');
+      return reply.code(401).send({
+        error: 'Ключ не найден. Войдите по почте и паролю и привяжите биометрию.',
+        code: 'PASSKEY_NOT_FOUND',
+      });
     }
 
     const user = db.select().from(users).where(eq(users.id, credRow.userId)).get();

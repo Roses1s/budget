@@ -10,7 +10,7 @@ import { AUTH_ME_KEY, useLogoutMutation } from '../hooks/useAuth';
 import { usePasskeyUnlockMutation, useVerifyPinMutation } from '../hooks/useSecurity';
 import { ApiError } from '../lib/api';
 import { triggerHaptic } from '../lib/haptics';
-import { isWebAuthnSupported, WebAuthnCancelledError } from '../lib/webauthn';
+import { isMobileBiometricSupported, WebAuthnCancelledError } from '../lib/webauthn';
 import { useAppLockStore } from '../store/appLock';
 import { usePreferencesStore } from '../store/preferences';
 
@@ -39,7 +39,7 @@ export function AppLockScreen({ user, onUnlocked }: AppLockScreenProps) {
     setPin(next);
   }, []);
 
-  const canBiometric = user.passkeyCount > 0 && isWebAuthnSupported();
+  const canBiometric = user.passkeyCount > 0 && isMobileBiometricSupported();
   const busy = verifyPinMut.isPending || biometricMut.isPending || logoutMut.isPending;
 
   const forceLogoutLocal = useCallback(() => {

@@ -6,6 +6,8 @@ import { type MeResponse, type PasskeyDto, type UserDto } from '@budget/shared';
 import { useAppLockStore } from '../store/appLock';
 import { apiFetch } from './api';
 
+export const BIOMETRIC_CONFIGURED_STORAGE_KEY = 'tv-biometric-configured-v1';
+
 export class WebAuthnCancelledError extends Error {
   readonly isCancelled = true;
   constructor() {
@@ -21,6 +23,54 @@ export function isWebAuthnSupported(): boolean {
     typeof navigator !== 'undefined' &&
     Boolean(navigator.credentials)
   );
+}
+
+/**
+ * Возвращает `true` только на мобильных и сенсорных планшетных устройствах (iPhone, iPad, Android),
+ * где поддерживается WebAuthn. На ПК и ноутбуках (включая ноутбуки с сенсорным экраном и мышью/тачпадом)
+ * возвращает `false` — на компьютере вход выполняется только по Email и паролю.
+ */
+export function isMobileBiometricSupported(): boolean {
+  if (!isWebAuthnSupported()) return false;
+  const ua = typeof navigator.userAgent === 'string' ? navigator.userAgent : '';
+  if (/iPhone|iPad|iPod|Android/i.test(ua)) {
+    return true;
+  }
+  // iPadOS Safari in desktop mode reports Macintosh UA, but has coarse primary pointer and no hover
+  if (typeof window.matchMedia === 'function') {
+    return window.matchMedia('(pointer: coarse) and (hover: none)').matches;
+  }
+  return false;
+}
+
+export function hasConfiguredBiometricOnDevice(): boolean {
+  if (typeof window === 'undefined') return false;
+  try {
+    return window.localStorage.getItem(BIOMETRIC_CONFIGURED_STORAGE_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+export function setConfiguredBiometricOnDevice(configured: boolean): void {
+  if (typeof window === 'undefined') return;
+  try {
+    if (configured && isMobileBiometricSupported()) {
+      window.localStorage.setItem(BIOMETRIC_CONFIGURED_STORAGE_KEY, '1');
+    } else {
+      window.localStorage.removeItem(BIOMETRIC_CONFIGURED_STORAGE_KEY);
+    }
+  } catch {
+    // ignore storage errors
+  }
+}
+
+/**
+ * Показывать кнопку входа по Face ID / отпечатку на `/login` можно только на мобильном устройстве
+ * и только если биометрия реально настроена.
+ */
+export function shouldShowBiometricLogin(): boolean {
+  return isMobileBiometricSupported() && hasConfiguredBiometricOnDevice();
 }
 
 export async function isConditionalMediationAvailable(): Promise<boolean> {

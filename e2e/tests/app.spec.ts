@@ -26,6 +26,33 @@ test.describe('Tanya & Vanya PWA — End-to-End', () => {
     page,
     isMobile,
   }) => {
+    // Biometric login button must be hidden by default (not configured) on every device
+    await page.goto('/');
+    const biometricBtn = page.getByRole('button', { name: /Войти по Face ID \/ отпечатку/i });
+    await expect(biometricBtn).toHaveCount(0);
+
+    // Simulate previously configured biometric key on this device
+    await page.evaluate(() => {
+      window.localStorage.setItem('tv-biometric-configured-v1', '1');
+    });
+    await page.reload();
+
+    if (isMobile) {
+      const hasWebAuthn = await page.evaluate(
+        () => typeof window.PublicKeyCredential !== 'undefined' && Boolean(navigator.credentials),
+      );
+      if (hasWebAuthn) {
+        await expect(biometricBtn).toBeVisible();
+      }
+    } else {
+      // Desktop must ALWAYS stay Email + Password only, even if flag exists in localStorage
+      await expect(biometricBtn).toHaveCount(0);
+    }
+
+    await page.evaluate(() => {
+      window.localStorage.removeItem('tv-biometric-configured-v1');
+    });
+
     await login(page, VANYA);
 
     // Check zero horizontal overflow across all key pages

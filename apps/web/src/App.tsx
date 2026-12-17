@@ -21,6 +21,7 @@ import { usePushAutoSync } from './hooks/usePush';
 import { useRealtimeSync } from './hooks/useRealtimeSync';
 import { useTogetherQuery } from './hooks/useTogether';
 import { initAppUpdateWatcher, reportServerVersion } from './lib/appUpdate';
+import { isMobileBiometricSupported, setConfiguredBiometricOnDevice } from './lib/webauthn';
 import { DesktopShell } from './layouts/DesktopShell';
 import { MobileShell } from './layouts/MobileShell';
 import { LoginPage } from './pages/LoginPage';
@@ -90,12 +91,21 @@ export function App() {
   const prevPendingKeyRef = useRef<string | null>(null);
   const prevCouponKeyRef = useRef<string | null>(null);
 
+  const canBiometricHere = isMobileBiometricSupported();
   const hasLockMethod = Boolean(
-    meQuery.data && (meQuery.data.user.hasPin || meQuery.data.user.passkeyCount > 0),
+    meQuery.data &&
+    (meQuery.data.user.hasPin || (canBiometricHere && meQuery.data.user.passkeyCount > 0)),
   );
   const requiresColdStartLock = hasLockMethod && lockTimeout !== 'off' && !unlockedThisMount;
   const effectiveLocked = hasLockMethod && (isAppLocked || requiresColdStartLock);
   const isUnlockedAuth = Boolean(meQuery.data) && !effectiveLocked;
+
+  // Keep per-device configured biometric flag aligned with server passkeyCount
+  const passkeyCount = meQuery.data?.user.passkeyCount;
+  useEffect(() => {
+    if (typeof passkeyCount !== 'number') return;
+    setConfiguredBiometricOnDevice(passkeyCount > 0);
+  }, [passkeyCount]);
 
   // App Lock background timer + privacy curtain for OS app switcher (including iOS Safari pagehide/pageshow)
   useEffect(() => {

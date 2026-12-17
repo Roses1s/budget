@@ -26,7 +26,11 @@ import {
   useSetPinMutation,
 } from '../hooks/useSecurity';
 import { triggerHaptic } from '../lib/haptics';
-import { isWebAuthnSupported, WebAuthnCancelledError } from '../lib/webauthn';
+import {
+  isMobileBiometricSupported,
+  isWebAuthnSupported,
+  WebAuthnCancelledError,
+} from '../lib/webauthn';
 import { useAppLockStore } from '../store/appLock';
 import { AdaptiveOverlay } from './AdaptiveOverlay';
 import { ConfirmDialog } from './ConfirmDialog';
@@ -57,6 +61,7 @@ function formatShortDate(ts: number): string {
 
 export function SecurityAccessCard({ user }: SecurityAccessCardProps) {
   const webAuthnSupported = isWebAuthnSupported();
+  const canBiometricHere = isMobileBiometricSupported();
   const passkeysQuery = usePasskeysQuery(true);
   const registerPasskeyMut = useRegisterPasskeyMutation();
   const renamePasskeyMut = useRenamePasskeyMutation();
@@ -96,7 +101,7 @@ export function SecurityAccessCard({ user }: SecurityAccessCardProps) {
   const [deletingKey, setDeletingKey] = useState<PasskeyDto | null>(null);
 
   const passkeys = passkeysQuery.data?.passkeys ?? [];
-  const hasAnyProtection = user.hasPin || user.passkeyCount > 0;
+  const hasAnyProtection = user.hasPin || (canBiometricHere && user.passkeyCount > 0);
 
   const handleRegisterPasskeySubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -226,7 +231,7 @@ export function SecurityAccessCard({ user }: SecurityAccessCardProps) {
             <Fingerprint className="h-3.5 w-3.5 text-accent" />
             <span>Face ID / Отпечаток (Passkey)</span>
           </span>
-          {webAuthnSupported ? (
+          {canBiometricHere ? (
             <button
               type="button"
               disabled={registerPasskeyMut.isPending}
@@ -247,7 +252,9 @@ export function SecurityAccessCard({ user }: SecurityAccessCardProps) {
               <span>Привязать</span>
             </button>
           ) : (
-            <span className="text-[11px] text-text-muted">Не поддерживается браузером</span>
+            <span className="text-[11px] text-text-muted">
+              {webAuthnSupported ? 'Настраивается на телефоне' : 'Не поддерживается браузером'}
+            </span>
           )}
         </div>
 
@@ -294,7 +301,9 @@ export function SecurityAccessCard({ user }: SecurityAccessCardProps) {
           </div>
         ) : (
           <p className="text-xs text-text-muted">
-            Пока ни одного ключа. Нажмите «Привязать», чтобы входить по Face ID или отпечатку.
+            {canBiometricHere
+              ? 'Пока ни одного ключа. Нажмите «Привязать», чтобы входить по Face ID или отпечатку.'
+              : 'Пока ни одного ключа. Привязать Face ID или отпечаток можно с телефона.'}
           </p>
         )}
       </div>
@@ -387,7 +396,7 @@ export function SecurityAccessCard({ user }: SecurityAccessCardProps) {
             ))}
           </div>
 
-          {user.passkeyCount > 0 && lockTimeout !== 'off' ? (
+          {canBiometricHere && user.passkeyCount > 0 && lockTimeout !== 'off' ? (
             <label className="flex cursor-pointer items-center justify-between gap-3 rounded-xl border border-border bg-bg/60 px-3 py-2 text-xs">
               <span className="text-text-secondary">
                 Сразу спрашивать Face ID / отпечаток при открытии

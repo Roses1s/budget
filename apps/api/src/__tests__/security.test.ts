@@ -196,13 +196,14 @@ describe('Security API: 4-digit PIN & WebAuthn Passkeys (v1.21.0)', () => {
     const loginOpt = loginOptRes.json() as { challengeId: string; options: { rpId: string } };
     expect(loginOpt.options.rpId).toBe('tanyavanya.ru');
 
-    // Unknown credential on login verify -> 401
+    // Unknown credential on login verify -> 401 with PASSKEY_NOT_FOUND code
     const unknownLoginRes = await harness.app.inject({
       method: 'POST',
       url: '/api/auth/passkeys/login/verify',
       payload: { challengeId: loginOpt.challengeId, response: { id: 'non-existent-cred' } },
     });
     expect(unknownLoginRes.statusCode).toBe(401);
+    expect((unknownLoginRes.json() as { code?: string }).code).toBe('PASSKEY_NOT_FOUND');
 
     // Unlock options fail when user has no passkeys
     const noUnlockRes = await harness.app.inject({
