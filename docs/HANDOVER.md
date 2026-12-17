@@ -6,9 +6,7 @@
 
 - **Релиз:** `v1.22.0` на ветке `arena/0e8131d0-budget` (база: `174265f5e267ae3df6113c35f1385fd2d00434aa` из `arena/b3cf3be5-budget`).
 - **Завершён полный 8-батчевый цикл рефакторинга и hardening (`v1.21.2`–`v1.22.0`):** см. `docs/CHANGELOG.md` и актуальное состояние в `docs/STATUS.md`.
-- **Опциональные ручные действия на VPS (не выполняются автоматически через `deploy.sh`):**
-  - При желании обновить `/opt/tanyavanya/backup.sh` из `infra/backup.sh` (чтение `.env`, проверка `integrity_check`, ненулевой exit при отсутствии БД) и выдать `deploy` право `sudo -n` на него в `/etc/sudoers.d/deploy-tanyavanya` (или задать секрет `VPS_HOST_KEY` в GitHub Actions вместо fallback на `ssh-keyscan`).
-  - При желании синхронизировать `/etc/caddy/Caddyfile` с `infra/Caddyfile` (добавлены заголовки `HSTS`, `X-Robots-Tag`, `-Server` на `www`-редирект).
+- **Синхронизация VPS и GitHub Secrets (17.12.2026):** обновлены `/etc/caddy/Caddyfile` (`root:root 644`, заголовки на `www`-редирект, `caddy validate` + `reload`), `/opt/tanyavanya/backup.sh` (`root:budget 750`, чтение `.env` + `PRAGMA integrity_check`), выровнены права `/opt/tanyavanya/backups/` (`750`) и всех архивов + `backup.log` (`budget:budget 640`), добавлен `/opt/tanyavanya/backup.sh` в `/etc/sudoers.d/deploy-tanyavanya` (`root:root 440`, проверен `sudo -n` после `sudo -k`), добавлен секрет `VPS_HOST_KEY` в GitHub Actions (проверен перезапуском workflow `#77`, run `50052749974`, без fallback на `ssh-keyscan`). Резервные копии `.bak.*` оставлены рядом (`/etc/caddy/`, `/opt/tanyavanya/`) и в `~/vps-bak/` (для `sudoers`).
 
 ## Постоянные соглашения заказчика (не менять без запроса)
 

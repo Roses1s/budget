@@ -48,9 +48,10 @@
 - **VPS:** Ubuntu 26.04 LTS, Node `v22.24.0`, `pnpm 10.34.10`, Caddy `v2.11.9`, SSH-алиас `tanyavanya` (пользователь `deploy`, вход по ключу).
 - **Постоянные директории на сервере (не затираются деплоем):**
   - `/opt/tanyavanya/data/budget.db` — основная БД (SQLite WAL).
-  - `/opt/tanyavanya/backups/` — ежедневные бэкапы в `04:00` (14 копий, `sqlite3 .backup` + `gzip -9`).
+  - `/opt/tanyavanya/backups/` — ежедневные бэкапы в `04:00` и перед деплоем (`sudo -n` через `deploy-tanyavanya`, 14 копий, `sqlite3 .backup` + `PRAGMA integrity_check` + `gzip -9`, права `budget:budget 640`).
   - `/opt/tanyavanya/.env` — переменные окружения (секреты не хранятся в Git).
   - `/opt/tanyavanya/releases/current` — симлинк на активный релиз.
+- **Синхронизация конфигов (17.12.2026):** `/etc/caddy/Caddyfile`, `/opt/tanyavanya/backup.sh` и `/etc/sudoers.d/deploy-tanyavanya` соответствуют `infra/*`; в GitHub Actions Secrets задан `VPS_HOST_KEY` (подключение по `StrictHostKeyChecking yes` без fallback на `ssh-keyscan`).
 - **Частые команды на VPS:**
   - Статус и логи сервиса: `sudo systemctl status tanyavanya` / `sudo journalctl -u tanyavanya -n 100 -f`
   - Ручной бэкап: `sudo -u budget /opt/tanyavanya/backup.sh && ls -lh /opt/tanyavanya/backups`
