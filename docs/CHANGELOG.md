@@ -1,6 +1,28 @@
 # История версий
 
-## `v1.21.6` (актуальный релиз) — Рефакторинг, Батч 5 (P1: Auth/Security, БД, Realtime, CI/деплой)
+## `v1.21.7` (актуальный релиз) — Рефакторинг, Батч 6 (P1: архитектура API)
+
+- **Общие Zod-free хелперы дат (`packages/shared/src/date.ts`):**
+  - 7 функций (`currentMoscowMonth`, `currentMoscowDate`, `currentMoscowHour`, `getMonthTimestampRange`, `getMonthDateRange`, `shiftMonth`, `lastNMonths`) вынесены в `packages/shared` без импорта `zod` (`zod` по-прежнему 0 байт в `apps/web/dist`).
+  - `apps/api/src/lib/date.ts` реэкспортирует их; `apps/web/src/lib/date.ts` делегирует `todayIso`, `currentMonthIso`, `shiftMonthIso` и `monthDateRange` в `@budget/shared`.
+- **Единый слой игровых маршрутов (`apps/api/src/lib/game-routes.ts`, `services/users.ts`, `lib/game-wager.ts`):**
+  - В `services/users.ts` добавлены `PublicUser` и `loadPublicUsersMap(db)` (выборка только публичных полей без `passwordHash`/`pinHash`); `toGameReactionDto` сужен до `Map<string, { name: string }>`. Переиспользовано во всех 4 играх, `games-attention.ts` (вместе с `getPartner`) и `routes/together/shared.ts`.
+  - В `lib/game-routes.ts` собраны `GAME_META`, `GameRouteDeps`, `gameIdParamSchema`, `loadGameMatch`, `assertGameParticipant`, `loadParticipantGameMatch`, `loadUserGameMatches`, `requireGamePartnerId`, `assertNoActivePvpMatch`, `broadcastGameSync`, `notifyGamePartner`, `createReactionPushCooldown`, а также единые транзакционные обработчики `executeGameReaction`, `executeClaimGameWager` и `executeGameRematch`.
+  - **Унифицированные контракты всех 4 игр:**
+    - Доступ постороннего к матчу: единый HTTP `403` (раньше `battleship` возвращал `404`).
+    - `POST .../claim-wager`: единый HTTP `201`, `generateId('cpn')`, push-категория `notesAndCoupons`, `url: '/together?tab=coupons'`, `tag: coupon:${couponId}` (раньше `gomoku`/`quiz` возвращали `200`).
+    - `POST .../rematch`: по утверждённому правилу **желание на кону (`wager`) всегда сбрасывается в `null` во всех играх** (исправлено в `gomoku`, где раньше оно переносилось); вызов `rematch`/`claim-wager` для незавершённого матча единообразно возвращает `409` (в `gomoku` было `400`). В `gomoku` сохранена смена первого хода (`p1`/`p2`) и `allowAbandoned: true`; в `battleship` сохранён `allowAbandoned: true`; в `uno-deluxe` — `allowAbandoned: false`.
+    - Push URLs унифицированы до `/games/${slug}?match=${id}`; в `battleship` сохранён формат реакции в БД (`{ shooter, text, ts }`), 15-секундный cooldown (лимит 200 записей) и флаг `wagerClaimed: true`.
+- **Вынос доменных сервисов и удаление лишних опций:**
+  - `apps/api/src/services/games/battleship.ts` — состояние, DTO, Zero-Leak санитайзер, `buildBattleshipListResponse`, `insertNewBattleshipMatch(tx, ...)`, `applyBattleshipShot`. `routes/battleship.ts` сокращён до тонких маршрутов (реэкспортирует `sanitizeBattleshipStateForUser`).
+  - `apps/api/src/services/games/uno.ts` — состояние, Zero-Card-Leak санитайзер, `buildUnoListResponse`, `insertNewUnoMatch(tx, ...)`, `applyPlayCards`, `executeUnoBotTurns`, `applyUnoDraw`, `applyUnoPass`, `applyUnoCall`, `maybeRunUnoBotAfterHuman`. Из `routes/uno.ts` (1711 → 575 строк) удалён неиспользуемый `UnoRouteVariantOptions` — зафиксированы параметры `'uno-deluxe'` / `'/api/games/uno-deluxe'` / `'УНО'` / `previousTopLimit: 4`, зависимости приведены к `GameRouteDeps` (опциональный `push?`).
+- **Разделение `together` и `transactions` (`apps/api/src/routes/together/*`, `services/transactions.ts`, `routes/overview.ts`, `app.ts`):**
+  - Монолит `routes/together.ts` (998 строк) разделён на `routes/together/{shared,core,wishlist,ideas,coupons,index}.ts` с сохранением Zero-Spoiler-поведения `wishlist/:id/reserve` (без `broadcastSync` и обновления `updatedAt`), дедупликации идей и 10-секундного cooldown push для идей свиданий.
+  - Из `routes/transactions.ts` (839 → 406 строк) вынесены `services/transactions.ts` (валидация 1A, атомарные дельты балансов и единый маппер `mapTransactionRowToDto` вместо 3 копий) и `routes/overview.ts` (`GET /api/overview`).
+  - В `app.ts` подключены `registerOverviewRoutes`, `registerTogetherRoutes` из `./routes/together/index.js` и `registerUnoRoutes` без третьего аргумента.
+- **Тесты:** добавлены 5 новых тестов (`packages/shared/src/date.test.ts` — 4, `push.test.ts` — `quiz` `claim-wager` `201` + категория `notesAndCoupons`), обновлены/расширены проверки в `games-wave4.test.ts` (`claim-wager` `201`, `rematch.wager === null`, `409` на реванш активного матча) и `battleship.test.ts` (сброс `wager` в `null` на реванше после отменённого матча) — итого **136/136 Vitest**.
+
+## `v1.21.6` — Рефакторинг, Батч 5 (P1: Auth/Security, БД, Realtime, CI/деплой)
 
 - **Прямая передача слота в `Argon2ConcurrencyLimiter` (`apps/api/src/lib/crypto.ts`):**
   - В `run()` при завершении задачи и непустой очереди активный слот передаётся ожидающей задаче напрямую (без синхронного декремента `active` до пробуждения микротаска), поэтому синхронный вызов в зазоре больше не может вклиниться без очереди и превысить `maxConcurrent`.
