@@ -9,7 +9,7 @@ export function saveDeluxeSoundEnabled(enabled: boolean): void {
 }
 
 export type DeluxeSoundKind =
-  'select' | 'play' | 'draw' | 'action' | 'wild' | 'penalty' | 'uno' | 'win' | 'lose';
+  'select' | 'play' | 'draw' | 'shuffle' | 'action' | 'wild' | 'penalty' | 'uno' | 'win' | 'lose';
 
 let cachedNoiseBuffer: AudioBuffer | null = null;
 
@@ -100,6 +100,11 @@ export function playDeluxeSound(kind: DeluxeSoundKind, enabled: boolean): void {
     // Soft paper slide out of deck
     playNoise(now, 0.11, 2400, 1.6, 0.09, 'bandpass');
     playTone(320, 260, now + 0.02, 0.07, 0.045, 'sine');
+  } else if (kind === 'shuffle') {
+    // Crisp 3-riffle card shuffle rustle
+    playNoise(now, 0.055, 2500, 1.4, 0.085, 'bandpass');
+    playNoise(now + 0.065, 0.055, 2900, 1.5, 0.095, 'bandpass');
+    playNoise(now + 0.13, 0.07, 2200, 1.3, 0.09, 'bandpass');
   } else if (kind === 'action') {
     playNoise(now, 0.07, 1750, 1.1, 0.13, 'bandpass');
     playTone(460, 690, now + 0.01, 0.1, 0.085, 'triangle');

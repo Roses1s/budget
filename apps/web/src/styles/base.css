@@ -376,6 +376,22 @@
   }
 }
 
+@keyframes uno-deck-shuffle {
+  0%,
+  100% {
+    transform: translate3d(0, 0, 0) rotate(0deg);
+  }
+  20% {
+    transform: translate3d(-5px, -2px, 0) rotate(-4deg);
+  }
+  45% {
+    transform: translate3d(5px, -3px, 0) rotate(4deg);
+  }
+  70% {
+    transform: translate3d(-3px, -1px, 0) rotate(-2deg);
+  }
+}
+
 @keyframes uno-callout-pop {
   0% {
     transform: translate3d(-50%, -35%, 0) scale(0.62);
@@ -475,6 +491,30 @@
   animation: uno-wheel-in 260ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
+.animate-uno-deck-shuffle {
+  animation: uno-deck-shuffle 460ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+/* Compact spacing for shorter mobile viewports (e.g. open browser bar or <= 700px height) */
+@media (max-height: 700px) {
+  .uno-deluxe-compact-header {
+    padding-top: 0.375rem;
+    padding-bottom: 0.25rem;
+  }
+  .uno-deluxe-compact-orbit {
+    width: 196px;
+    height: 196px;
+  }
+  .uno-deluxe-compact-hand {
+    padding-top: 1.125rem;
+    padding-bottom: 0.125rem;
+  }
+  .uno-deluxe-compact-actions {
+    margin-top: 0.375rem;
+    min-height: 36px;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .animate-sheet-in,
   .animate-modal-in,
@@ -490,6 +530,7 @@
   .animate-uno-draw-opponent,
   .animate-uno-deck-pulse,
   .animate-uno-deck-ripple,
+  .animate-uno-deck-shuffle,
   .animate-uno-card-enter,
   .animate-uno-callout,
   .animate-uno-deal-card,
