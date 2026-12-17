@@ -9,26 +9,37 @@ import {
   type QuizMode,
   type QuizStatus,
 } from '@budget/shared';
-import { and, desc, eq, ne, or } from 'drizzle-orm';
+import { eq } from 'drizzle-orm';
 import { type FastifyInstance } from 'fastify';
-import { z } from 'zod';
-import { type AppDb } from '../db/index.js';
-import { coupons, gameMatches, users, type GameMatchRow, type UserRow } from '../db/schema.js';
-import { type AppEnv } from '../env.js';
+import { gameMatches, type GameMatchRow } from '../db/schema.js';
 import { generateId } from '../lib/crypto.js';
 import { HttpError } from '../lib/errors.js';
 import {
+  broadcastGameSync,
+  executeClaimGameWager,
+  executeGameReaction,
+  GAME_META,
+  gameIdParamSchema,
+  loadParticipantGameMatch,
+  loadPublicUsersMap,
+  loadUserGameMatches,
+  notifyGamePartner,
+  requireGamePartnerId,
+  resolveWinnerUserId,
+  type GamePlayerRole,
+  type GameRouteDeps,
+  type PublicUsersMap,
+} from '../lib/game-routes.js';
+import {
   parseGameStateJson,
-  pickCouponIconForWager,
   toGameReactionDto,
   type InternalGameReaction,
 } from '../lib/game-wager.js';
 import { createRequireAuth } from '../plugins/auth.js';
-import { truncatePushText, type PushService } from '../push/service.js';
-import { type RealtimeHub } from '../realtime/hub.js';
+import { truncatePushText } from '../push/service.js';
 
-const GAME_ID = 'quiz';
-const idParamSchema = z.object({ id: z.string().min(1) });
+const SLUG = 'quiz' as const;
+const { routePrefix } = GAME_META[SLUG];
 
 interface QuizInternalQuestion {
   prompt: string;
@@ -48,35 +59,16 @@ interface QuizInternalState {
   lastReaction?: InternalGameReaction | null;
 }
 
-function parseState(raw: string): QuizInternalState {
-  return parseGameStateJson<QuizInternalState>(raw, 'quiz');
+function parseState(row: GameMatchRow): QuizInternalState {
+  return parseGameStateJson<QuizInternalState>(row.stateJson, SLUG);
 }
 
-function loadUsersMap(db: AppDb): Map<string, UserRow> {
-  const map = new Map<string, UserRow>();
-  for (const u of db.select().from(users).all()) {
-    map.set(u.id, u);
-  }
-  return map;
-}
-
-function resolveWinnerUserId(row: GameMatchRow): string | null {
-  if (row.winnerRole === 'p1') return row.player1Id;
-  if (row.winnerRole === 'p2') return row.player2Id;
-  return null;
-}
-
-function toQuizDto(
-  row: GameMatchRow,
-  viewerId: string,
-  usersMap: Map<string, UserRow>,
-): QuizMatchDto {
-  const state = parseState(row.stateJson);
+function toQuizDto(row: GameMatchRow, viewerId: string, usersMap: PublicUsersMap): QuizMatchDto {
+  const state = parseState(row);
   const role: 'author' | 'guesser' = row.player1Id === viewerId ? 'author' : 'guesser';
-  const myRole: 'p1' | 'p2' = row.player1Id === viewerId ? 'p1' : 'p2';
+  const myRole: GamePlayerRole = row.player1Id === viewerId ? 'p1' : 'p2';
   const isPlaying = row.status === 'playing';
   const revealAnswers = role === 'author' || !isPlaying;
-
   const quizMode: QuizMode = state.mode === 'sync' ? 'sync' : 'classic';
 
   return {
@@ -108,44 +100,15 @@ function toQuizDto(
   };
 }
 
-function getParticipantMatch(db: AppDb, matchId: string, userId: string): GameMatchRow {
-  const row = db
-    .select()
-    .from(gameMatches)
-    .where(and(eq(gameMatches.id, matchId), eq(gameMatches.gameId, GAME_ID)))
-    .get();
-  if (!row) {
-    throw new HttpError(404, 'Раунд викторины не найден');
-  }
-  if (row.player1Id !== userId && row.player2Id !== userId) {
-    throw new HttpError(403, 'Нет доступа к этой викторине');
-  }
-  return row;
-}
-
-export function registerQuizRoutes(
-  app: FastifyInstance,
-  deps: { db: AppDb; env: AppEnv; hub?: RealtimeHub; push?: PushService; now?: () => number },
-): void {
+export function registerQuizRoutes(app: FastifyInstance, deps: GameRouteDeps): void {
   const { db, env, hub, push } = deps;
   const now = deps.now ?? (() => Date.now());
   const requireAuth = createRequireAuth(db, env, now);
 
-  app.get('/api/games/quiz/matches', { preHandler: [requireAuth] }, async (request) => {
+  app.get(`${routePrefix}/matches`, { preHandler: [requireAuth] }, async (request) => {
     const userId = request.currentUser.id;
-    const usersMap = loadUsersMap(db);
-
-    const rows = db
-      .select()
-      .from(gameMatches)
-      .where(
-        and(
-          eq(gameMatches.gameId, GAME_ID),
-          or(eq(gameMatches.player1Id, userId), eq(gameMatches.player2Id, userId)),
-        ),
-      )
-      .orderBy(desc(gameMatches.updatedAt))
-      .all();
+    const usersMap = loadPublicUsersMap(db);
+    const rows = loadUserGameMatches(db, SLUG, userId);
 
     const activeMatches: QuizMatchDto[] = [];
     const recentMatches: QuizMatchDto[] = [];
@@ -167,12 +130,10 @@ export function registerQuizRoutes(
       }
     }
 
-    const pendingCount = activeMatches.filter((m) => m.canSubmit).length;
-
     const response: QuizListResponse = {
       activeMatches,
       recentMatches,
-      pendingCount,
+      pendingCount: activeMatches.filter((m) => m.canSubmit).length,
       stats: {
         completed,
         avgPercent: completed > 0 ? Math.round(percentSum / completed) : 0,
@@ -181,22 +142,17 @@ export function registerQuizRoutes(
     return response;
   });
 
-  app.get('/api/games/quiz/matches/:id', { preHandler: [requireAuth] }, async (request) => {
-    const { id } = idParamSchema.parse(request.params);
-    const row = getParticipantMatch(db, id, request.currentUser.id);
-    const usersMap = loadUsersMap(db);
-    return { match: toQuizDto(row, request.currentUser.id, usersMap) };
+  app.get(`${routePrefix}/matches/:id`, { preHandler: [requireAuth] }, async (request) => {
+    const { id } = gameIdParamSchema.parse(request.params);
+    const { row } = loadParticipantGameMatch(db, SLUG, id, request.currentUser.id);
+    return { match: toQuizDto(row, request.currentUser.id, loadPublicUsersMap(db)) };
   });
 
-  app.post('/api/games/quiz/matches', { preHandler: [requireAuth] }, async (request, reply) => {
+  app.post(`${routePrefix}/matches`, { preHandler: [requireAuth] }, async (request, reply) => {
     const input = createQuizMatchSchema.parse(request.body);
     const userId = request.currentUser.id;
-    const partner = db.select().from(users).where(ne(users.id, userId)).get();
-    if (!partner) {
-      throw new HttpError(400, 'Партнёр ещё не создан в приложении');
-    }
-
-    const usersMap = loadUsersMap(db);
+    const partnerId = requireGamePartnerId(db, userId);
+    const usersMap = loadPublicUsersMap(db);
     const authorName = usersMap.get(userId)?.name ?? 'Партнёр';
     const ts = now();
 
@@ -222,56 +178,41 @@ export function registerQuizRoutes(
     };
 
     const id = generateId('gm');
-    db.insert(gameMatches)
-      .values({
-        id,
-        gameId: GAME_ID,
-        mode: 'pvp',
-        status: 'playing',
-        player1Id: userId,
-        player2Id: partner.id,
-        turnPlayer: 'p2',
-        winnerRole: null,
-        stateJson: JSON.stringify(state),
-        createdAt: ts,
-        updatedAt: ts,
-        finishedAt: null,
-      })
-      .run();
+    const created: GameMatchRow = {
+      id,
+      gameId: SLUG,
+      mode: 'pvp',
+      status: 'playing',
+      player1Id: userId,
+      player2Id: partnerId,
+      turnPlayer: 'p2',
+      winnerRole: null,
+      stateJson: JSON.stringify(state),
+      createdAt: ts,
+      updatedAt: ts,
+      finishedAt: null,
+    };
+    db.insert(gameMatches).values(created).run();
 
-    hub?.broadcastSync({ entities: ['games'], actorId: userId });
-
-    push?.notifyPartner({
+    broadcastGameSync(hub, { actorId: userId, mode: 'pvp' });
+    notifyGamePartner(push, {
       actorId: userId,
-      category: 'games',
-      title: 'Викторина',
+      slug: SLUG,
+      matchId: id,
       body: `${authorName} создал(а) викторину: ${truncatePushText(state.title, 65)}`,
-      url: '/games',
-      tag: `game:quiz:${id}`,
     });
 
-    const created = db.select().from(gameMatches).where(eq(gameMatches.id, id)).get()!;
     return reply.code(201).send({ match: toQuizDto(created, userId, usersMap) });
   });
 
-  app.post('/api/games/quiz/matches/:id/submit', { preHandler: [requireAuth] }, async (request) => {
-    const { id } = idParamSchema.parse(request.params);
+  app.post(`${routePrefix}/matches/:id/submit`, { preHandler: [requireAuth] }, async (request) => {
+    const { id } = gameIdParamSchema.parse(request.params);
     const input = submitQuizAnswersSchema.parse(request.body);
     const userId = request.currentUser.id;
     const ts = now();
 
     const updated = db.transaction((tx) => {
-      const row = tx
-        .select()
-        .from(gameMatches)
-        .where(and(eq(gameMatches.id, id), eq(gameMatches.gameId, GAME_ID)))
-        .get();
-      if (!row) {
-        throw new HttpError(404, 'Раунд викторины не найден');
-      }
-      if (row.player1Id !== userId && row.player2Id !== userId) {
-        throw new HttpError(403, 'Нет доступа к этой викторине');
-      }
+      const { row } = loadParticipantGameMatch(tx, SLUG, id, userId);
       if (row.status !== 'playing') {
         throw new HttpError(409, 'Эта викторина уже завершена');
       }
@@ -279,7 +220,7 @@ export function registerQuizRoutes(
         throw new HttpError(403, 'Эту викторину проходит ваш партнёр');
       }
 
-      const state = parseState(row.stateJson);
+      const state = parseState(row);
       if (input.answers.length !== state.questions.length) {
         throw new HttpError(400, 'Ответьте на все вопросы викторины');
       }
@@ -299,165 +240,110 @@ export function registerQuizRoutes(
       state.percent = scored.percent;
 
       const quizMode: QuizMode = state.mode === 'sync' ? 'sync' : 'classic';
-      const winnerRole: 'p1' | 'p2' | null =
+      const winnerRole: GamePlayerRole | null =
         quizMode === 'sync' ? null : scored.guesserWon ? 'p2' : 'p1';
 
+      const nextJson = JSON.stringify(state);
       tx.update(gameMatches)
         .set({
           status: 'finished',
           winnerRole,
-          stateJson: JSON.stringify(state),
+          stateJson: nextJson,
           updatedAt: ts,
           finishedAt: ts,
         })
         .where(eq(gameMatches.id, id))
         .run();
 
-      const nextRow = tx.select().from(gameMatches).where(eq(gameMatches.id, id)).get();
-      if (!nextRow) throw new HttpError(500, 'Не удалось сохранить ответы');
-      return nextRow;
+      return {
+        ...row,
+        status: 'finished',
+        winnerRole,
+        stateJson: nextJson,
+        updatedAt: ts,
+        finishedAt: ts,
+      };
     });
 
-    hub?.broadcastSync({ entities: ['games', 'analytics'], actorId: userId });
+    broadcastGameSync(hub, { actorId: userId, mode: 'pvp', finished: true });
 
-    const finalState = parseState(updated.stateJson);
-    push?.notifyPartner({
+    const finalState = parseState(updated);
+    notifyGamePartner(push, {
       actorId: userId,
-      category: 'games',
-      title: 'Викторина',
+      slug: SLUG,
+      matchId: updated.id,
       body: `${request.currentUser.name} прошёл(а) викторину: ${finalState.correctCount ?? 0} из ${finalState.questions.length}`,
-      url: '/games',
-      tag: `game:quiz:${updated.id}`,
     });
 
-    const usersMap = loadUsersMap(db);
-    return { match: toQuizDto(updated, userId, usersMap) };
+    return { match: toQuizDto(updated, userId, loadPublicUsersMap(db)) };
+  });
+
+  app.post(`${routePrefix}/matches/:id/abandon`, { preHandler: [requireAuth] }, async (request) => {
+    const { id } = gameIdParamSchema.parse(request.params);
+    const userId = request.currentUser.id;
+    const { row } = loadParticipantGameMatch(db, SLUG, id, userId);
+
+    if (row.status === 'finished' || row.status === 'abandoned') {
+      return { match: toQuizDto(row, userId, loadPublicUsersMap(db)) };
+    }
+
+    const ts = now();
+    db.update(gameMatches)
+      .set({ status: 'abandoned', updatedAt: ts, finishedAt: ts })
+      .where(eq(gameMatches.id, id))
+      .run();
+
+    broadcastGameSync(hub, { actorId: userId, mode: 'pvp' });
+
+    const updated: GameMatchRow = { ...row, status: 'abandoned', updatedAt: ts, finishedAt: ts };
+    return { match: toQuizDto(updated, userId, loadPublicUsersMap(db)) };
   });
 
   app.post(
-    '/api/games/quiz/matches/:id/abandon',
+    `${routePrefix}/matches/:id/reaction`,
     { preHandler: [requireAuth] },
     async (request) => {
-      const { id } = idParamSchema.parse(request.params);
-      const userId = request.currentUser.id;
-      const row = getParticipantMatch(db, id, userId);
-
-      if (row.status === 'finished' || row.status === 'abandoned') {
-        const usersMap = loadUsersMap(db);
-        return { match: toQuizDto(row, userId, usersMap) };
-      }
-
-      const ts = now();
-      db.update(gameMatches)
-        .set({
-          status: 'abandoned',
-          updatedAt: ts,
-          finishedAt: ts,
-        })
-        .where(eq(gameMatches.id, id))
-        .run();
-
-      hub?.broadcastSync({ entities: ['games'], actorId: userId });
-
-      const updated = db.select().from(gameMatches).where(eq(gameMatches.id, id)).get()!;
-      const usersMap = loadUsersMap(db);
-      return { match: toQuizDto(updated, userId, usersMap) };
-    },
-  );
-
-  app.post(
-    '/api/games/quiz/matches/:id/reaction',
-    { preHandler: [requireAuth] },
-    async (request) => {
-      const { id } = idParamSchema.parse(request.params);
+      const { id } = gameIdParamSchema.parse(request.params);
       const { text } = gameReactionInputSchema.parse(request.body);
-      const userId = request.currentUser.id;
-      const row = getParticipantMatch(db, id, userId);
-
-      const myRole: 'p1' | 'p2' = row.player1Id === userId ? 'p1' : 'p2';
-      const ts = now();
-      const state = parseState(row.stateJson);
-      state.lastReaction = { by: myRole, text, at: ts };
-
-      db.update(gameMatches)
-        .set({ stateJson: JSON.stringify(state), updatedAt: ts })
-        .where(eq(gameMatches.id, id))
-        .run();
-
-      hub?.broadcastSync({ entities: ['games'], actorId: userId });
-
-      const updated = db.select().from(gameMatches).where(eq(gameMatches.id, id)).get()!;
-      const usersMap = loadUsersMap(db);
-      return { match: toQuizDto(updated, userId, usersMap) };
+      const updated = executeGameReaction({
+        db,
+        hub,
+        push,
+        slug: SLUG,
+        matchId: id,
+        userId: request.currentUser.id,
+        actorName: request.currentUser.name,
+        text,
+        timestamp: now(),
+        parseState,
+        setReaction: (state, role, msg, ts) => {
+          state.lastReaction = { by: role, text: msg, at: ts };
+        },
+      });
+      return { match: toQuizDto(updated, request.currentUser.id, loadPublicUsersMap(db)) };
     },
   );
 
   app.post(
-    '/api/games/quiz/matches/:id/claim-wager',
+    `${routePrefix}/matches/:id/claim-wager`,
     { preHandler: [requireAuth] },
-    async (request) => {
-      const { id } = idParamSchema.parse(request.params);
-      const userId = request.currentUser.id;
-      const row = getParticipantMatch(db, id, userId);
-
-      if (row.status !== 'finished') {
-        throw new HttpError(400, 'Купон можно получить только после завершения викторины');
-      }
-      const winnerId = resolveWinnerUserId(row);
-      if (winnerId !== userId) {
-        throw new HttpError(403, 'Забрать желание может только победитель');
-      }
-      const loserId = row.player1Id === userId ? row.player2Id : row.player1Id;
-      if (!loserId) throw new HttpError(400, 'Партнёр не найден');
-
-      const ts = now();
-      const couponId = generateId('cp');
-      let wagerText = '';
-
-      const updated = db.transaction((tx) => {
-        const fresh = tx.select().from(gameMatches).where(eq(gameMatches.id, id)).get()!;
-        const state = parseState(fresh.stateJson);
-        if (!state.wager) throw new HttpError(400, 'Эта викторина была без желания на кону');
-        if (state.wagerCouponId) throw new HttpError(409, 'Купон за эту викторину уже получен');
-
-        wagerText = state.wager;
-        tx.insert(coupons)
-          .values({
-            id: couponId,
-            title: wagerText,
-            description: 'Выиграно в «Викторине»',
-            icon: pickCouponIconForWager(wagerText),
-            fromUserId: loserId,
-            toUserId: userId,
-            status: 'active',
-            redeemedAt: null,
-            fulfilledAt: null,
-            createdAt: ts,
-            updatedAt: ts,
-          })
-          .run();
-
-        state.wagerCouponId = couponId;
-        tx.update(gameMatches)
-          .set({ stateJson: JSON.stringify(state), updatedAt: ts })
-          .where(eq(gameMatches.id, id))
-          .run();
-
-        return tx.select().from(gameMatches).where(eq(gameMatches.id, id)).get()!;
+    async (request, reply) => {
+      const { id } = gameIdParamSchema.parse(request.params);
+      const { updatedRow, couponId } = executeClaimGameWager({
+        db,
+        hub,
+        push,
+        slug: SLUG,
+        matchId: id,
+        userId: request.currentUser.id,
+        actorName: request.currentUser.name,
+        timestamp: now(),
+        parseState,
       });
-
-      hub?.broadcastSync({ entities: ['games', 'together'], actorId: userId });
-      push?.notifyPartner({
-        actorId: userId,
-        category: 'games',
-        title: 'Викторина · купон',
-        body: `${request.currentUser.name} забрал(а) выигрышный купон: «${wagerText}»`,
-        url: '/together?tab=coupons',
-        tag: `game:quiz:wager:${id}`,
+      return reply.code(201).send({
+        match: toQuizDto(updatedRow, request.currentUser.id, loadPublicUsersMap(db)),
+        couponId,
       });
-
-      const usersMap = loadUsersMap(db);
-      return { match: toQuizDto(updated, userId, usersMap), couponId };
     },
   );
 }

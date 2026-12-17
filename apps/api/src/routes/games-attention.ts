@@ -13,10 +13,11 @@ import {
 import { and, desc, eq, inArray, or } from 'drizzle-orm';
 import { type FastifyInstance } from 'fastify';
 import { type AppDb } from '../db/index.js';
-import { gameMatches, users } from '../db/schema.js';
+import { gameMatches } from '../db/schema.js';
 import { type AppEnv } from '../env.js';
 import { currentMoscowDate } from '../lib/date.js';
 import { createRequireAuth } from '../plugins/auth.js';
+import { getPartner, loadPublicUsersMap } from '../services/users.js';
 
 const ALL_SLUGS: readonly GameSlug[] = ['battleship', 'uno-deluxe', 'gomoku', 'quiz'];
 
@@ -41,10 +42,7 @@ export function registerGamesAttentionRoutes(
 
   app.get('/api/games/attention', { preHandler: [requireAuth] }, async (request) => {
     const userId = request.currentUser.id;
-    const usersMap = new Map<string, { id: string; name: string }>();
-    for (const u of db.select({ id: users.id, name: users.name }).from(users).all()) {
-      usersMap.set(u.id, u);
-    }
+    const usersMap = loadPublicUsersMap(db);
 
     const activeRows = db
       .select()
@@ -164,8 +162,7 @@ export function registerGamesAttentionRoutes(
 
   app.get('/api/games/overview', { preHandler: [requireAuth] }, async (request) => {
     const userId = request.currentUser.id;
-    const allUsers = db.select({ id: users.id, name: users.name }).from(users).all();
-    const partner = allUsers.find((u) => u.id !== userId) ?? null;
+    const partner = getPartner(db, userId);
 
     const finishedPvpRows = db
       .select({

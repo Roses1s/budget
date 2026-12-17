@@ -3,7 +3,7 @@
  * безопасного парсинга состояния матча и преобразования быстрых реакций в клиентский DTO.
  */
 import { type CouponIcon, type GameReactionDto } from '@budget/shared';
-import { type GameMatchRow, type UserRow } from '../db/schema.js';
+import { type GameMatchRow } from '../db/schema.js';
 import { HttpError } from './errors.js';
 
 export interface InternalGameReaction {
@@ -58,7 +58,7 @@ export function toGameReactionDto(
   raw: InternalGameReaction | null | undefined,
   myRole: 'p1' | 'p2',
   row: GameMatchRow,
-  usersMap: Map<string, UserRow>,
+  usersMap: Map<string, { name: string }>,
 ): GameReactionDto | null {
   if (!raw) return null;
   const senderId = raw.by === 'p1' ? row.player1Id : row.player2Id;
