@@ -655,7 +655,7 @@ function executeBotTurns(
         opponentUnoAfter: false,
       });
       const playChoice = chooseUnoBotDecision({
-        hand: [drawnCard],
+        hand: state.p2Hand,
         topCard,
         activeColor: state.activeColor,
         pendingDraw: 0,
@@ -712,6 +712,22 @@ function executeBotTurns(
     break;
   }
 
+  // Safety cap reached (e.g. long chain of Skip/Reverse in 1v1): hand turn back so the match never deadlocks
+  if (turn === 'p2') {
+    const text = `${botName} завершает серию и передаёт ход`;
+    pushEvent(state, { by: 'p2', type: 'pass', text, at: ts + safety + 1 });
+    steps.push({
+      type: 'pass',
+      text,
+      opponentCardCountAfter: state.p2Hand.length,
+      activeColorAfter: state.activeColor,
+      topCardAfter: getTopCard(state),
+      pendingDrawAfter: state.pendingDraw,
+      opponentUnoAfter: state.unoDeclared.p2 && state.p2Hand.length === 1,
+    });
+    turn = 'p1';
+  }
+
   return { nextTurn: turn, finished: false, botSteps: steps };
 }
 
@@ -757,10 +773,11 @@ export function registerUnoRoutes(
     return row;
   };
 
-  const notifyUnoUpdate = (actorUserId: string) => {
+  const notifyUnoUpdate = (actorUserId: string, opts: { mode: string; finished?: boolean }) => {
     hub.broadcastSync({
-      entities: ['games'],
+      entities: opts.finished ? ['games', 'analytics'] : ['games'],
       actorId: actorUserId,
+      onlyUserId: opts.mode === 'pvp' ? undefined : actorUserId,
     });
   };
 
@@ -900,7 +917,7 @@ export function registerUnoRoutes(
       partnerId,
     });
 
-    notifyUnoUpdate(userId);
+    notifyUnoUpdate(userId, { mode: body.mode });
 
     if (body.mode === 'pvp' && partnerId) {
       const rulesText = body.rules === 'stack' ? ' (Цепочка +2/+4)' : '';
@@ -1012,7 +1029,7 @@ export function registerUnoRoutes(
         };
       });
 
-      notifyUnoUpdate(userId);
+      notifyUnoUpdate(userId, { mode: updated.mode, finished: status === 'finished' });
 
       if (updated.mode === 'pvp') {
         if (status === 'finished') {
@@ -1187,7 +1204,7 @@ export function registerUnoRoutes(
         },
       );
 
-      notifyUnoUpdate(userId);
+      notifyUnoUpdate(userId, { mode: updated.mode, finished: updated.status === 'finished' });
 
       if (updated.mode === 'pvp' && nextTurn !== role) {
         push.notifyPartner({
@@ -1282,7 +1299,7 @@ export function registerUnoRoutes(
         return { updated: nextRow, botSteps: bSteps };
       });
 
-      notifyUnoUpdate(userId);
+      notifyUnoUpdate(userId, { mode: updated.mode, finished: updated.status === 'finished' });
 
       if (updated.mode === 'pvp') {
         push.notifyPartner({
@@ -1368,7 +1385,7 @@ export function registerUnoRoutes(
         return nextRow;
       });
 
-      notifyUnoUpdate(userId);
+      notifyUnoUpdate(userId, { mode: updated.mode });
 
       if (updated.mode === 'pvp') {
         push.notifyPartner({
@@ -1423,7 +1440,7 @@ export function registerUnoRoutes(
         return nextRow;
       });
 
-      notifyUnoUpdate(userId);
+      notifyUnoUpdate(userId, { mode: updated.mode });
 
       return {
         match: sanitizeForUser(updated, userId, usersMap),
@@ -1476,7 +1493,7 @@ export function registerUnoRoutes(
       });
 
       if (changed) {
-        notifyUnoUpdate(userId);
+        notifyUnoUpdate(userId, { mode: updated.mode, finished: updated.status === 'finished' });
       }
 
       return {
@@ -1581,7 +1598,7 @@ export function registerUnoRoutes(
         });
       }
 
-      notifyUnoUpdate(userId);
+      notifyUnoUpdate(userId, { mode: result.mode });
 
       if (result.mode === 'pvp' && result.partnerId) {
         push.notifyPartner({

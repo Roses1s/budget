@@ -5,8 +5,9 @@ import {
   type UnoMatchStateDto,
 } from '@budget/shared';
 import { eq } from 'drizzle-orm';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { gameMatches } from '../db/schema.js';
+import { RealtimeHub } from '../realtime/hub.js';
 import { createTestHarness } from './test-helpers.js';
 
 const VANYA = { email: 'vanya@tanyavanya.ru', password: 'Password123!' };
@@ -581,6 +582,132 @@ describe('UNO API, Bot, PvP, Zero-Card-Leak & Wager Coupons (v1.15.0)', () => {
       ).json<{ match: UnoMatchStateDto }>().match;
       expect(vanyaAfter.canDeclareUno).toBe(false);
     } finally {
+      await h.close();
+    }
+  });
+
+  it('chooses wild color from full bot hand after drawing, breaks infinite skip chains via safety fallback, and scopes bot broadcasts', async () => {
+    const h = await createTestHarness(true);
+    const randomSpy = vi.spyOn(Math, 'random').mockReturnValue(0);
+    const broadcastSpy = vi.spyOn(RealtimeHub.prototype, 'broadcastSync');
+    try {
+      const vanyaCookie = await h.loginAs(VANYA.email, VANYA.password);
+      const meRes = await h.app.inject({
+        method: 'GET',
+        url: '/api/auth/me',
+        headers: { cookie: vanyaCookie },
+      });
+      const vanyaId = meRes.json<{ user: { id: string } }>().user.id;
+
+      // 1. Bot draws a wild card and must pick 'blue' based on its remaining hand (not 'red' from empty hand with rng=0)
+      broadcastSpy.mockClear();
+      const createRes = await h.app.inject({
+        method: 'POST',
+        url: '/api/games/uno-deluxe/matches',
+        headers: { cookie: vanyaCookie },
+        payload: { mode: 'bot_hard', rules: 'classic' },
+      });
+      expect(createRes.statusCode).toBe(201);
+      const matchId = createRes.json<{ match: UnoMatchStateDto }>().match.id;
+      expect(broadcastSpy).toHaveBeenCalledWith(
+        expect.objectContaining({ entities: ['games'], onlyUserId: vanyaId }),
+      );
+
+      const row = h.dbCtx.db.select().from(gameMatches).where(eq(gameMatches.id, matchId)).get()!;
+      const state = JSON.parse(row.stateJson) as Record<string, unknown>;
+      state.activeColor = 'red';
+      state.discardPile = [{ id: 'r_1_a', color: 'red', value: '1' }];
+      state.p1Hand = [
+        { id: 'r_2_a', color: 'red', value: '2' },
+        { id: 'r_9_a', color: 'red', value: '9' },
+        { id: 'y_7_a', color: 'yellow', value: '7' },
+      ];
+      state.p2Hand = [
+        { id: 'b_3_a', color: 'blue', value: '3' },
+        { id: 'b_4_a', color: 'blue', value: '4' },
+        { id: 'b_5_a', color: 'blue', value: '5' },
+        { id: 'b_6_a', color: 'blue', value: '6' },
+      ];
+      state.deck = [{ id: 'w_draw_1', color: 'wild', value: 'wild' }];
+      h.dbCtx.db
+        .update(gameMatches)
+        .set({ stateJson: JSON.stringify(state), turnPlayer: 'p1' })
+        .where(eq(gameMatches.id, matchId))
+        .run();
+
+      const playWildRes = await h.app.inject({
+        method: 'POST',
+        url: `/api/games/uno-deluxe/matches/${matchId}/play`,
+        headers: { cookie: vanyaCookie },
+        payload: { cardIds: ['r_2_a'] },
+      });
+      expect(playWildRes.statusCode).toBe(200);
+      const afterWild = playWildRes.json<{ match: UnoMatchStateDto; botSteps: UnoBotStep[] }>();
+      expect(afterWild.match.topCard.id).toBe('w_draw_1');
+      expect(afterWild.match.activeColor).toBe('blue');
+      expect(afterWild.match.isMyTurn).toBe(true);
+
+      // 2. Safety cap (14) on consecutive Skip cards hands turn back to player instead of deadlocking
+      const skipHand = Array.from({ length: 16 }, (_, i) => ({
+        id: `r_skip_${i}`,
+        color: 'red',
+        value: 'skip',
+      }));
+      skipHand.push({ id: 'g_8_tail', color: 'green', value: '8' });
+
+      const row2 = h.dbCtx.db.select().from(gameMatches).where(eq(gameMatches.id, matchId)).get()!;
+      const state2 = JSON.parse(row2.stateJson) as Record<string, unknown>;
+      state2.activeColor = 'red';
+      state2.discardPile = [{ id: 'r_3_base', color: 'red', value: '3' }];
+      state2.p1Hand = [
+        { id: 'r_4_p1', color: 'red', value: '4' },
+        { id: 'r_5_p1', color: 'red', value: '5' },
+        { id: 'y_6_p1', color: 'yellow', value: '6' },
+      ];
+      state2.p2Hand = skipHand;
+      state2.deck = [{ id: 'y_1_d', color: 'yellow', value: '1' }];
+      h.dbCtx.db
+        .update(gameMatches)
+        .set({ stateJson: JSON.stringify(state2), turnPlayer: 'p1' })
+        .where(eq(gameMatches.id, matchId))
+        .run();
+
+      const skipRes = await h.app.inject({
+        method: 'POST',
+        url: `/api/games/uno-deluxe/matches/${matchId}/play`,
+        headers: { cookie: vanyaCookie },
+        payload: { cardIds: ['r_4_p1'] },
+      });
+      expect(skipRes.statusCode).toBe(200);
+      const afterSkip = skipRes.json<{ match: UnoMatchStateDto }>().match;
+      expect(afterSkip.status).toBe('playing');
+      expect(afterSkip.isMyTurn).toBe(true);
+
+      const dbRowAfterSkip = h.dbCtx.db
+        .select({ turnPlayer: gameMatches.turnPlayer })
+        .from(gameMatches)
+        .where(eq(gameMatches.id, matchId))
+        .get()!;
+      expect(dbRowAfterSkip.turnPlayer).toBe('p1');
+
+      // 3. Surrendering a started bot match includes 'analytics' and keeps onlyUserId
+      broadcastSpy.mockClear();
+      const surrenderRes = await h.app.inject({
+        method: 'POST',
+        url: `/api/games/uno-deluxe/matches/${matchId}/surrender`,
+        headers: { cookie: vanyaCookie },
+      });
+      expect(surrenderRes.statusCode).toBe(200);
+      expect(surrenderRes.json<{ match: UnoMatchStateDto }>().match.status).toBe('finished');
+      expect(broadcastSpy).toHaveBeenCalledWith(
+        expect.objectContaining({
+          entities: expect.arrayContaining(['games', 'analytics']),
+          onlyUserId: vanyaId,
+        }),
+      );
+    } finally {
+      randomSpy.mockRestore();
+      broadcastSpy.mockRestore();
       await h.close();
     }
   });
