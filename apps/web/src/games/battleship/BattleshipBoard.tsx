@@ -8,7 +8,7 @@ import {
   type ShipPlacement,
   type ShotRecord,
 } from '@budget/shared';
-import { useMemo, useRef } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { ShipSvg } from './ShipSvg';
 
 interface BattleshipBoardProps {
@@ -126,6 +126,23 @@ export function BattleshipBoard({
     }
     return ids;
   }, [ships, shots]);
+
+  const prevSunkIdsRef = useRef<Set<string> | null>(null);
+  const [justSunkIds, setJustSunkIds] = useState<Set<string>>(() => new Set());
+
+  useEffect(() => {
+    const prev = prevSunkIdsRef.current;
+    prevSunkIdsRef.current = sunkShipIds;
+    if (!prev || sunkShipIds.size <= prev.size) return;
+    const newlySunk: string[] = [];
+    for (const id of sunkShipIds) {
+      if (!prev.has(id)) newlySunk.push(id);
+    }
+    if (newlySunk.length === 0) return;
+    setJustSunkIds(new Set(newlySunk));
+    const timer = window.setTimeout(() => setJustSunkIds(new Set()), 600);
+    return () => window.clearTimeout(timer);
+  }, [sunkShipIds]);
 
   const previewSet = useMemo(
     () => new Set(previewCells.map((c) => coordKey(c.x, c.y))),
@@ -374,12 +391,20 @@ export function BattleshipBoard({
                       >
                         {shot?.result === 'hit' || shot?.result === 'sunk' ? (
                           <span
-                            className={
-                              isLast
-                                ? 'flex h-full w-full items-center justify-center animate-shot-pop'
-                                : 'flex h-full w-full items-center justify-center'
-                            }
+                            className={`relative flex h-full w-full items-center justify-center ${
+                              isLast ? 'animate-shot-pop' : ''
+                            }`}
                           >
+                            {isLast ? (
+                              <span
+                                aria-hidden="true"
+                                className="animate-hit-ring pointer-events-none absolute inset-0 rounded-full border-2"
+                                style={{
+                                  borderColor:
+                                    shot.result === 'sunk' ? '#ef4444' : 'var(--paper-hit)',
+                                }}
+                              />
+                            ) : null}
                             <PenCross compact={compact} />
                           </span>
                         ) : shot?.result === 'miss' ? (
@@ -434,7 +459,7 @@ export function BattleshipBoard({
                     }}
                     className={`absolute flex items-center justify-center transition-opacity ${
                       isDragging ? 'opacity-25' : 'opacity-100'
-                    }`}
+                    } ${justSunkIds.has(ship.id) ? 'animate-ship-sink' : ''}`}
                   >
                     <ShipSvg
                       length={ship.length}

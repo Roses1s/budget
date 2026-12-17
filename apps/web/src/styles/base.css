@@ -206,6 +206,46 @@
     forwards;
 }
 
+@keyframes hit-ring {
+  0% {
+    opacity: 0.9;
+    transform: scale(0.35);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(1.7);
+  }
+}
+
+.animate-hit-ring {
+  animation: hit-ring 480ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+@keyframes ship-sink {
+  0% {
+    transform: translate3d(0, 0, 0) scale(1);
+    filter: brightness(1);
+  }
+  20% {
+    transform: translate3d(-2px, 1px, 0) scale(1.03);
+    filter: brightness(1.3);
+  }
+  45% {
+    transform: translate3d(2px, -1px, 0) scale(0.99);
+  }
+  70% {
+    transform: translate3d(-1px, 1px, 0) scale(0.97);
+  }
+  100% {
+    transform: translate3d(0, 0, 0) scale(1);
+    filter: brightness(1);
+  }
+}
+
+.animate-ship-sink {
+  animation: ship-sink 520ms ease-out;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .animate-sheet-in,
   .animate-modal-in,
@@ -214,11 +254,14 @@
   .animate-fab-item-in,
   .animate-shot-pop,
   .animate-pin-shake,
-  .animate-confetti-piece {
+  .animate-confetti-piece,
+  .animate-hit-ring,
+  .animate-ship-sink {
     animation: none !important;
   }
 
-  .animate-confetti-piece {
+  .animate-confetti-piece,
+  .animate-hit-ring {
     display: none !important;
   }
 

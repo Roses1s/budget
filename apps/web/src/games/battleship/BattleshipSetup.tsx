@@ -3,6 +3,8 @@ import {
   canPlaceShip,
   coordKey,
   FLEET_SIZES,
+  generateCenterFleet,
+  generateCornerFleet,
   generateEdgeFleet,
   generateRandomFleet,
   getShipCells,
@@ -11,7 +13,18 @@ import {
   type ShipOrientation,
   type ShipPlacement,
 } from '@budget/shared';
-import { Check, Gift, History, LayoutPanelLeft, RotateCw, Shuffle, Trash2, X } from 'lucide-react';
+import {
+  Check,
+  Crosshair,
+  Gift,
+  History,
+  LayoutGrid,
+  LayoutPanelLeft,
+  RotateCw,
+  Shuffle,
+  Trash2,
+  X,
+} from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { triggerHaptic } from '../../lib/haptics';
 import { BattleshipBoard } from './BattleshipBoard';
@@ -318,6 +331,20 @@ export function BattleshipSetup({
     setHint('Применена схема «По краям»');
   };
 
+  const handleCornerPreset = () => {
+    triggerHaptic(10);
+    setShips(generateCornerFleet());
+    setSelectedShipId(null);
+    setHint('Применена схема «Углы»');
+  };
+
+  const handleCenterPreset = () => {
+    triggerHaptic(10);
+    setShips(generateCenterFleet());
+    setSelectedShipId(null);
+    setHint('Применена схема «Центр»');
+  };
+
   const handleLastPreset = () => {
     if (!savedFleet) return;
     triggerHaptic(10);
@@ -451,6 +478,24 @@ export function BattleshipSetup({
             >
               <LayoutPanelLeft className="h-3.5 w-3.5 text-accent" />
               <span>По краям</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={handleCornerPreset}
+              className="no-select inline-flex h-10 items-center justify-center gap-1.5 rounded-xl border border-border bg-bg px-3 text-xs font-medium text-text transition-colors hover:bg-surface-subtle"
+            >
+              <LayoutGrid className="h-3.5 w-3.5 text-accent" />
+              <span>Углы</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={handleCenterPreset}
+              className="no-select inline-flex h-10 items-center justify-center gap-1.5 rounded-xl border border-border bg-bg px-3 text-xs font-medium text-text transition-colors hover:bg-surface-subtle"
+            >
+              <Crosshair className="h-3.5 w-3.5 text-accent" />
+              <span>Центр</span>
             </button>
 
             {savedFleet ? (

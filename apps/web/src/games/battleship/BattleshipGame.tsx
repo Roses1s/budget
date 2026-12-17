@@ -1,6 +1,5 @@
 import {
   BATTLESHIP_QUICK_PHRASES,
-  BATTLESHIP_WAGER_PRESETS,
   coordKey,
   formatCoord,
   type BattleshipMode,
@@ -44,6 +43,7 @@ import { useRealtimeStore } from '../../store/realtime';
 import { CleanupBotMatchesButton } from '../shared/CleanupBotMatchesButton';
 import { formatMovesCount } from '../shared/format';
 import { GameReactionBar } from '../shared/GameReactionBar';
+import { GameWagerPicker } from '../shared/GameWagerPicker';
 import { PartnerOnlineBadge } from '../shared/PartnerOnlineBadge';
 import { BattleshipBoard } from './BattleshipBoard';
 import { BattleshipSetup } from './BattleshipSetup';
@@ -60,6 +60,17 @@ import {
   useSurrenderBattleshipMutation,
 } from './hooks';
 import { playBattleshipSound, readSoundEnabled, saveSoundEnabled } from './sound';
+
+type BattleshipBotSpeed = '1x' | '2x';
+const BOT_SPEED_STORAGE_KEY = 'tv-battleship-bot-speed';
+
+function readBotSpeed(): BattleshipBotSpeed {
+  try {
+    return localStorage.getItem(BOT_SPEED_STORAGE_KEY) === '2x' ? '2x' : '1x';
+  } catch {
+    return '1x';
+  }
+}
 
 const MODE_LABELS: Record<BattleshipMode, string> = {
   pvp: 'Онлайн 1 на 1',
@@ -169,6 +180,19 @@ export function BattleshipGame() {
   const [markMode, setMarkMode] = useState(false);
   const [markedKeys, setMarkedKeys] = useState<Set<string>>(() => readMarks(matchId));
   const [soundEnabled, setSoundEnabled] = useState<boolean>(() => readSoundEnabled());
+  const [botSpeed, setBotSpeed] = useState<BattleshipBotSpeed>(() => readBotSpeed());
+  const toggleBotSpeed = () => {
+    setBotSpeed((prev) => {
+      const next: BattleshipBotSpeed = prev === '1x' ? '2x' : '1x';
+      try {
+        localStorage.setItem(BOT_SPEED_STORAGE_KEY, next);
+      } catch {
+        // ignore
+      }
+      triggerHaptic(6);
+      return next;
+    });
+  };
   const [surrenderOpen, setSurrenderOpen] = useState(false);
   const [summaryOpen, setSummaryOpen] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
@@ -410,6 +434,8 @@ export function BattleshipGame() {
       if (res.botShots.length > 0) {
         clearReplayTimers();
         const shotsToReplay = res.botShots;
+        const stepMs = botSpeed === '2x' ? 150 : 340;
+        const endPadMs = botSpeed === '2x' ? 180 : 420;
         setBotReplay({
           shots: shotsToReplay,
           revealedCount: 0,
@@ -424,7 +450,7 @@ export function BattleshipGame() {
               if (bShot.result === 'sunk') triggerHaptic(18);
               else if (bShot.result === 'hit') triggerHaptic(10);
             },
-            (idx + 1) * 340,
+            (idx + 1) * stepMs,
           );
           replayTimersRef.current.push(timer);
         });
@@ -433,7 +459,7 @@ export function BattleshipGame() {
           () => {
             setBotReplay(null);
           },
-          shotsToReplay.length * 340 + 420,
+          shotsToReplay.length * stepMs + endPadMs,
         );
         replayTimersRef.current.push(endTimer);
       }
@@ -530,6 +556,22 @@ export function BattleshipGame() {
                 className="no-select inline-flex h-10 w-10 items-center justify-center rounded-xl border border-border bg-surface text-text-secondary transition-colors hover:bg-surface-subtle hover:text-text disabled:opacity-50"
               >
                 <RefreshCw className={`h-4 w-4 ${matchQuery.isFetching ? 'animate-spin' : ''}`} />
+              </button>
+            ) : null}
+
+            {match && match.mode !== 'pvp' && match.status === 'playing' ? (
+              <button
+                type="button"
+                onClick={toggleBotSpeed}
+                aria-label={`Скорость хода бота: ${botSpeed === '2x' ? 'ускоренная 2×' : 'обычная 1×'}`}
+                title="Скорость ответа бота"
+                className={`no-select inline-flex h-10 items-center justify-center rounded-xl border px-2.5 text-xs font-semibold tabular-nums transition-colors ${
+                  botSpeed === '2x'
+                    ? 'border-accent/50 bg-accent-soft text-accent'
+                    : 'border-border bg-surface text-text-secondary hover:bg-surface-subtle hover:text-text'
+                }`}
+              >
+                {botSpeed === '2x' ? '2×' : '1×'}
               </button>
             ) : null}
 
@@ -1312,42 +1354,12 @@ export function BattleshipGame() {
             </div>
 
             {/* Optional wager ("Партия на желание") */}
-            <div className="mt-3 space-y-2 border-t border-border pt-3">
-              <div className="flex items-center gap-1.5 text-xs font-medium text-text-secondary">
-                <Gift className="h-3.5 w-3.5 text-accent" />
-                <span>На желание (необязательно)</span>
-              </div>
-              <input
-                type="text"
+            <div className="mt-3">
+              <GameWagerPicker
                 value={wagerInput}
-                onChange={(e) => setWagerInput(e.target.value)}
-                maxLength={80}
-                placeholder="Например: Кофе в постель"
-                aria-label="Желание на кону"
-                className="w-full rounded-xl border border-border bg-bg px-3 py-2 text-base text-text outline-none placeholder:text-text-muted focus:border-accent sm:text-sm"
+                onChange={setWagerInput}
+                label="На желание (необязательно)"
               />
-              <div className="flex flex-wrap gap-1.5">
-                {BATTLESHIP_WAGER_PRESETS.map((preset) => {
-                  const selected = wagerInput.trim() === preset;
-                  return (
-                    <button
-                      key={preset}
-                      type="button"
-                      onClick={() => {
-                        triggerHaptic(6);
-                        setWagerInput(selected ? '' : preset);
-                      }}
-                      className={`no-select rounded-full px-2.5 py-1 text-[11px] font-medium transition-colors ${
-                        selected
-                          ? 'bg-accent text-accent-fg'
-                          : 'border border-border bg-bg text-text-secondary hover:text-text'
-                      }`}
-                    >
-                      {preset}
-                    </button>
-                  );
-                })}
-              </div>
             </div>
 
             <button

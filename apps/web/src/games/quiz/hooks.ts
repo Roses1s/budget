@@ -1,13 +1,18 @@
 import {
+  type CreateQuizCustomQuestionInput,
   type CreateQuizMatchInput,
+  type QuizCustomQuestionDto,
+  type QuizCustomQuestionsResponse,
   type QuizListResponse,
   type QuizMatchDto,
+  type RematchQuizMatchInput,
 } from '@budget/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { apiFetch } from '../../lib/api';
 import { useGamePolling } from '../shared/useGamePolling';
 
 export const QUIZ_LIST_KEY = ['games', 'quiz', 'matches'] as const;
+export const QUIZ_CUSTOM_QUESTIONS_KEY = ['games', 'quiz', 'custom-questions'] as const;
 
 const hasActiveQuizList = (data: QuizListResponse) => data.activeMatches.length > 0;
 const isWaitingQuizList = (data: QuizListResponse) => data.activeMatches.some((m) => !m.canSubmit);
@@ -175,6 +180,79 @@ export function useClaimQuizWagerMutation(
       qc.setQueryData(['games', 'quiz', 'match', res.match.id], { match: res.match });
       void qc.invalidateQueries({ queryKey: ['together'] });
       callbacks?.onSuccess?.(res);
+    },
+  });
+}
+
+export function useRematchQuizMatchMutation(
+  callbacks?: MatchMutationCallbacks<{ match: QuizMatchDto }>,
+) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, input }: { id: string; input: RematchQuizMatchInput }) =>
+      apiFetch<{ match: QuizMatchDto }>(`/api/games/quiz/matches/${id}/rematch`, {
+        method: 'POST',
+        body: JSON.stringify(input),
+      }),
+    onSuccess: (res) => {
+      qc.setQueryData<QuizListResponse>(QUIZ_LIST_KEY, (prev) =>
+        applyQuizMatchToCache(prev, res.match),
+      );
+      qc.setQueryData(['games', 'quiz', 'match', res.match.id], res);
+      void qc.invalidateQueries({ queryKey: ['games', 'attention'] });
+      void qc.invalidateQueries({ queryKey: QUIZ_LIST_KEY });
+      callbacks?.onSuccess?.(res);
+    },
+    onError: (err) => {
+      callbacks?.onError?.(err);
+    },
+  });
+}
+
+export function useQuizCustomQuestionsQuery(enabled = true) {
+  return useQuery({
+    queryKey: QUIZ_CUSTOM_QUESTIONS_KEY,
+    queryFn: () => apiFetch<QuizCustomQuestionsResponse>('/api/games/quiz/custom-questions'),
+    enabled,
+    staleTime: 20_000,
+  });
+}
+
+export function useCreateQuizCustomQuestionMutation(
+  callbacks?: MatchMutationCallbacks<{ item: QuizCustomQuestionDto }>,
+) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (input: CreateQuizCustomQuestionInput) =>
+      apiFetch<{ item: QuizCustomQuestionDto }>('/api/games/quiz/custom-questions', {
+        method: 'POST',
+        body: JSON.stringify(input),
+      }),
+    onSuccess: (res) => {
+      void qc.invalidateQueries({ queryKey: QUIZ_CUSTOM_QUESTIONS_KEY });
+      callbacks?.onSuccess?.(res);
+    },
+    onError: (err) => {
+      callbacks?.onError?.(err);
+    },
+  });
+}
+
+export function useDeleteQuizCustomQuestionMutation(
+  callbacks?: MatchMutationCallbacks<{ ok: true }>,
+) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) =>
+      apiFetch<{ ok: true }>(`/api/games/quiz/custom-questions/${id}`, {
+        method: 'DELETE',
+      }),
+    onSuccess: (res) => {
+      void qc.invalidateQueries({ queryKey: QUIZ_CUSTOM_QUESTIONS_KEY });
+      callbacks?.onSuccess?.(res);
+    },
+    onError: (err) => {
+      callbacks?.onError?.(err);
     },
   });
 }

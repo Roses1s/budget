@@ -1,4 +1,6 @@
 import {
+  normalizeQuizPrompt,
+  pickFreshQuizTemplates,
   QUIZ_CATEGORY_LABELS,
   QUIZ_MAX_QUESTIONS,
   QUIZ_MIN_QUESTIONS,
@@ -6,10 +8,13 @@ import {
   QUIZ_QUICK_PHRASES,
   resolveQuizTemplateOptions,
   type QuizCategory,
+  type QuizCustomQuestionDto,
   type QuizMatchDto,
   type QuizMode,
 } from '@budget/shared';
 import {
+  BookmarkCheck,
+  BookmarkPlus,
   Check,
   CheckCircle2,
   Flag,
@@ -17,6 +22,7 @@ import {
   HeartHandshake,
   Plus,
   RefreshCw,
+  RotateCcw,
   Shuffle,
   Sparkles,
   Trash2,
@@ -24,6 +30,7 @@ import {
   Volume2,
   VolumeX,
   XCircle,
+  Zap,
 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
@@ -39,10 +46,14 @@ import { playGameSound, readGameSoundEnabled, saveGameSoundEnabled } from '../sh
 import {
   useAbandonQuizMatchMutation,
   useClaimQuizWagerMutation,
+  useCreateQuizCustomQuestionMutation,
   useCreateQuizMatchMutation,
+  useDeleteQuizCustomQuestionMutation,
+  useQuizCustomQuestionsQuery,
   useQuizMatchesQuery,
   useQuizMatchQuery,
   useQuizReactionMutation,
+  useRematchQuizMatchMutation,
   useSubmitQuizAnswersMutation,
 } from './hooks';
 
@@ -53,22 +64,20 @@ interface DraftQuestion {
   correctIndex: number;
 }
 
+type BuilderCategoryTab = QuizCategory | 'all' | 'custom';
+
+const EMPTY_USED_PROMPTS: ReadonlySet<string> = new Set();
+
 function pickRandomDraftQuestions(
   count = 5,
   category: QuizCategory | 'all' = 'all',
   p1 = 'Таня',
   p2 = 'Ваня',
+  usedPrompts: ReadonlySet<string> = EMPTY_USED_PROMPTS,
+  excludePrompts?: ReadonlySet<string>,
 ): DraftQuestion[] {
-  const filtered =
-    category === 'all'
-      ? QUIZ_QUESTION_BANK
-      : QUIZ_QUESTION_BANK.filter((q) => q.category === category);
-  const pool = [...(filtered.length >= count ? filtered : QUIZ_QUESTION_BANK)];
-  for (let i = pool.length - 1; i > 0; i -= 1) {
-    const j = Math.floor(Math.random() * (i + 1));
-    [pool[i], pool[j]] = [pool[j]!, pool[i]!];
-  }
-  return pool.slice(0, count).map((tpl, idx) => ({
+  const picked = pickFreshQuizTemplates({ count, category, usedPrompts, excludePrompts });
+  return picked.map((tpl, idx) => ({
     key: `${tpl.id}-${Date.now()}-${idx}`,
     prompt: tpl.prompt,
     options: resolveQuizTemplateOptions(tpl.options, p1, p2),
@@ -102,13 +111,15 @@ export default function QuizGame() {
   // Builder overlay state
   const [builderOpen, setBuilderOpen] = useState(false);
   const [builderMode, setBuilderMode] = useState<QuizMode>('classic');
-  const [builderCategory, setBuilderCategory] = useState<QuizCategory | 'all'>('all');
+  const [builderCategory, setBuilderCategory] = useState<BuilderCategoryTab>('all');
+  const [rematchSourceId, setRematchSourceId] = useState<string | null>(null);
   const [quizTitle, setQuizTitle] = useState('');
   const [quizWager, setQuizWager] = useState('');
   const [draftQuestions, setDraftQuestions] = useState<DraftQuestion[]>(() =>
     pickRandomDraftQuestions(5, 'all'),
   );
   const [builderError, setBuilderError] = useState<string | null>(null);
+  const [builderNotice, setBuilderNotice] = useState<string | null>(null);
   const [abandonOpen, setAbandonOpen] = useState(false);
   const [soundEnabled, setSoundEnabled] = useState<boolean>(() => readGameSoundEnabled());
   const [summaryOpen, setSummaryOpen] = useState(false);
@@ -123,6 +134,17 @@ export default function QuizGame() {
   };
 
   const listQuery = useQuizMatchesQuery();
+  const customQuery = useQuizCustomQuestionsQuery(builderOpen);
+
+  const usedPromptsSet = useMemo(
+    () => new Set(listQuery.data?.usedPrompts ?? []),
+    [listQuery.data?.usedPrompts],
+  );
+  const customQuestions = useMemo(() => customQuery.data?.items ?? [], [customQuery.data?.items]);
+  const savedCustomPromptSet = useMemo(
+    () => new Set(customQuestions.map((q) => normalizeQuizPrompt(q.prompt))),
+    [customQuestions],
+  );
 
   const activeMatches = useMemo(
     () => listQuery.data?.activeMatches ?? [],
@@ -154,7 +176,9 @@ export default function QuizGame() {
     onSuccess: (res) => {
       setSelectedId(res.match.id);
       setBuilderOpen(false);
+      setRematchSourceId(null);
       setBuilderError(null);
+      setBuilderNotice(null);
       setQuizTitle('');
       setQuizWager('');
       triggerHaptic(20);
@@ -162,6 +186,45 @@ export default function QuizGame() {
     onError: (err) => {
       setBuilderError(err instanceof Error ? err.message : 'Не удалось создать викторину');
       triggerHaptic(30);
+    },
+  });
+
+  const rematchMut = useRematchQuizMatchMutation({
+    onSuccess: (res) => {
+      setSelectedId(res.match.id);
+      setBuilderOpen(false);
+      setRematchSourceId(null);
+      setBuilderError(null);
+      setBuilderNotice(null);
+      setQuizTitle('');
+      setQuizWager('');
+      triggerHaptic(20);
+    },
+    onError: (err) => {
+      setBuilderError(err instanceof Error ? err.message : 'Не удалось запустить реванш');
+      triggerHaptic(30);
+    },
+  });
+
+  const saveCustomMut = useCreateQuizCustomQuestionMutation({
+    onSuccess: () => {
+      setBuilderError(null);
+      setBuilderNotice('Вопрос сохранён в «Наши вопросы»');
+      triggerHaptic(10);
+    },
+    onError: (err) => {
+      setBuilderNotice(null);
+      setBuilderError(err instanceof Error ? err.message : 'Не удалось сохранить вопрос');
+      triggerHaptic(25);
+    },
+  });
+
+  const deleteCustomMut = useDeleteQuizCustomQuestionMutation({
+    onSuccess: () => {
+      triggerHaptic(8);
+    },
+    onError: (err) => {
+      setBuilderError(err instanceof Error ? err.message : 'Не удалось удалить вопрос');
     },
   });
 
@@ -205,65 +268,93 @@ export default function QuizGame() {
     }
   }, [activeMatch]);
 
-  const openBuilder = (mode: QuizMode = 'classic') => {
-    const initialCat: QuizCategory | 'all' = mode === 'sync' ? 'who' : 'all';
+  const openBuilder = (
+    mode: QuizMode = 'classic',
+    opts?: { category?: QuizCategory | 'all'; title?: string; rematchFromId?: string | null },
+  ) => {
+    const initialCat: QuizCategory | 'all' = opts?.category ?? (mode === 'sync' ? 'who' : 'all');
     setBuilderMode(mode);
     setBuilderCategory(initialCat);
-    setDraftQuestions(pickRandomDraftQuestions(5, initialCat, myName, partnerName));
-    setQuizTitle('');
+    setRematchSourceId(opts?.rematchFromId ?? null);
+    setDraftQuestions(pickRandomDraftQuestions(5, initialCat, myName, partnerName, usedPromptsSet));
+    setQuizTitle(opts?.title ?? '');
     setQuizWager('');
     setBuilderError(null);
+    setBuilderNotice(null);
     setBuilderOpen(true);
   };
 
-  const handleCategoryChange = (cat: QuizCategory | 'all') => {
+  const handleOpenRematch = (match: QuizMatchDto) => {
+    if (match.rematchMatchId) {
+      setSelectedId(match.rematchMatchId);
+      triggerHaptic(10);
+      return;
+    }
+    openBuilder(match.mode, { rematchFromId: match.id });
+  };
+
+  const handleCategoryChange = (cat: BuilderCategoryTab) => {
     setBuilderCategory(cat);
-    setDraftQuestions(pickRandomDraftQuestions(5, cat, myName, partnerName));
+    if (cat !== 'custom') {
+      setDraftQuestions(pickRandomDraftQuestions(5, cat, myName, partnerName, usedPromptsSet));
+    }
   };
 
   const replaceDraftWithRandom = (idx: number) => {
-    const usedPrompts = new Set(draftQuestions.map((q) => q.prompt));
-    const catPool =
-      builderCategory === 'all'
-        ? QUIZ_QUESTION_BANK
-        : QUIZ_QUESTION_BANK.filter((q) => q.category === builderCategory);
-    const candidates = catPool.filter((q) => !usedPrompts.has(q.prompt));
-    const pool = candidates.length > 0 ? candidates : catPool;
-    const picked = pool[Math.floor(Math.random() * pool.length)]!;
-    setDraftQuestions((prev) =>
-      prev.map((q, i) =>
-        i === idx
-          ? {
-              key: `${picked.id}-${Date.now()}`,
-              prompt: picked.prompt,
-              options: resolveQuizTemplateOptions(picked.options, myName, partnerName),
-              correctIndex: 0,
-            }
-          : q,
-      ),
-    );
+    const exclude = new Set(draftQuestions.map((q) => normalizeQuizPrompt(q.prompt)));
+    const cat: QuizCategory | 'all' = builderCategory === 'custom' ? 'all' : builderCategory;
+    const [picked] = pickRandomDraftQuestions(1, cat, myName, partnerName, usedPromptsSet, exclude);
+    if (!picked) return;
+    setDraftQuestions((prev) => prev.map((q, i) => (i === idx ? picked : q)));
   };
 
   const addDraftQuestion = () => {
     if (draftQuestions.length >= QUIZ_MAX_QUESTIONS) return;
-    const usedPrompts = new Set(draftQuestions.map((q) => q.prompt));
-    const catPool =
-      builderCategory === 'all'
-        ? QUIZ_QUESTION_BANK
-        : QUIZ_QUESTION_BANK.filter((q) => q.category === builderCategory);
-    const candidate =
-      catPool.find((q) => !usedPrompts.has(q.prompt)) ??
-      QUIZ_QUESTION_BANK.find((q) => !usedPrompts.has(q.prompt)) ??
-      QUIZ_QUESTION_BANK[0]!;
+    const exclude = new Set(draftQuestions.map((q) => normalizeQuizPrompt(q.prompt)));
+    const cat: QuizCategory | 'all' = builderCategory === 'custom' ? 'all' : builderCategory;
+    const [picked] = pickRandomDraftQuestions(1, cat, myName, partnerName, usedPromptsSet, exclude);
+    if (!picked) return;
+    setDraftQuestions((prev) => [...prev, picked]);
+  };
+
+  const addCustomToDraft = (item: QuizCustomQuestionDto) => {
+    const norm = normalizeQuizPrompt(item.prompt);
+    if (draftQuestions.some((q) => normalizeQuizPrompt(q.prompt) === norm)) {
+      setBuilderNotice('Этот вопрос уже в текущем раунде');
+      return;
+    }
+    if (draftQuestions.length >= QUIZ_MAX_QUESTIONS) {
+      setBuilderError(`Максимум ${QUIZ_MAX_QUESTIONS} вопросов в раунде`);
+      return;
+    }
+    const resolved = [0, 1, 2, 3].map((i) => {
+      const raw = item.options[i] ?? `Вариант ${i + 1}`;
+      return raw.replace(/\{p1\}/g, myName).replace(/\{p2\}/g, partnerName);
+    }) as [string, string, string, string];
     setDraftQuestions((prev) => [
       ...prev,
       {
-        key: `q-${Date.now()}-${prev.length}`,
-        prompt: candidate.prompt,
-        options: resolveQuizTemplateOptions(candidate.options, myName, partnerName),
+        key: `custom-${item.id}-${Date.now()}`,
+        prompt: item.prompt,
+        options: resolved,
         correctIndex: 0,
       },
     ]);
+    setBuilderError(null);
+    setBuilderNotice('Вопрос добавлен в раунд');
+    triggerHaptic(8);
+  };
+
+  const handleSaveDraftToBank = (q: DraftQuestion) => {
+    const prompt = q.prompt.trim();
+    const options = q.options.map((o) => o.trim()).filter(Boolean);
+    if (prompt.length < 3 || options.length < 2) {
+      setBuilderError('Заполните текст вопроса и минимум 2 варианта перед сохранением');
+      return;
+    }
+    const cat: QuizCategory =
+      builderCategory === 'all' || builderCategory === 'custom' ? 'everyday' : builderCategory;
+    saveCustomMut.mutate({ category: cat, prompt, options: options.slice(0, 4) });
   };
 
   const handleCreateQuiz = (e: React.FormEvent) => {
@@ -278,15 +369,27 @@ export default function QuizGame() {
         return;
       }
     }
+    const normalizedQuestions = draftQuestions.map((q) => ({
+      prompt: q.prompt.trim(),
+      options: q.options.map((o) => o.trim()),
+      correctIndex: q.correctIndex,
+    }));
+    if (rematchSourceId) {
+      rematchMut.mutate({
+        id: rematchSourceId,
+        input: {
+          mode: builderMode,
+          title: quizTitle.trim() || undefined,
+          questions: normalizedQuestions,
+        },
+      });
+      return;
+    }
     createMut.mutate({
       mode: builderMode,
       title: quizTitle.trim() || undefined,
       wager: builderMode === 'classic' ? quizWager.trim() : '',
-      questions: draftQuestions.map((q) => ({
-        prompt: q.prompt.trim(),
-        options: q.options.map((o) => o.trim()),
-        correctIndex: q.correctIndex,
-      })),
+      questions: normalizedQuestions,
     });
   };
 
@@ -354,11 +457,11 @@ export default function QuizGame() {
           </button>
           <button
             type="button"
-            onClick={() => openBuilder('sync')}
+            onClick={() => openBuilder('sync', { category: 'who', title: 'Блиц: Кто из нас?' })}
             className="no-select inline-flex h-10 items-center gap-1.5 rounded-xl border border-accent/40 bg-accent-soft px-3 text-xs font-semibold text-accent hover:opacity-95"
           >
-            <Sparkles className="h-3.5 w-3.5" />
-            <span>Блиц-совпадение</span>
+            <Zap className="h-3.5 w-3.5" />
+            <span>Блиц: Кто из нас?</span>
           </button>
           <button
             type="button"
@@ -467,11 +570,11 @@ export default function QuizGame() {
                 ) : null}
                 <button
                   type="button"
-                  onClick={() => openBuilder(activeMatch.mode)}
-                  className="no-select inline-flex items-center gap-1 rounded-lg bg-accent-soft px-3 py-1.5 text-xs font-semibold text-accent hover:opacity-90"
+                  onClick={() => handleOpenRematch(activeMatch)}
+                  className="no-select inline-flex items-center gap-1 rounded-lg bg-accent px-3 py-1.5 text-xs font-semibold text-accent-fg hover:opacity-90"
                 >
-                  <Sparkles className="h-3.5 w-3.5" />
-                  <span>{activeMatch.mode === 'sync' ? 'Новый блиц' : 'Поменяться ролями'}</span>
+                  <RotateCcw className="h-3.5 w-3.5" />
+                  <span>{activeMatch.rematchMatchId ? 'К реваншу' : 'Реванш'}</span>
                 </button>
               </div>
             )}
@@ -701,7 +804,13 @@ export default function QuizGame() {
         open={builderOpen}
         onOpenChange={setBuilderOpen}
         title={
-          builderMode === 'sync' ? 'Блиц «Насколько мы совпадаем»' : 'Собрать викторину о себе'
+          rematchSourceId
+            ? builderMode === 'sync'
+              ? 'Реванш: Блиц-совпадение'
+              : 'Реванш: Викторина о себе'
+            : builderMode === 'sync'
+              ? 'Блиц «Насколько мы совпадаем»'
+              : 'Собрать викторину о себе'
         }
         description={
           builderMode === 'sync'
@@ -713,6 +822,11 @@ export default function QuizGame() {
           {builderError ? (
             <div className="rounded-xl bg-expense-soft px-3.5 py-2.5 text-xs font-medium text-expense">
               {builderError}
+            </div>
+          ) : null}
+          {builderNotice ? (
+            <div className="rounded-xl bg-income-soft px-3.5 py-2 text-xs font-medium text-income">
+              {builderNotice}
             </div>
           ) : null}
 
@@ -742,23 +856,100 @@ export default function QuizGame() {
             </button>
           </div>
 
-          {/* Category filter chips */}
-          <div className="flex flex-wrap gap-1.5">
-            {(['all', 'everyday', 'romance', 'fun', 'who'] as const).map((cat) => (
-              <button
-                key={cat}
-                type="button"
-                onClick={() => handleCategoryChange(cat)}
-                className={`no-select rounded-full border px-2.5 py-1 text-[11px] font-medium transition-colors ${
-                  builderCategory === cat
-                    ? 'border-accent bg-accent-soft text-accent'
-                    : 'border-border bg-surface text-text-secondary hover:text-text'
-                }`}
-              >
-                {cat === 'all' ? 'Все темы (72)' : QUIZ_CATEGORY_LABELS[cat]}
-              </button>
-            ))}
+          {/* Category filter chips + «Наши вопросы» bank tab */}
+          <div className="space-y-1.5">
+            <div className="flex flex-wrap gap-1.5">
+              {(['all', 'everyday', 'romance', 'fun', 'who', 'custom'] as const).map((cat) => (
+                <button
+                  key={cat}
+                  type="button"
+                  onClick={() => handleCategoryChange(cat)}
+                  className={`no-select rounded-full border px-2.5 py-1 text-[11px] font-medium transition-colors ${
+                    builderCategory === cat
+                      ? 'border-accent bg-accent-soft text-accent'
+                      : 'border-border bg-surface text-text-secondary hover:text-text'
+                  }`}
+                >
+                  {cat === 'all'
+                    ? 'Все темы (72)'
+                    : cat === 'custom'
+                      ? `Наши вопросы (${customQuestions.length})`
+                      : QUIZ_CATEGORY_LABELS[cat]}
+                </button>
+              ))}
+            </div>
+            {builderCategory !== 'custom'
+              ? (() => {
+                  const pool =
+                    builderCategory === 'all'
+                      ? QUIZ_QUESTION_BANK
+                      : QUIZ_QUESTION_BANK.filter((q) => q.category === builderCategory);
+                  const freshCount = pool.filter(
+                    (q) => !usedPromptsSet.has(normalizeQuizPrompt(q.prompt)),
+                  ).length;
+                  return (
+                    <p className="text-[11px] text-text-muted tabular-nums">
+                      {freshCount > 0
+                        ? `Без повторов: ${freshCount} из ${pool.length} ещё не играли`
+                        : `Все ${pool.length} вопросов темы уже играли — идёт новый круг`}
+                    </p>
+                  );
+                })()
+              : null}
           </div>
+
+          {builderCategory === 'custom' ? (
+            <div className="space-y-2 rounded-xl border border-border bg-bg/70 p-3">
+              {customQuestions.length === 0 ? (
+                <p className="text-xs text-text-muted">
+                  Пока пусто. Нажмите значок закладки на любом вопросе ниже, чтобы сохранить его в
+                  общий банк пары.
+                </p>
+              ) : (
+                <div className="max-h-52 space-y-1.5 overflow-y-auto pr-0.5">
+                  {customQuestions.map((item) => {
+                    const inDraft = draftQuestions.some(
+                      (q) => normalizeQuizPrompt(q.prompt) === normalizeQuizPrompt(item.prompt),
+                    );
+                    return (
+                      <div
+                        key={item.id}
+                        className="flex items-start justify-between gap-2 rounded-lg border border-border bg-surface px-2.5 py-2"
+                      >
+                        <div className="min-w-0 flex-1">
+                          <div className="text-xs font-medium text-text">{item.prompt}</div>
+                          <div className="mt-0.5 truncate text-[10px] text-text-muted">
+                            {item.options.join(' · ')}
+                          </div>
+                        </div>
+                        <div className="flex shrink-0 items-center gap-1">
+                          <button
+                            type="button"
+                            disabled={inDraft || draftQuestions.length >= QUIZ_MAX_QUESTIONS}
+                            onClick={() => addCustomToDraft(item)}
+                            className="no-select rounded-lg border border-accent/40 bg-accent-soft px-2 py-1 text-[11px] font-semibold text-accent hover:opacity-90 disabled:opacity-45"
+                          >
+                            {inDraft ? 'В раунде' : '+ В раунд'}
+                          </button>
+                          {item.authorId === myId ? (
+                            <button
+                              type="button"
+                              disabled={deleteCustomMut.isPending}
+                              onClick={() => deleteCustomMut.mutate(item.id)}
+                              aria-label="Удалить из банка"
+                              className="no-select flex h-7 w-7 items-center justify-center rounded-lg border border-border text-text-muted hover:text-expense disabled:opacity-45"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </button>
+                          ) : null}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          ) : null}
 
           <div className="flex flex-wrap items-center gap-2">
             <input
@@ -771,9 +962,13 @@ export default function QuizGame() {
             />
             <button
               type="button"
-              onClick={() =>
-                setDraftQuestions(pickRandomDraftQuestions(5, builderCategory, myName, partnerName))
-              }
+              onClick={() => {
+                const cat: QuizCategory | 'all' =
+                  builderCategory === 'custom' ? 'all' : builderCategory;
+                setDraftQuestions(
+                  pickRandomDraftQuestions(5, cat, myName, partnerName, usedPromptsSet),
+                );
+              }}
               className="no-select inline-flex h-10 shrink-0 items-center gap-1.5 rounded-xl border border-border bg-surface px-3 text-xs font-medium text-accent hover:bg-surface-subtle"
             >
               <Shuffle className="h-3.5 w-3.5" />
@@ -801,6 +996,31 @@ export default function QuizGame() {
                     maxLength={140}
                     className="h-10 min-w-0 flex-1 rounded-lg border border-border bg-surface px-2.5 text-base font-medium text-text outline-none focus:border-accent lg:h-9 lg:text-xs"
                   />
+                  {(() => {
+                    const isSaved = savedCustomPromptSet.has(normalizeQuizPrompt(q.prompt));
+                    return (
+                      <button
+                        type="button"
+                        disabled={isSaved || saveCustomMut.isPending}
+                        onClick={() => handleSaveDraftToBank(q)}
+                        aria-label={
+                          isSaved ? 'Уже сохранён в «Наши вопросы»' : 'Сохранить в «Наши вопросы»'
+                        }
+                        title={isSaved ? 'Уже в «Наших вопросах»' : 'Сохранить в «Наши вопросы»'}
+                        className={`no-select flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-border bg-surface transition-colors ${
+                          isSaved
+                            ? 'text-income'
+                            : 'text-text-muted hover:text-accent disabled:opacity-50'
+                        }`}
+                      >
+                        {isSaved ? (
+                          <BookmarkCheck className="h-3.5 w-3.5" />
+                        ) : (
+                          <BookmarkPlus className="h-3.5 w-3.5" />
+                        )}
+                      </button>
+                    );
+                  })()}
                   <button
                     type="button"
                     onClick={() => replaceDraftWithRandom(qIdx)}
@@ -887,20 +1107,26 @@ export default function QuizGame() {
             </button>
           ) : null}
 
-          {builderMode === 'classic' ? (
+          {builderMode === 'classic' && !rematchSourceId ? (
             <GameWagerPicker value={quizWager} onChange={setQuizWager} />
+          ) : rematchSourceId ? (
+            <p className="rounded-xl border border-border bg-bg px-3 py-2 text-[11px] text-text-muted">
+              В реванше желание на кону сбрасывается автоматически.
+            </p>
           ) : null}
 
           <button
             type="submit"
-            disabled={createMut.isPending}
+            disabled={createMut.isPending || rematchMut.isPending}
             className="no-select h-11 w-full rounded-xl bg-accent text-sm font-semibold text-accent-fg hover:opacity-95 disabled:opacity-50"
           >
-            {createMut.isPending
+            {createMut.isPending || rematchMut.isPending
               ? 'Отправка партнёру...'
-              : builderMode === 'sync'
-                ? 'Отправить блиц партнёру'
-                : 'Отправить викторину партнёру'}
+              : rematchSourceId
+                ? 'Отправить реванш партнёру'
+                : builderMode === 'sync'
+                  ? 'Отправить блиц партнёру'
+                  : 'Отправить викторину партнёру'}
           </button>
         </form>
       </AdaptiveOverlay>
@@ -954,10 +1180,10 @@ export default function QuizGame() {
           canClaimWager={activeMatch.winnerId === myId}
           claimPending={claimWagerMut.isPending}
           onClaimWager={() => claimWagerMut.mutate(activeMatch.id)}
-          primaryActionLabel={activeMatch.mode === 'sync' ? 'Новый блиц' : 'Поменяться ролями'}
+          primaryActionLabel={activeMatch.rematchMatchId ? 'К реваншу' : 'Реванш'}
           onPrimaryAction={() => {
             setSummaryOpen(false);
-            openBuilder(activeMatch.mode);
+            handleOpenRematch(activeMatch);
           }}
         />
       ) : null}

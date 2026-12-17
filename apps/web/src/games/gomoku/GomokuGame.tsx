@@ -18,12 +18,15 @@ import {
   Gift,
   Grid3x3,
   Loader2,
+  Palette,
   RefreshCw,
   RotateCcw,
   Trophy,
   Users,
   Volume2,
   VolumeX,
+  ZoomIn,
+  ZoomOut,
 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
@@ -51,6 +54,35 @@ const DIFFICULTY_LABELS: Record<GomokuDifficulty, string> = {
   medium: 'Средний',
   hard: 'Сложный',
 };
+
+type GomokuBoardTheme = 'classic' | 'wood' | 'amoled';
+type GomokuZoom = '1x' | '1.5x';
+
+const GOMOKU_THEME_KEY = 'tv-gomoku-theme';
+const GOMOKU_ZOOM_KEY = 'tv-gomoku-zoom';
+
+const GOMOKU_THEMES: ReadonlyArray<{ id: GomokuBoardTheme; label: string }> = [
+  { id: 'classic', label: 'Классика' },
+  { id: 'wood', label: 'Дерево' },
+  { id: 'amoled', label: 'Ночь' },
+];
+
+function readGomokuTheme(): GomokuBoardTheme {
+  try {
+    const raw = localStorage.getItem(GOMOKU_THEME_KEY);
+    return raw === 'wood' || raw === 'amoled' ? raw : 'classic';
+  } catch {
+    return 'classic';
+  }
+}
+
+function readGomokuZoom(): GomokuZoom {
+  try {
+    return localStorage.getItem(GOMOKU_ZOOM_KEY) === '1.5x' ? '1.5x' : '1x';
+  } catch {
+    return '1x';
+  }
+}
 
 export default function GomokuGame() {
   const [searchParams, setSearchParams] = useSearchParams();
@@ -86,7 +118,32 @@ export default function GomokuGame() {
   const [wagerOpen, setWagerOpen] = useState(false);
   const [wagerInput, setWagerInput] = useState('');
   const [soundEnabled, setSoundEnabled] = useState<boolean>(() => readGameSoundEnabled());
+  const [boardTheme, setBoardTheme] = useState<GomokuBoardTheme>(() => readGomokuTheme());
+  const [boardZoom, setBoardZoom] = useState<GomokuZoom>(() => readGomokuZoom());
   const [summaryOpen, setSummaryOpen] = useState(false);
+
+  const selectBoardTheme = (next: GomokuBoardTheme) => {
+    setBoardTheme(next);
+    try {
+      localStorage.setItem(GOMOKU_THEME_KEY, next);
+    } catch {
+      // ignore
+    }
+    triggerHaptic(6);
+  };
+
+  const toggleBoardZoom = () => {
+    setBoardZoom((prev) => {
+      const next: GomokuZoom = prev === '1x' ? '1.5x' : '1x';
+      try {
+        localStorage.setItem(GOMOKU_ZOOM_KEY, next);
+      } catch {
+        // ignore
+      }
+      triggerHaptic(6);
+      return next;
+    });
+  };
   const announcedFinishIdRef = useRef<string | null>(null);
 
   const toggleSound = () => {
@@ -557,10 +614,74 @@ export default function GomokuGame() {
             </div>
           ) : null}
 
+          {/* Board appearance (3 themes incl. AMOLED #000000) & 15x15 zoom toggle */}
+          <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2">
+            <div className="inline-flex items-center gap-1 rounded-xl border border-border bg-bg p-0.5">
+              <Palette className="ml-1.5 h-3 w-3 text-text-muted" aria-hidden="true" />
+              {GOMOKU_THEMES.map((t) => {
+                const active = boardTheme === t.id;
+                return (
+                  <button
+                    key={t.id}
+                    type="button"
+                    onClick={() => selectBoardTheme(t.id)}
+                    className={`no-select rounded-lg px-2 py-1 text-[11px] font-medium transition-colors ${
+                      active ? 'bg-accent text-accent-fg' : 'text-text-secondary hover:text-text'
+                    }`}
+                  >
+                    {t.label}
+                  </button>
+                );
+              })}
+            </div>
+
+            {activeBoardSize === 15 ? (
+              <button
+                type="button"
+                onClick={toggleBoardZoom}
+                aria-label={
+                  boardZoom === '1.5x' ? 'Уменьшить доску до 1×' : 'Увеличить доску до 1.5×'
+                }
+                className={`no-select inline-flex items-center gap-1 rounded-xl border px-2.5 py-1 text-[11px] font-semibold tabular-nums transition-colors ${
+                  boardZoom === '1.5x'
+                    ? 'border-accent/50 bg-accent-soft text-accent'
+                    : 'border-border bg-bg text-text-secondary hover:text-text'
+                }`}
+              >
+                {boardZoom === '1.5x' ? (
+                  <ZoomOut className="h-3.5 w-3.5" />
+                ) : (
+                  <ZoomIn className="h-3.5 w-3.5" />
+                )}
+                <span>{boardZoom === '1.5x' ? '1.5×' : '1×'}</span>
+              </button>
+            ) : null}
+          </div>
+
           {/* Responsive 11x11 or 15x15 Board */}
-          <div className="mx-auto aspect-square w-full max-w-[480px] overflow-hidden rounded-xl border border-border bg-bg p-1">
+          <div
+            className={`mx-auto w-full max-w-[480px] rounded-xl border ${
+              boardTheme === 'wood'
+                ? 'border-[#9c7236] bg-[#d9b070]'
+                : boardTheme === 'amoled'
+                  ? 'border-zinc-800 bg-black'
+                  : 'border-border bg-bg'
+            } ${
+              activeBoardSize === 15 && boardZoom === '1.5x'
+                ? 'max-h-[70dvh] overflow-auto overscroll-contain scroll-smooth p-1 touch-pan-x touch-pan-y'
+                : 'overflow-hidden p-1'
+            }`}
+          >
             <div
-              className="grid h-full w-full gap-[1px] bg-border/60"
+              className={`grid aspect-square gap-[1px] ${
+                activeBoardSize === 15 && boardZoom === '1.5x' ? 'w-[150%] max-w-none' : 'w-full'
+              } ${
+                boardTheme === 'wood'
+                  ? 'bg-[#a97d3e]'
+                  : boardTheme === 'amoled'
+                    ? 'bg-zinc-800'
+                    : 'bg-border/60'
+              }`}
               style={{
                 gridTemplateColumns: `repeat(${activeBoardSize}, minmax(0, 1fr))`,
                 gridTemplateRows: `repeat(${activeBoardSize}, minmax(0, 1fr))`,
@@ -575,6 +696,56 @@ export default function GomokuGame() {
                   const starCoords = activeBoardSize === 11 ? [2, 5, 8] : [3, 7, 11];
                   const isStarPoint = starCoords.includes(x) && starCoords.includes(y);
 
+                  const isZoomed = activeBoardSize === 15 && boardZoom === '1.5x';
+                  const cellBg =
+                    boardTheme === 'wood'
+                      ? isWin
+                        ? 'bg-emerald-200 ring-2 ring-inset ring-emerald-700'
+                        : isPending
+                          ? 'bg-amber-200 ring-2 ring-inset ring-amber-800'
+                          : isLast
+                            ? 'bg-amber-100 ring-2 ring-inset ring-amber-700/80'
+                            : 'bg-[#f0d19c] hover:bg-[#e8c383]'
+                      : boardTheme === 'amoled'
+                        ? isWin
+                          ? 'bg-emerald-950 ring-2 ring-inset ring-emerald-400'
+                          : isPending
+                            ? 'bg-sky-950 ring-2 ring-inset ring-sky-400'
+                            : isLast
+                              ? 'bg-zinc-900 ring-2 ring-inset ring-amber-400/80'
+                              : 'bg-black hover:bg-zinc-950'
+                        : isWin
+                          ? 'bg-income-soft text-income ring-2 ring-inset ring-income'
+                          : isPending
+                            ? 'bg-accent-soft ring-2 ring-inset ring-accent'
+                            : isLast
+                              ? 'bg-warning-soft ring-2 ring-inset ring-warning/70'
+                              : 'bg-surface hover:bg-surface-subtle';
+
+                  const xTone = isWin
+                    ? boardTheme === 'amoled'
+                      ? 'text-emerald-400'
+                      : boardTheme === 'wood'
+                        ? 'text-emerald-800'
+                        : 'text-income'
+                    : boardTheme === 'amoled'
+                      ? 'text-sky-400'
+                      : boardTheme === 'wood'
+                        ? 'text-zinc-900'
+                        : 'text-accent';
+
+                  const oTone = isWin
+                    ? boardTheme === 'amoled'
+                      ? 'text-emerald-400'
+                      : boardTheme === 'wood'
+                        ? 'text-emerald-800'
+                        : 'text-income'
+                    : boardTheme === 'amoled'
+                      ? 'text-rose-400'
+                      : boardTheme === 'wood'
+                        ? 'text-rose-700'
+                        : 'text-expense';
+
                   return (
                     <button
                       key={`${x}-${y}`}
@@ -583,26 +754,30 @@ export default function GomokuGame() {
                       onClick={() => handleCellClick(x, y)}
                       aria-label={`Клетка ${x + 1}, ${y + 1}`}
                       className={`no-select relative flex items-center justify-center font-extrabold leading-none transition-colors ${
-                        activeBoardSize === 11 ? 'text-sm sm:text-base' : 'text-[11px] sm:text-sm'
-                      } ${
-                        isWin
-                          ? 'bg-income-soft text-income ring-2 ring-inset ring-income'
-                          : isPending
-                            ? 'bg-accent-soft ring-2 ring-inset ring-accent'
-                            : isLast
-                              ? 'bg-warning-soft ring-2 ring-inset ring-warning/70'
-                              : 'bg-surface hover:bg-surface-subtle'
-                      }`}
+                        activeBoardSize === 11 || isZoomed
+                          ? 'text-sm sm:text-base'
+                          : 'text-[11px] sm:text-sm'
+                      } ${cellBg}`}
                     >
                       {cell === 0 && isStarPoint && !isPending ? (
-                        <span className="h-1 w-1 rounded-full bg-text-muted/40" />
+                        <span
+                          className={`h-1 w-1 rounded-full ${
+                            boardTheme === 'wood'
+                              ? 'bg-[#6e4e1f]/70'
+                              : boardTheme === 'amoled'
+                                ? 'bg-zinc-600'
+                                : 'bg-text-muted/40'
+                          }`}
+                        />
                       ) : null}
                       {cell === 1 ? (
-                        <span className={isWin ? 'text-income' : 'text-accent'}>X</span>
+                        <span className={xTone}>X</span>
                       ) : cell === 2 ? (
-                        <span className={isWin ? 'text-income' : 'text-expense'}>O</span>
+                        <span className={oTone}>O</span>
                       ) : isPending ? (
-                        <span className="text-accent/60">
+                        <span
+                          className={`${activeMatch.mySymbol === 1 ? xTone : oTone} opacity-60`}
+                        >
                           {activeMatch.mySymbol === 1 ? 'X' : 'O'}
                         </span>
                       ) : null}
