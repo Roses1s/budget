@@ -19,11 +19,12 @@ import { registerFinancePlusRoutes } from './routes/finance-plus.js';
 import { registerGamesAttentionRoutes } from './routes/games-attention.js';
 import { registerGoalRoutes } from './routes/goals.js';
 import { registerGomokuRoutes } from './routes/gomoku.js';
+import { registerOverviewRoutes } from './routes/overview.js';
 import { registerPushRoutes } from './routes/push.js';
 import { registerQuizRoutes } from './routes/quiz.js';
 import { registerRecurringRoutes } from './routes/recurring.js';
 import { registerSecurityRoutes } from './routes/security.js';
-import { registerTogetherRoutes } from './routes/together.js';
+import { registerTogetherRoutes } from './routes/together/index.js';
 import { registerTransactionRoutes } from './routes/transactions.js';
 import { registerUnoRoutes } from './routes/uno.js';
 
@@ -113,7 +114,7 @@ export function buildApp({
   app.get('/api/health', async () => {
     return {
       status: 'ok',
-      version: '1.21.6',
+      version: '1.21.7',
       stage: 'mvp',
       time: new Date().toISOString(),
     };
@@ -145,6 +146,7 @@ export function buildApp({
   registerAccountRoutes(app, { db, env, hub, now });
   registerCategoryRoutes(app, { db, env, hub, now });
   registerTransactionRoutes(app, { db, env, hub, push, now });
+  registerOverviewRoutes(app, { db, env, now });
   registerBudgetRoutes(app, { db, env, hub, now });
   registerFinancePlusRoutes(app, { db, env, hub, push, now });
   registerRecurringRoutes(app, { db, env, hub, push, now });
@@ -154,17 +156,7 @@ export function buildApp({
   registerBattleshipRoutes(app, { db, env, hub, push, now });
   registerGomokuRoutes(app, { db, env, hub, push, now });
   registerQuizRoutes(app, { db, env, hub, push, now });
-  registerUnoRoutes(
-    app,
-    { db, env, hub, push, now },
-    {
-      gameId: 'uno-deluxe',
-      routePrefix: '/api/games/uno-deluxe',
-      gameTitle: 'УНО',
-      urlBase: '/games/uno-deluxe',
-      previousTopLimit: 4,
-    },
-  );
+  registerUnoRoutes(app, { db, env, hub, push, now });
   registerTogetherRoutes(app, { db, env, hub, push, now });
 
   // Background scheduler for important-date and recurring-payment Web Push reminders
