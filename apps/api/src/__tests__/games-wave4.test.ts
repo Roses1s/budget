@@ -182,18 +182,18 @@ describe('Wave 4 Mini-Games API (Gomoku, Couple Quiz & Overview)', () => {
     const finished = (winRes.json() as { match: GomokuMatchDto }).match;
     expect(finished.status).toBe('finished');
 
-    // Winner claims wager as a coupon
+    // Winner claims wager as a coupon (unified 201 across all games)
     const claimRes = await harness.app.inject({
       method: 'POST',
       url: `/api/games/gomoku/matches/${gm.id}/claim-wager`,
       headers: { cookie: vanyaCookie },
     });
-    expect(claimRes.statusCode).toBe(200);
+    expect(claimRes.statusCode).toBe(201);
     const claimed = claimRes.json() as { match: GomokuMatchDto; couponId: string };
     expect(claimed.couponId).toBeTruthy();
     expect(claimed.match.wagerCouponId).toBe(claimed.couponId);
 
-    // Rematch swaps first mover (Tanya becomes p1 / X!)
+    // Rematch swaps first mover (Tanya becomes p1 / X!) and resets wager uniformly
     const rematchRes = await harness.app.inject({
       method: 'POST',
       url: `/api/games/gomoku/matches/${gm.id}/rematch`,
@@ -202,6 +202,15 @@ describe('Wave 4 Mini-Games API (Gomoku, Couple Quiz & Overview)', () => {
     expect(rematchRes.statusCode).toBe(201);
     const rematch = (rematchRes.json() as { match: GomokuMatchDto }).match;
     expect(rematch.mySymbol).toBe(2); // Vanya is now O, Tanya goes first as X!
+    expect(rematch.wager).toBeNull();
+
+    // Requesting a rematch while a match is still active returns unified 409
+    const activeRematchRes = await harness.app.inject({
+      method: 'POST',
+      url: `/api/games/gomoku/matches/${rematch.id}/rematch`,
+      headers: { cookie: vanyaCookie },
+    });
+    expect(activeRematchRes.statusCode).toBe(409);
 
     // Check /api/games/attention includes pendingItems for Tanya
     const attRes = await harness.app.inject({

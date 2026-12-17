@@ -714,4 +714,72 @@ describe('Web Push notifications (v1.10.0)', () => {
     expect(h.delivered[2]!.payload.url).toBe('/together?tab=ideas&cat=date');
     expect(h.delivered[2]!.payload.tag).toBe(`idea:match:${idea1Id}`);
   });
+
+  it('sends notesAndCoupons push on Quiz claim-wager and returns unified 201', async () => {
+    const h = await createPushHarness();
+    cleanups.push(h.close);
+
+    const vanya = await h.loginAs('vanya@tanyavanya.ru', 'Password123!');
+    const tanya = await h.loginAs('tanya@tanyavanya.ru', 'Password456!');
+
+    await h.app.inject({
+      method: 'POST',
+      url: '/api/push/subscriptions',
+      headers: { cookie: vanya },
+      payload: VALID_VANYA_SUB,
+    });
+    // Enable notesAndCoupons explicitly, disable games to ensure category is notesAndCoupons
+    await h.app.inject({
+      method: 'PATCH',
+      url: '/api/push/preferences',
+      headers: { cookie: vanya },
+      payload: { games: false, notesAndCoupons: true },
+    });
+
+    const createRes = await h.app.inject({
+      method: 'POST',
+      url: '/api/games/quiz/matches',
+      headers: { cookie: vanya },
+      payload: {
+        title: 'О Ване',
+        wager: 'Пицца на ужин',
+        questions: [
+          { prompt: 'Любимый напиток?', options: ['Кофе', 'Чай'], correctIndex: 0 },
+          { prompt: 'Любимое время года?', options: ['Лето', 'Зима'], correctIndex: 1 },
+          { prompt: 'Любимый жанр?', options: ['Комедия', 'Фантастика'], correctIndex: 1 },
+        ],
+      },
+    });
+    expect(createRes.statusCode).toBe(201);
+    const quizId = createRes.json().match.id;
+
+    // Tanya answers all 3 correctly and wins
+    const submitRes = await h.app.inject({
+      method: 'POST',
+      url: `/api/games/quiz/matches/${quizId}/submit`,
+      headers: { cookie: tanya },
+      payload: { answers: [0, 1, 1] },
+    });
+    expect(submitRes.statusCode).toBe(200);
+    await flushMicrotasks();
+    // Vanya has `games: false`, so submit push is NOT delivered
+    expect(h.delivered).toHaveLength(0);
+
+    // Tanya claims wager -> 201 and delivers push under `notesAndCoupons`
+    const claimRes = await h.app.inject({
+      method: 'POST',
+      url: `/api/games/quiz/matches/${quizId}/claim-wager`,
+      headers: { cookie: tanya },
+    });
+    expect(claimRes.statusCode).toBe(201);
+    const claimed = claimRes.json<{ couponId: string }>();
+    expect(claimed.couponId.startsWith('cpn_')).toBe(true);
+    await flushMicrotasks();
+
+    expect(h.delivered).toHaveLength(1);
+    expect(h.delivered[0]!.target.endpoint).toBe(VALID_VANYA_SUB.endpoint);
+    expect(h.delivered[0]!.payload.title).toBe('Купон за победу в «Викторине»');
+    expect(h.delivered[0]!.payload.url).toBe('/together?tab=coupons');
+    expect(h.delivered[0]!.payload.tag).toBe(`coupon:${claimed.couponId}`);
+  });
 });

@@ -547,6 +547,16 @@ describe('Stage 5: Battleship API, Bot, PvP & Zero-Ship-Leak Guarantee', () => {
         headers: { cookie: vanyaCookie },
       });
       expect(abandonedClaim.statusCode).toBe(409);
+
+      // Rematch after abandoned wagered match is allowed and resets wager to null
+      const abandonedRematch = await h.app.inject({
+        method: 'POST',
+        url: `/api/games/battleship/matches/${pvp3.id}/rematch`,
+        headers: { cookie: vanyaCookie },
+      });
+      expect(abandonedRematch.statusCode).toBe(201);
+      const rmMatch = abandonedRematch.json<{ match: BattleshipMatchStateDto }>().match;
+      expect(rmMatch.wager).toBeNull();
     } finally {
       await h.close();
     }
