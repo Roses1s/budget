@@ -1,4 +1,9 @@
-import { type GameAchievementId, type GamesHistoryResponse, type GameSlug } from '@budget/shared';
+import {
+  GAME_SHORT_TITLES,
+  type GameAchievementId,
+  type GamesHistoryResponse,
+  type GameSlug,
+} from '@budget/shared';
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import {
   Award,
@@ -202,13 +207,17 @@ export function GamesStatsOverlay({ open, onOpenChange }: GamesStatsOverlayProps
                       ? 'bg-income-soft text-income'
                       : item.outcome === 'lose'
                         ? 'bg-expense-soft text-expense'
-                        : 'bg-surface-subtle text-text-secondary';
+                        : item.outcome === 'sync'
+                          ? 'bg-accent-soft text-accent'
+                          : 'bg-surface-subtle text-text-secondary';
                   const outcomeLabel =
                     item.outcome === 'win'
                       ? 'Победа'
                       : item.outcome === 'lose'
                         ? `Победил(а) ${item.winnerName ?? item.opponentName}`
-                        : 'Ничья';
+                        : item.outcome === 'sync'
+                          ? 'Совпадение'
+                          : 'Ничья';
                   return (
                     <Link
                       key={item.matchId}
@@ -229,7 +238,7 @@ export function GamesStatsOverlay({ open, onOpenChange }: GamesStatsOverlayProps
                         <div className="min-w-0">
                           <div className="flex flex-wrap items-center gap-1.5">
                             <span className="truncate text-xs font-semibold text-text">
-                              {item.gameId === 'quiz' ? 'Викторина' : item.gameTitle}
+                              {GAME_SHORT_TITLES[item.gameId] ?? item.gameTitle}
                             </span>
                             <span
                               className={`rounded-md px-1.5 py-0.5 text-[10px] font-semibold ${badgeClass}`}
@@ -331,7 +340,7 @@ export function GamesStatsOverlay({ open, onOpenChange }: GamesStatsOverlayProps
                             style={{ color: mod?.accentColor ?? 'currentColor' }}
                           />
                           <span className="truncate font-semibold text-text">
-                            {g.gameId === 'quiz' ? 'Викторина' : g.gameTitle}
+                            {GAME_SHORT_TITLES[g.gameId] ?? g.gameTitle}
                           </span>
                         </div>
                         <div className="flex shrink-0 items-center gap-2">

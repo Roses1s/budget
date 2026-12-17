@@ -9,6 +9,7 @@ interface ConfirmDialogProps {
   cancelLabel?: string;
   danger?: boolean;
   pending?: boolean;
+  error?: string | null;
   onConfirm: () => void;
 }
 
@@ -21,6 +22,7 @@ export function ConfirmDialog({
   cancelLabel = 'Отмена',
   danger = true,
   pending = false,
+  error = null,
   onConfirm,
 }: ConfirmDialogProps) {
   return (
@@ -52,6 +54,11 @@ export function ConfirmDialog({
       }
     >
       <p className="text-sm leading-relaxed text-text-secondary">{description}</p>
+      {error ? (
+        <p role="alert" className="mt-3 rounded-xl bg-expense-soft px-3 py-2 text-xs text-expense">
+          {error}
+        </p>
+      ) : null}
     </AdaptiveOverlay>
   );
 }

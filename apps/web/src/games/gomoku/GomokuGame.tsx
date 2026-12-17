@@ -115,8 +115,10 @@ export default function GomokuGame() {
   const [pendingCell, setPendingCell] = useState<GomokuCoord | null>(null);
   const [abandonOpen, setAbandonOpen] = useState(false);
   const [errorText, setErrorText] = useState<string | null>(null);
-  const [wagerOpen, setWagerOpen] = useState(false);
-  const [wagerInput, setWagerInput] = useState('');
+  const [wagerOpen, setWagerOpen] = useState(() => Boolean(searchParams.get('wager')?.trim()));
+  const [wagerInput, setWagerInput] = useState(() =>
+    (searchParams.get('wager') ?? '').slice(0, 80),
+  );
   const [soundEnabled, setSoundEnabled] = useState<boolean>(() => readGameSoundEnabled());
   const [boardTheme, setBoardTheme] = useState<GomokuBoardTheme>(() => readGomokuTheme());
   const [boardZoom, setBoardZoom] = useState<GomokuZoom>(() => readGomokuZoom());
@@ -144,7 +146,8 @@ export default function GomokuGame() {
       return next;
     });
   };
-  const announcedFinishIdRef = useRef<string | null>(null);
+  const prevMatchStatusRef = useRef<{ id: string; status: string } | null>(null);
+  const prevSelectedIdRef = useRef<string | null>(selectedId);
 
   const toggleSound = () => {
     setSoundEnabled((prev) => {
@@ -247,13 +250,47 @@ export default function GomokuGame() {
 
   const activeMatchId = activeMatch?.id ?? null;
   const activeMatchStatus = activeMatch?.status ?? null;
+
+  // Consume ?wager= passed from the roulette overlay and clean it from the URL
   useEffect(() => {
-    if (!activeMatchId) return;
-    setReplayStep(null);
-    if (activeMatchStatus === 'finished' && announcedFinishIdRef.current !== activeMatchId) {
-      announcedFinishIdRef.current = activeMatchId;
+    const incomingWager = searchParams.get('wager');
+    if (!incomingWager) return;
+    const trimmed = incomingWager.trim().slice(0, 80);
+    if (trimmed) {
+      setWagerInput(trimmed);
+      setWagerOpen(true);
+    }
+    setSearchParams(
+      (prev) => {
+        const next = new URLSearchParams(prev);
+        next.delete('wager');
+        return next;
+      },
+      { replace: true },
+    );
+  }, [searchParams, setSearchParams]);
+
+  // Keep ?match= synced on direct entry when an active match is auto-selected
+  // so WS presence ("За этим столом") and FridgeNoteBanner hiding stay active.
+  useEffect(() => {
+    const wasEmpty = prevSelectedIdRef.current === null;
+    prevSelectedIdRef.current = selectedId;
+    if (wasEmpty && !selectedId && activeMatchId && activeMatchStatus === 'playing') {
+      setSelectedId(activeMatchId);
+    }
+  }, [selectedId, activeMatchId, activeMatchStatus, setSelectedId]);
+
+  useEffect(() => {
+    if (!activeMatchId || !activeMatchStatus) return;
+    const prev = prevMatchStatusRef.current;
+    if (prev?.id !== activeMatchId) {
+      setReplayStep(null);
+      setSummaryOpen(false);
+    } else if (prev.status !== 'finished' && activeMatchStatus === 'finished') {
+      setReplayStep(null);
       setSummaryOpen(true);
     }
+    prevMatchStatusRef.current = { id: activeMatchId, status: activeMatchStatus };
   }, [activeMatchId, activeMatchStatus]);
 
   const activeBoardSize: GomokuBoardSize = activeMatch?.boardSize ?? 15;
@@ -556,7 +593,7 @@ export default function GomokuGame() {
                     className="no-select inline-flex items-center gap-1 rounded-lg border border-border px-2 py-1 text-[11px] font-medium text-text-muted hover:bg-surface-subtle hover:text-text"
                   >
                     <Flag className="h-3 w-3" />
-                    <span>Сдаться</span>
+                    <span>{activeMatch.moveCount === 0 ? 'Отменить' : 'Сдаться'}</span>
                   </button>
                 </>
               ) : (
@@ -930,9 +967,13 @@ export default function GomokuGame() {
       <ConfirmDialog
         open={abandonOpen}
         onOpenChange={setAbandonOpen}
-        title="Сдаться в этой партии?"
-        description="Текущая партия «5 в ряд» будет завершена."
-        confirmLabel="Сдаться"
+        title={activeMatch?.moveCount === 0 ? 'Отменить эту партию?' : 'Сдаться в этой партии?'}
+        description={
+          activeMatch?.moveCount === 0
+            ? 'Ходов ещё не было — партия будет отменена без учёта в счёте.'
+            : 'Победа в этой партии «5 в ряд» будет засчитана сопернику.'
+        }
+        confirmLabel={activeMatch?.moveCount === 0 ? 'Отменить партию' : 'Сдаться'}
         danger
         pending={abandonMut.isPending}
         onConfirm={() => {

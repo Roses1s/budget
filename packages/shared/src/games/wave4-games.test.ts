@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { checkGomokuWin, chooseGomokuBotMove, createEmptyGomokuBoard } from './gomoku.js';
+import { GAME_SHORT_TITLES, pluralizeRu } from './overview-constants.js';
 import {
   QUIZ_QUESTION_BANK,
   getQuizVerdict,
@@ -98,5 +99,25 @@ describe('Wave 4 shared game engines', () => {
     const cycled = pickFreshQuizTemplates({ count: 5, category: 'who', usedPrompts: allUsed });
     expect(cycled).toHaveLength(5);
     expect(new Set(cycled.map((q) => q.id)).size).toBe(5);
+  });
+
+  it('hard Gomoku bot takes an immediate win over blocking opponent 5-in-a-row, and pluralizeRu handles RU forms', () => {
+    const board = createEmptyGomokuBoard(11);
+    // Human (1) has 4 in a row near center (row 5, cols 3..6)
+    for (let x = 3; x <= 6; x += 1) board[5]![x] = 1;
+    // Bot (2) also has 4 in a row on edge (row 0, cols 0..3) — lower center bonus than human!
+    for (let x = 0; x <= 3; x += 1) board[0]![x] = 2;
+
+    const move = chooseGomokuBotMove(board, 2, 'hard');
+    expect(move).toEqual({ x: 4, y: 0 });
+
+    expect(pluralizeRu(1, 'ход', 'хода', 'ходов')).toBe('ход');
+    expect(pluralizeRu(2, 'ход', 'хода', 'ходов')).toBe('хода');
+    expect(pluralizeRu(5, 'ход', 'хода', 'ходов')).toBe('ходов');
+    expect(pluralizeRu(11, 'ход', 'хода', 'ходов')).toBe('ходов');
+    expect(pluralizeRu(21, 'ход', 'хода', 'ходов')).toBe('ход');
+    expect(pluralizeRu(24, 'ход', 'хода', 'ходов')).toBe('хода');
+    expect(pluralizeRu(112, 'ход', 'хода', 'ходов')).toBe('ходов');
+    expect(GAME_SHORT_TITLES.quiz).toBe('Викторина');
   });
 });

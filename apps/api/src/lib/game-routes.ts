@@ -5,7 +5,7 @@
  * - единые транзакционные обработчики `reaction`, `claim-wager` (HTTP 201, категория `notesAndCoupons`)
  *   и `rematch` (идемпотентный, `wager` всегда сбрасывается в `null` во всех играх).
  */
-import { type GameSlug, type SyncEntity } from '@budget/shared';
+import { GAME_SHORT_TITLES, type GameSlug, type SyncEntity } from '@budget/shared';
 import { and, desc, eq, inArray, or } from 'drizzle-orm';
 import { z } from 'zod';
 import { type AppDb } from '../db/index.js';
@@ -44,7 +44,7 @@ export interface GameMeta {
 export const GAME_META: Record<GameSlug, GameMeta> = {
   battleship: {
     id: 'battleship',
-    title: 'Морской бой',
+    title: GAME_SHORT_TITLES.battleship,
     routePrefix: '/api/games/battleship',
     urlBase: '/games/battleship',
     couponDescription: 'Выигрыш в «Морском бое»',
@@ -54,7 +54,7 @@ export const GAME_META: Record<GameSlug, GameMeta> = {
   },
   'uno-deluxe': {
     id: 'uno-deluxe',
-    title: 'УНО',
+    title: GAME_SHORT_TITLES['uno-deluxe'],
     routePrefix: '/api/games/uno-deluxe',
     urlBase: '/games/uno-deluxe',
     couponDescription: 'Выиграно в «УНО»',
@@ -64,7 +64,7 @@ export const GAME_META: Record<GameSlug, GameMeta> = {
   },
   gomoku: {
     id: 'gomoku',
-    title: '5 в ряд',
+    title: GAME_SHORT_TITLES.gomoku,
     routePrefix: '/api/games/gomoku',
     urlBase: '/games/gomoku',
     couponDescription: 'Выиграно в «5 в ряд»',
@@ -74,7 +74,7 @@ export const GAME_META: Record<GameSlug, GameMeta> = {
   },
   quiz: {
     id: 'quiz',
-    title: 'Викторина',
+    title: GAME_SHORT_TITLES.quiz,
     routePrefix: '/api/games/quiz',
     urlBase: '/games/quiz',
     couponDescription: 'Выиграно в «Викторине»',
@@ -296,17 +296,19 @@ export function executeGameReaction<TState>(params: {
     if (requirePvp && row.mode !== 'pvp') {
       throw new HttpError(400, 'Реакции доступны только в игре с партнёром');
     }
+    if (row.status === 'abandoned') {
+      throw new HttpError(409, 'Нельзя отправлять реакции в отменённую партию');
+    }
 
     const state = parseState(row);
     setReaction(state, role, text, timestamp);
     const nextJson = JSON.stringify(state);
 
-    tx.update(gameMatches)
-      .set({ stateJson: nextJson, updatedAt: timestamp })
-      .where(eq(gameMatches.id, row.id))
-      .run();
+    // Preserve row.updatedAt so reactions never reset turn waiting timers, nudge cooldown,
+    // recentMatches ordering, or fire false "your turn" live toasts.
+    tx.update(gameMatches).set({ stateJson: nextJson }).where(eq(gameMatches.id, row.id)).run();
 
-    return { ...row, stateJson: nextJson, updatedAt: timestamp };
+    return { ...row, stateJson: nextJson };
   });
 
   broadcastGameSync(hub, { actorId: userId, mode: updated.mode });
@@ -406,13 +408,11 @@ export function executeClaimGameWager<TState extends WagerableGameState>(params:
     }
 
     const nextJson = JSON.stringify(state);
-    tx.update(gameMatches)
-      .set({ stateJson: nextJson, updatedAt: timestamp })
-      .where(eq(gameMatches.id, row.id))
-      .run();
+    // Preserve row.updatedAt so claiming a wager does not reorder old matches.
+    tx.update(gameMatches).set({ stateJson: nextJson }).where(eq(gameMatches.id, row.id)).run();
 
     return {
-      updatedRow: { ...row, stateJson: nextJson, updatedAt: timestamp },
+      updatedRow: { ...row, stateJson: nextJson },
       wagerTitle: title,
     };
   });
@@ -501,8 +501,9 @@ export function executeGameRematch<TState extends RematchableGameState>(params: 
     const created = createRematchRow(tx, { prevRow: row, prevState, role, timestamp });
 
     prevState.rematchMatchId = created.id;
+    // Preserve previous match's updatedAt so opening a rematch does not bump it in history lists.
     tx.update(gameMatches)
-      .set({ stateJson: JSON.stringify(prevState), updatedAt: timestamp })
+      .set({ stateJson: JSON.stringify(prevState) })
       .where(eq(gameMatches.id, row.id))
       .run();
 

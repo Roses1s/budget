@@ -200,9 +200,12 @@ export function chooseGomokuBotMove(
     const attack = evaluateGomokuCell(board, c.x, c.y, botPlayer);
     const defense = evaluateGomokuCell(board, c.x, c.y, humanPlayer);
     const centerBonus = Math.max(0, 14 - (Math.abs(c.x - center) + Math.abs(c.y - center)));
-    // Never add noise on guaranteed win or urgent 4-in-a-row block on medium/hard
-    const urgent =
-      attack >= 100_000 || (difficulty !== 'easy' && (defense >= 15_000 || attack >= 15_000));
+    // An immediate 5-in-a-row win always beats any defensive block (including on hard, where defenseWeight > 1.05).
+    if (attack >= 100_000) {
+      return { coord: c, score: 10_000_000 + attack + centerBonus };
+    }
+    // Never add noise on urgent 4-in-a-row threats/blocks on medium/hard.
+    const urgent = difficulty !== 'easy' && (defense >= 15_000 || attack >= 15_000);
     const noise = urgent ? 0 : Math.random() * noiseRange;
     const score = attack * 1.05 + defense * defenseWeight + centerBonus + noise;
     return { coord: c, score };

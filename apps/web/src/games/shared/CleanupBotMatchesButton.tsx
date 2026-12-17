@@ -22,6 +22,7 @@ export function CleanupBotMatchesButton({
   onCleaned,
 }: CleanupBotMatchesButtonProps) {
   const [open, setOpen] = useState(false);
+  const [errorText, setErrorText] = useState<string | null>(null);
   const qc = useQueryClient();
 
   const cleanupMut = useMutation({
@@ -30,10 +31,15 @@ export function CleanupBotMatchesButton({
         method: 'POST',
       }),
     onSuccess: () => {
+      setErrorText(null);
       setOpen(false);
       triggerHaptic(10);
       onCleaned?.();
       void qc.invalidateQueries({ queryKey: ['games'] });
+    },
+    onError: (err) => {
+      setErrorText(err instanceof Error ? err.message : 'Не удалось очистить партии с ботом');
+      triggerHaptic(20);
     },
   });
 
@@ -47,6 +53,7 @@ export function CleanupBotMatchesButton({
         type="button"
         onClick={() => {
           triggerHaptic(6);
+          setErrorText(null);
           setOpen(true);
         }}
         className={`no-select inline-flex items-center gap-1 rounded-lg border border-border bg-bg px-2 py-1 text-[11px] font-medium text-text-muted transition-colors hover:border-expense/40 hover:text-expense active:scale-95 ${className}`}
@@ -57,14 +64,21 @@ export function CleanupBotMatchesButton({
 
       <ConfirmDialog
         open={open}
-        onOpenChange={setOpen}
+        onOpenChange={(next) => {
+          setOpen(next);
+          if (!next) setErrorText(null);
+        }}
         title="Очистить партии с ботом?"
         description={`Закроем ${countLabel} с ботом, которые не были доиграны. Партии вдвоём с партнёром останутся на месте.`}
         confirmLabel={cleanupMut.isPending ? 'Очищаем…' : 'Очистить'}
         cancelLabel="Отмена"
         danger
         pending={cleanupMut.isPending}
-        onConfirm={() => cleanupMut.mutate()}
+        error={errorText}
+        onConfirm={() => {
+          setErrorText(null);
+          cleanupMut.mutate();
+        }}
       />
     </>
   );

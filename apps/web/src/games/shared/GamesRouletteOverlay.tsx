@@ -1,4 +1,4 @@
-import { GAME_WAGER_PRESETS, type GameSlug } from '@budget/shared';
+import { GAME_SHORT_TITLES, GAME_WAGER_PRESETS, type GameSlug } from '@budget/shared';
 import { ArrowRight, Check, Copy, Dices, Gift } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
@@ -199,11 +199,18 @@ export function GamesRouletteOverlay({ open, onOpenChange }: GamesRouletteOverla
                 onClick={() => {
                   triggerHaptic(10);
                   onOpenChange(false);
-                  navigate(`/games/${shownGame.id}`);
+                  const wagerQuery = pickedWager ? `?wager=${encodeURIComponent(pickedWager)}` : '';
+                  navigate(`/games/${shownGame.id}${wagerQuery}`);
                 }}
                 className="no-select mt-3.5 flex h-11 w-full items-center justify-center gap-1.5 rounded-xl bg-accent px-4 text-xs font-semibold text-accent-fg hover:opacity-95 active:scale-[0.99]"
               >
-                <span>Открыть «{shownGame.id === 'quiz' ? 'Викторину' : shownGame.title}»</span>
+                <span>
+                  Открыть «
+                  {shownGame.id === 'quiz'
+                    ? 'Викторину'
+                    : (GAME_SHORT_TITLES[shownGame.id as GameSlug] ?? shownGame.title)}
+                  »
+                </span>
                 <ArrowRight className="h-4 w-4" />
               </button>
             ) : null}

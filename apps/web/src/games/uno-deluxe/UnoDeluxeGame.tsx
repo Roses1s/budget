@@ -168,7 +168,11 @@ export function UnoDeluxeGame() {
     text: string;
     key: number;
   } | null>(null);
-  const summaryOpenedForRef = useRef<string | null>(null);
+  const prevMatchStatusRef = useRef<{ id: string; status: string } | null>(null);
+  const pendingAutoSummaryMatchRef = useRef<string | null>(null);
+  const [initialWager, setInitialWager] = useState(() =>
+    (searchParams.get('wager') ?? '').trim().slice(0, 80),
+  );
 
   // Queries & mutations
   const listQuery = useUnoDeluxeMatchesQuery();
@@ -232,12 +236,34 @@ export function UnoDeluxeGame() {
     return () => document.removeEventListener('fullscreenchange', onFsChange);
   }, []);
 
-  // Exit browser fullscreen if user leaves table
+  // Consume ?wager= passed from the roulette overlay and clean it from the URL
   useEffect(() => {
+    const incomingWager = searchParams.get('wager');
+    if (!incomingWager) return;
+    setInitialWager(incomingWager.trim().slice(0, 80));
+    setSearchParams(
+      (prev) => {
+        const next = new URLSearchParams(prev);
+        next.delete('wager');
+        return next;
+      },
+      { replace: true },
+    );
+  }, [searchParams, setSearchParams]);
+
+  // Reset per-match reaction bubble & summary transition tracking and exit fullscreen when leaving table
+  useEffect(() => {
+    timers.clearNamedTimeout('reactionBubble');
+    timers.clearNamedTimeout('summary');
+    setVisibleBubble(null);
+    lastReactionAtRef.current = 0;
+    prevMatchStatusRef.current = null;
+    pendingAutoSummaryMatchRef.current = null;
+    setShowSummary(false);
     if (!matchId && document.fullscreenElement) {
       void document.exitFullscreen().catch(() => {});
     }
-  }, [matchId]);
+  }, [matchId, timers]);
 
   const toggleFullscreen = () => {
     if (!canBrowserFullscreen) return;
@@ -503,7 +529,7 @@ export function UnoDeluxeGame() {
     };
   }, [match, soundEnabled, timers]);
 
-  // Show speech bubble when new reaction arrives
+  // Show speech bubble when new reaction arrives (use named timer so background refetches never cancel dismissal)
   useEffect(() => {
     const r = match?.lastReaction;
     if (!r) return;
@@ -512,12 +538,15 @@ export function UnoDeluxeGame() {
     // Only pop bubble if reaction is fresh (< 25 seconds old)
     if (Date.now() - r.at < 25_000) {
       setVisibleBubble({ by: r.by, text: r.text, key: r.at });
-      const t = window.setTimeout(() => {
-        setVisibleBubble((prev) => (prev && prev.key === r.at ? null : prev));
-      }, 3600);
-      return () => window.clearTimeout(t);
+      timers.setNamedTimeout(
+        'reactionBubble',
+        () => {
+          setVisibleBubble((prev) => (prev && prev.key === r.at ? null : prev));
+        },
+        3600,
+      );
     }
-  }, [match?.lastReaction]);
+  }, [match?.lastReaction, timers]);
 
   // Detect PvP opponent move (both on initial open after Push and live via WebSocket)
   useEffect(() => {
@@ -595,24 +624,36 @@ export function UnoDeluxeGame() {
     triggerShake,
   ]);
 
-  // Trigger summary modal & victory confetti when match finishes
+  // Trigger summary modal & victory confetti only on a live transition to finished
+  // (never when reopening an already finished match from history).
   useEffect(() => {
-    if (!match || botReplay || isBotTransitioning) return;
-    if (match.status === 'finished' && summaryOpenedForRef.current !== match.id) {
-      summaryOpenedForRef.current = match.id;
-      const t = window.setTimeout(() => {
-        setShowSummary(true);
-        if (match.didIWin === true) {
-          fxRef.current?.emit('confetti');
-          playDeluxeSound('win', soundEnabled);
-          triggerHaptic(30);
-        } else if (match.didIWin === false) {
-          playDeluxeSound('lose', soundEnabled);
-        }
-      }, 420);
-      return () => window.clearTimeout(t);
+    if (!match) return;
+    const prev = prevMatchStatusRef.current;
+    if (prev && prev.id === match.id && prev.status !== 'finished' && match.status === 'finished') {
+      pendingAutoSummaryMatchRef.current = match.id;
     }
-  }, [match, botReplay, isBotTransitioning, soundEnabled]);
+    prevMatchStatusRef.current = { id: match.id, status: match.status };
+
+    if (botReplay || isBotTransitioning) return;
+    if (match.status === 'finished' && pendingAutoSummaryMatchRef.current === match.id) {
+      pendingAutoSummaryMatchRef.current = null;
+      const didIWin = match.didIWin;
+      timers.setNamedTimeout(
+        'summary',
+        () => {
+          setShowSummary(true);
+          if (didIWin === true) {
+            fxRef.current?.emit('confetti');
+            playDeluxeSound('win', soundEnabled);
+            triggerHaptic(30);
+          } else if (didIWin === false) {
+            playDeluxeSound('lose', soundEnabled);
+          }
+        },
+        420,
+      );
+    }
+  }, [match, botReplay, isBotTransitioning, soundEnabled, timers]);
 
   // Step-by-step choreography for Bot steps (~800ms per step) with real FLIP flights
   const [botStepLandedIdx, setBotStepLandedIdx] = useState(-1);
@@ -2744,10 +2785,14 @@ export function UnoDeluxeGame() {
   return (
     <UnoDeluxeLobby
       listData={listQuery.data}
+      initialWager={initialWager}
       showRules={showRules}
       onOpenRules={() => setShowRules(true)}
       onCloseRules={() => setShowRules(false)}
-      onOpenMatch={openMatch}
+      onOpenMatch={(id) => {
+        setInitialWager('');
+        openMatch(id);
+      }}
     />
   );
 }

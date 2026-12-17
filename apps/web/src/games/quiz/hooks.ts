@@ -26,7 +26,7 @@ export function applyQuizMatchToCache(
   const recentMatches = prev.recentMatches.filter((m) => m.id !== match.id);
   if (match.status === 'playing') {
     activeMatches.unshift(match);
-  } else {
+  } else if (match.status === 'finished') {
     recentMatches.unshift(match);
   }
   return {
@@ -113,6 +113,7 @@ export function useSubmitQuizAnswersMutation(
       void qc.invalidateQueries({ queryKey: ['games', 'attention'] });
       void qc.invalidateQueries({ queryKey: QUIZ_LIST_KEY });
       void qc.invalidateQueries({ queryKey: ['games', 'overview'] });
+      void qc.invalidateQueries({ queryKey: ['games', 'history'] });
       void qc.invalidateQueries({ queryKey: ['analytics'] });
       callbacks?.onSuccess?.(res);
     },
@@ -178,6 +179,8 @@ export function useClaimQuizWagerMutation(
         applyQuizMatchToCache(prev, res.match),
       );
       qc.setQueryData(['games', 'quiz', 'match', res.match.id], { match: res.match });
+      void qc.invalidateQueries({ queryKey: ['games', 'attention'] });
+      void qc.invalidateQueries({ queryKey: ['games', 'history'] });
       void qc.invalidateQueries({ queryKey: ['together'] });
       callbacks?.onSuccess?.(res);
     },

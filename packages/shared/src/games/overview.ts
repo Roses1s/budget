@@ -73,12 +73,14 @@ export interface GameBotCleanupResponse {
   removedCount: number;
 }
 
+export type GameHistoryOutcome = 'win' | 'lose' | 'draw' | 'sync';
+
 export interface GameHistoryItemDto {
   matchId: string;
   gameId: GameSlug;
   gameTitle: string;
   opponentName: string;
-  outcome: 'win' | 'lose' | 'draw';
+  outcome: GameHistoryOutcome;
   winnerName: string | null;
   summary: string | null;
   wager: string | null;

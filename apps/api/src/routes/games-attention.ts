@@ -6,6 +6,7 @@
  * - `POST /api/games/:slug/matches/:id/nudge` — мягкое напоминание о ходе партнёру (cooldown 3 ч + тихие часы).
  */
 import {
+  GAME_SLUGS,
   GAMES_NUDGE_COOLDOWN_MS,
   gamesHistoryQuerySchema,
   type GameBotCleanupResponse,
@@ -20,6 +21,7 @@ import {
 } from '@budget/shared';
 import { and, desc, eq, inArray, ne, or } from 'drizzle-orm';
 import { type FastifyInstance } from 'fastify';
+import { z } from 'zod';
 import { gameMatches } from '../db/schema.js';
 import { currentMoscowDate } from '../lib/date.js';
 import { HttpError } from '../lib/errors.js';
@@ -39,6 +41,7 @@ import {
   isKnownGameSlug,
   isMatchWagerClaimed,
   isNudgeQuietHours,
+  isQuizSyncState,
   LOBBY_GAME_TITLES,
   parseRawGameState,
 } from '../services/games/lobby-stats.js';
@@ -52,6 +55,15 @@ function formatCooldownHint(remainingMs: number): string {
   if (hours > 0) return `${hours} ч`;
   return `${mins} мин`;
 }
+
+const gameSlugParamSchema = z.object({
+  slug: z.enum(GAME_SLUGS),
+});
+
+const gameNudgeParamSchema = z.object({
+  slug: z.enum(GAME_SLUGS),
+  id: z.string().min(1).max(128),
+});
 
 export function registerGamesAttentionRoutes(app: FastifyInstance, deps: GameRouteDeps): void {
   const { db, env, hub, push } = deps;
@@ -152,6 +164,7 @@ export function registerGamesAttentionRoutes(app: FastifyInstance, deps: GameRou
         ),
       )
       .orderBy(desc(gameMatches.finishedAt), desc(gameMatches.updatedAt))
+      .limit(200)
       .all();
 
     const unclaimedPrizes: GamesUnclaimedPrizeItem[] = [];
@@ -197,6 +210,7 @@ export function registerGamesAttentionRoutes(app: FastifyInstance, deps: GameRou
         gameId: gameMatches.gameId,
         player1Id: gameMatches.player1Id,
         winnerRole: gameMatches.winnerRole,
+        stateJson: gameMatches.stateJson,
         finishedAt: gameMatches.finishedAt,
         updatedAt: gameMatches.updatedAt,
       })
@@ -208,8 +222,8 @@ export function registerGamesAttentionRoutes(app: FastifyInstance, deps: GameRou
           or(eq(gameMatches.player1Id, userId), eq(gameMatches.player2Id, userId)),
         ),
       )
-      .orderBy(desc(gameMatches.finishedAt), desc(gameMatches.updatedAt))
-      .all();
+      .all()
+      .sort((a, b) => (b.finishedAt ?? b.updatedAt) - (a.finishedAt ?? a.updatedAt));
 
     const byGame = {} as Record<GameSlug, GameOverviewPerGameDto>;
     for (const slug of ALL_GAME_SLUGS) {
@@ -232,9 +246,12 @@ export function registerGamesAttentionRoutes(app: FastifyInstance, deps: GameRou
 
     for (const row of finishedPvpRows) {
       if (!isKnownGameSlug(row.gameId)) continue;
+      const isSync =
+        row.gameId === 'quiz' && isQuizSyncState(row.gameId, parseRawGameState(row.stateJson));
       const myRole: 'p1' | 'p2' = row.player1Id === userId ? 'p1' : 'p2';
-      const outcome: 'me' | 'partner' | 'draw' =
-        row.winnerRole === myRole
+      const outcome: 'me' | 'partner' | 'draw' | 'sync' = isSync
+        ? 'sync'
+        : row.winnerRole === myRole
           ? 'me'
           : row.winnerRole === 'p1' || row.winnerRole === 'p2'
             ? 'partner'
@@ -256,13 +273,13 @@ export function registerGamesAttentionRoutes(app: FastifyInstance, deps: GameRou
         bucket.partnerWins += 1;
         allTime.partnerWins += 1;
         if (inThisMonth) thisMonth.partnerWins += 1;
-      } else {
+      } else if (outcome === 'draw') {
         bucket.draws += 1;
         allTime.draws += 1;
         if (inThisMonth) thisMonth.draws += 1;
       }
 
-      if (!streakClosed) {
+      if (!streakClosed && outcome !== 'sync') {
         if (outcome === 'draw') {
           streakClosed = true;
         } else if (streakLeader === null) {
@@ -333,12 +350,11 @@ export function registerGamesAttentionRoutes(app: FastifyInstance, deps: GameRou
   });
 
   app.post('/api/games/:slug/matches/:id/nudge', { preHandler: [requireAuth] }, async (request) => {
-    const params = request.params as { slug?: string; id?: string };
-    const slug = params.slug ?? '';
-    const matchId = params.id ?? '';
-    if (!isKnownGameSlug(slug) || !matchId) {
+    const parsedParams = gameNudgeParamSchema.safeParse(request.params);
+    if (!parsedParams.success) {
       throw new HttpError(404, 'Партия не найдена');
     }
+    const { slug, id: matchId } = parsedParams.data;
 
     const userId = request.currentUser.id;
     const actorName = request.currentUser.name;
@@ -437,18 +453,18 @@ export function registerGamesAttentionRoutes(app: FastifyInstance, deps: GameRou
     '/api/games/:slug/bot-matches/cleanup',
     { preHandler: [requireAuth] },
     async (request) => {
-      const params = request.params as { slug?: string };
-      const slug = params.slug ?? '';
-      if (!isKnownGameSlug(slug)) {
+      const parsedParams = gameSlugParamSchema.safeParse(request.params);
+      if (!parsedParams.success) {
         throw new HttpError(404, 'Игра не найдена');
       }
+      const { slug } = parsedParams.data;
 
       const userId = request.currentUser.id;
       const ts = now();
 
       const info = db
         .update(gameMatches)
-        .set({ status: 'abandoned', updatedAt: ts })
+        .set({ status: 'abandoned', updatedAt: ts, finishedAt: ts })
         .where(
           and(
             eq(gameMatches.gameId, slug),

@@ -175,7 +175,9 @@ export function BattleshipGame() {
   const matchId = searchParams.get('match');
 
   const [selectedRules, setSelectedRules] = useState<BattleshipRuleSet>('classic');
-  const [wagerInput, setWagerInput] = useState('');
+  const [wagerInput, setWagerInput] = useState(() =>
+    (searchParams.get('wager') ?? '').slice(0, 80),
+  );
   const [mobileBoardTab, setMobileBoardTab] = useState<'opponent' | 'mine'>('opponent');
   const [markMode, setMarkMode] = useState(false);
   const [markedKeys, setMarkedKeys] = useState<Set<string>>(() => readMarks(matchId));
@@ -201,8 +203,8 @@ export function BattleshipGame() {
   const [shotLogOpen, setShotLogOpen] = useState(false);
 
   const replayTimersRef = useRef<Array<ReturnType<typeof setTimeout>>>([]);
-  const prevMatchStatusRef = useRef<string | null>(null);
-  const autoShownSummaryForMatchRef = useRef<string | null>(null);
+  const prevMatchStatusRef = useRef<{ id: string; status: string } | null>(null);
+  const pendingAutoSummaryMatchRef = useRef<string | null>(null);
 
   const partnerOnline = useRealtimeStore((s) => s.partnerOnline);
   const matchesQuery = useBattleshipMatchesQuery();
@@ -246,6 +248,21 @@ export function BattleshipGame() {
     setBotReplay(null);
   };
 
+  // Consume ?wager= query param passed from the roulette overlay and clean it from the URL
+  useEffect(() => {
+    const incomingWager = searchParams.get('wager');
+    if (!incomingWager) return;
+    setWagerInput(incomingWager.trim().slice(0, 80));
+    setSearchParams(
+      (prev) => {
+        const next = new URLSearchParams(prev);
+        next.delete('wager');
+        return next;
+      },
+      { replace: true },
+    );
+  }, [searchParams, setSearchParams]);
+
   // Load saved marks when switching matches
   useEffect(() => {
     setMarkedKeys(readMarks(matchId));
@@ -255,12 +272,21 @@ export function BattleshipGame() {
     clearReplayTimers();
     setBotReplay(null);
     prevMatchStatusRef.current = null;
-    autoShownSummaryForMatchRef.current = null;
+    pendingAutoSummaryMatchRef.current = null;
   }, [matchId]);
+
+  // Remove persisted pencil marks once a match is finished or abandoned
+  useEffect(() => {
+    if (!matchId || !match) return;
+    if (match.status === 'finished' || match.status === 'abandoned') {
+      writeMarks(matchId, new Set());
+      setMarkedKeys((prev) => (prev.size === 0 ? prev : new Set()));
+    }
+  }, [matchId, match]);
 
   // Auto-clean manual pencil marks on cells that now have shots or sunk-ship halo dots
   useEffect(() => {
-    if (!matchId || !match) return;
+    if (!matchId || !match || match.status === 'finished' || match.status === 'abandoned') return;
     const shotKeys = new Set(match.opponentBoard.myShots.map((s) => coordKey(s.x, s.y)));
     setMarkedKeys((prev) => {
       if (prev.size === 0) return prev;
@@ -279,20 +305,23 @@ export function BattleshipGame() {
     });
   }, [matchId, match]);
 
-  // Play win/lose sound once when match transitions to finished & auto-open centered Summary Modal
+  // Play win/lose sound & auto-open centered Summary Modal only on a live transition to finished
+  // (never when reopening an old completed match from history).
   useEffect(() => {
     if (!match) return;
     const prev = prevMatchStatusRef.current;
-    prevMatchStatusRef.current = match.status;
-    if (prev && prev !== 'finished' && match.status === 'finished') {
-      playBattleshipSound(match.didIWin ? 'win' : 'lose', soundEnabled);
+    if (prev && prev.id === match.id && prev.status !== 'finished' && match.status === 'finished') {
+      pendingAutoSummaryMatchRef.current = match.id;
     }
+    prevMatchStatusRef.current = { id: match.id, status: match.status };
+
     if (
       match.status === 'finished' &&
       !botReplay &&
-      autoShownSummaryForMatchRef.current !== match.id
+      pendingAutoSummaryMatchRef.current === match.id
     ) {
-      autoShownSummaryForMatchRef.current = match.id;
+      pendingAutoSummaryMatchRef.current = null;
+      playBattleshipSound(match.didIWin ? 'win' : 'lose', soundEnabled);
       setSummaryOpen(true);
     }
   }, [match, botReplay, soundEnabled]);

@@ -12,6 +12,7 @@ import {
   formatUnoComboLabel,
   getPlayableUnoCardIds,
   isUnoActionCard,
+  pickBestColorForHand,
   sortUnoHand,
   type UnoBotStep,
   type UnoCard,
@@ -290,22 +291,37 @@ export function buildUnoListResponse(
   let botLosses = 0;
   const finishedChrono: boolean[] = [];
 
+  const finishedEntries: Array<{
+    finishedAt: number;
+    row: GameMatchRow;
+    summary: UnoMatchSummaryDto;
+  }> = [];
+
   for (const row of rows) {
     const summary = summarizeUnoMatch(row, userId, usersMap);
     if (row.status === 'playing') {
       activeMatches.push(summary);
     } else if (row.status === 'finished') {
-      if (recentMatches.length < 15) recentMatches.push(summary);
-      const won = Boolean(summary.didIWin);
-      finishedChrono.push(won);
-      if (row.mode === 'pvp') {
-        if (won) pvpWins += 1;
-        else pvpLosses += 1;
-      } else if (won) {
-        botWins += 1;
-      } else {
-        botLosses += 1;
-      }
+      finishedEntries.push({
+        finishedAt: row.finishedAt ?? row.updatedAt,
+        row,
+        summary,
+      });
+    }
+  }
+
+  finishedEntries.sort((a, b) => b.finishedAt - a.finishedAt);
+  for (const { row, summary } of finishedEntries) {
+    if (recentMatches.length < 15) recentMatches.push(summary);
+    const won = Boolean(summary.didIWin);
+    finishedChrono.push(won);
+    if (row.mode === 'pvp') {
+      if (won) pvpWins += 1;
+      else pvpLosses += 1;
+    } else if (won) {
+      botWins += 1;
+    } else {
+      botLosses += 1;
     }
   }
 
@@ -698,12 +714,17 @@ export function executeUnoBotTurns(
         difficulty,
         opponentCardCount: state.p1Hand.length,
       });
+      const chosenWildColor =
+        drawnCard.color === 'wild'
+          ? (playChoice.chosenColor ??
+            pickBestColorForHand(state.p2Hand.filter((c) => c.id !== drawnCard.id)))
+          : undefined;
       const res = applyPlayCards(
         state,
         'p2',
         botName,
         [drawnCard.id],
-        playChoice.chosenColor,
+        chosenWildColor,
         state.p2Hand.length === 2 &&
           (difficulty === 'hard' ? Math.random() < 0.9 : Math.random() < 0.65),
         ts + safety + 1,
@@ -881,6 +902,9 @@ export function applyUnoCall(params: {
   if (action === 'declare') {
     if (getUnoHand(state, role).length !== 1) {
       throw new HttpError(409, 'Кричать «УНО!» можно только когда осталась 1 карта');
+    }
+    if (state.unoDeclared[role]) {
+      throw new HttpError(409, '«УНО!» уже объявлено');
     }
     state.unoDeclared[role] = true;
     if (state.unoVulnerable === role) state.unoVulnerable = null;

@@ -123,7 +123,8 @@ export default function QuizGame() {
   const [abandonOpen, setAbandonOpen] = useState(false);
   const [soundEnabled, setSoundEnabled] = useState<boolean>(() => readGameSoundEnabled());
   const [summaryOpen, setSummaryOpen] = useState(false);
-  const announcedFinishIdRef = useRef<string | null>(null);
+  const prevMatchStatusRef = useRef<{ id: string; status: string } | null>(null);
+  const prevSelectedIdRef = useRef<string | null>(selectedId);
 
   const toggleSound = () => {
     setSoundEnabled((prev) => {
@@ -169,8 +170,8 @@ export default function QuizGame() {
   const activeMatch: QuizMatchDto | null = useMemo(() => {
     if (matchedInList) return matchedInList;
     if (selectedId && directMatchQuery.data) return directMatchQuery.data;
-    return activeMatches.find((m) => m.canSubmit) ?? activeMatches[0] ?? recentMatches[0] ?? null;
-  }, [activeMatches, directMatchQuery.data, matchedInList, recentMatches, selectedId]);
+    return activeMatches.find((m) => m.canSubmit) ?? activeMatches[0] ?? null;
+  }, [activeMatches, directMatchQuery.data, matchedInList, selectedId]);
 
   const createMut = useCreateQuizMatchMutation({
     onSuccess: (res) => {
@@ -231,9 +232,9 @@ export default function QuizGame() {
   const submitMut = useSubmitQuizAnswersMutation({
     onSuccess: (res) => {
       setErrorText(null);
-      const won = (res.match.percent ?? 0) >= 60;
-      playGameSound(won ? 'win' : 'lose', soundEnabled);
-      triggerHaptic(won ? 30 : 12);
+      const positive = res.match.mode === 'sync' || (res.match.percent ?? 0) >= 60;
+      playGameSound(positive ? 'win' : 'lose', soundEnabled);
+      triggerHaptic(positive ? 30 : 12);
     },
     onError: (err) => {
       setErrorText(err instanceof Error ? err.message : 'Не удалось отправить ответы');
@@ -260,13 +261,51 @@ export default function QuizGame() {
     },
   });
 
+  const activeMatchId = activeMatch?.id ?? null;
+  const activeMatchStatus = activeMatch?.status ?? null;
+
+  // Consume ?wager= passed from the roulette overlay and clean it from the URL
   useEffect(() => {
-    if (!activeMatch) return;
-    if (activeMatch.status === 'finished' && announcedFinishIdRef.current !== activeMatch.id) {
-      announcedFinishIdRef.current = activeMatch.id;
+    const incomingWager = searchParams.get('wager');
+    if (!incomingWager) return;
+    const trimmed = incomingWager.trim().slice(0, 80);
+    if (trimmed) {
+      setBuilderMode('classic');
+      setRematchSourceId(null);
+      setQuizWager(trimmed);
+      setBuilderError(null);
+      setBuilderNotice(null);
+      setBuilderOpen(true);
+    }
+    setSearchParams(
+      (prev) => {
+        const next = new URLSearchParams(prev);
+        next.delete('wager');
+        return next;
+      },
+      { replace: true },
+    );
+  }, [searchParams, setSearchParams]);
+
+  // Keep ?match= synced on direct entry when an active match is auto-selected
+  useEffect(() => {
+    const wasEmpty = prevSelectedIdRef.current === null;
+    prevSelectedIdRef.current = selectedId;
+    if (wasEmpty && !selectedId && activeMatchId && activeMatchStatus === 'playing') {
+      setSelectedId(activeMatchId);
+    }
+  }, [selectedId, activeMatchId, activeMatchStatus, setSelectedId]);
+
+  useEffect(() => {
+    if (!activeMatchId || !activeMatchStatus) return;
+    const prev = prevMatchStatusRef.current;
+    if (prev?.id !== activeMatchId) {
+      setSummaryOpen(false);
+    } else if (prev.status !== 'finished' && activeMatchStatus === 'finished') {
       setSummaryOpen(true);
     }
-  }, [activeMatch]);
+    prevMatchStatusRef.current = { id: activeMatchId, status: activeMatchStatus };
+  }, [activeMatchId, activeMatchStatus]);
 
   const openBuilder = (
     mode: QuizMode = 'classic',
@@ -802,7 +841,10 @@ export default function QuizGame() {
       {/* Quiz Builder Overlay */}
       <AdaptiveOverlay
         open={builderOpen}
-        onOpenChange={setBuilderOpen}
+        onOpenChange={(next) => {
+          setBuilderOpen(next);
+          if (!next) setRematchSourceId(null);
+        }}
         title={
           rematchSourceId
             ? builderMode === 'sync'

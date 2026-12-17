@@ -21,10 +21,15 @@ export function isGameTurnToastSuppressed(params: {
   gameId: string;
   matchId: string;
   pathname: string;
+  search?: string;
   activeMatchKey: string | null;
 }): boolean {
-  const { gameId, matchId, pathname, activeMatchKey } = params;
+  const { gameId, matchId, pathname, search = '', activeMatchKey } = params;
   if (pathname === '/games') return true;
+  if (pathname === '/together') {
+    const tab = new URLSearchParams(search).get('tab');
+    if (tab === 'games') return true;
+  }
   if (activeMatchKey) {
     return activeMatchKey === `${gameId}:${matchId}`;
   }
@@ -34,6 +39,7 @@ export function isGameTurnToastSuppressed(params: {
 export function useAppLiveToasts(params: {
   userId: string;
   pathname: string;
+  search?: string;
   activeMatchKey: string | null;
   isUnlockedAuth: boolean;
   pendingItems: readonly GamesAttentionItem[] | undefined;
@@ -44,6 +50,7 @@ export function useAppLiveToasts(params: {
   const {
     userId,
     pathname,
+    search = '',
     activeMatchKey,
     isUnlockedAuth,
     pendingItems,
@@ -144,6 +151,7 @@ export function useAppLiveToasts(params: {
         gameId: item.gameId,
         matchId: item.matchId,
         pathname,
+        search,
         activeMatchKey,
       });
     });
@@ -152,7 +160,7 @@ export function useAppLiveToasts(params: {
       const label = `${freshItem.gameTitle}: ${freshItem.actionLabel} (${freshItem.opponentName})`;
       setTurnToast({ gameId: freshItem.gameId, matchId: freshItem.matchId, label });
     }
-  }, [isUnlockedAuth, userId, pendingItems, gamesSuccess, pathname, activeMatchKey]);
+  }, [isUnlockedAuth, userId, pendingItems, gamesSuccess, pathname, search, activeMatchKey]);
 
   useEffect(() => {
     if (!turnToast) return;
@@ -161,6 +169,7 @@ export function useAppLiveToasts(params: {
         gameId: turnToast.gameId,
         matchId: turnToast.matchId,
         pathname,
+        search,
         activeMatchKey,
       })
     ) {
@@ -169,7 +178,7 @@ export function useAppLiveToasts(params: {
     }
     const timer = setTimeout(() => setTurnToast(null), 6500);
     return () => clearTimeout(timer);
-  }, [turnToast, pathname, activeMatchKey]);
+  }, [turnToast, pathname, search, activeMatchKey]);
 
   const dismissTurnToast = useCallback(() => setTurnToast(null), []);
   const dismissCouponToast = useCallback(() => setCouponToast(null), []);

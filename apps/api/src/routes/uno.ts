@@ -11,12 +11,13 @@ import {
   type UnoMatchStatus,
   type UnoMode,
 } from '@budget/shared';
-import { and, desc, eq, or } from 'drizzle-orm';
+import { and, desc, eq, ne, or } from 'drizzle-orm';
 import { type FastifyInstance } from 'fastify';
 import { gameMatches, type GameMatchRow } from '../db/schema.js';
 import { HttpError } from '../lib/errors.js';
 import {
   broadcastGameSync,
+  createReactionPushCooldown,
   executeClaimGameWager,
   executeGameReaction,
   executeGameRematch,
@@ -26,10 +27,12 @@ import {
   loadPublicUsersMap,
   notifyGamePartner,
   otherGameRole,
+  requireGamePartnerId,
   type GamePlayerRole,
   type GameRouteDeps,
 } from '../lib/game-routes.js';
 import { createRequireAuth } from '../plugins/auth.js';
+import { truncatePushText } from '../push/service.js';
 import {
   applyPlayCards,
   applyUnoCall,
@@ -46,11 +49,13 @@ import {
 
 const SLUG = UNO_SLUG;
 const { routePrefix, title: GAME_TITLE } = GAME_META[SLUG];
+const REACTION_PUSH_COOLDOWN_MS = 15_000;
 
 export function registerUnoRoutes(app: FastifyInstance, deps: GameRouteDeps): void {
   const { db, env, hub, push } = deps;
   const now = deps.now ?? (() => Date.now());
   const requireAuth = createRequireAuth(db, env, now);
+  const canSendReactionPush = createReactionPushCooldown(REACTION_PUSH_COOLDOWN_MS);
 
   app.get(`${routePrefix}/matches`, { preHandler: [requireAuth] }, async (request) => {
     const userId = request.currentUser.id;
@@ -61,11 +66,11 @@ export function registerUnoRoutes(app: FastifyInstance, deps: GameRouteDeps): vo
       .where(
         and(
           eq(gameMatches.gameId, SLUG),
+          ne(gameMatches.status, 'abandoned'),
           or(eq(gameMatches.player1Id, userId), eq(gameMatches.player2Id, userId)),
         ),
       )
       .orderBy(desc(gameMatches.updatedAt))
-      .limit(50)
       .all();
 
     return buildUnoListResponse(rows, userId, usersMap);
@@ -74,28 +79,27 @@ export function registerUnoRoutes(app: FastifyInstance, deps: GameRouteDeps): vo
   app.post(`${routePrefix}/matches`, { preHandler: [requireAuth] }, async (request, reply) => {
     const body = createUnoMatchSchema.parse(request.body);
     const userId = request.currentUser.id;
-    const usersMap = loadPublicUsersMap(db);
+    const wager = body.mode === 'pvp' && body.wager?.trim() ? body.wager.trim() : null;
 
-    let partnerId: string | null = null;
-    if (body.mode === 'pvp') {
-      const partner = Array.from(usersMap.values()).find((u) => u.id !== userId);
-      if (!partner) {
-        throw new HttpError(400, 'Второй пользователь ещё не создан — пока можно играть с ботом');
-      }
-      partnerId = partner.id;
-    }
-
-    const wager = body.mode === 'pvp' ? (body.wager ?? null) : null;
-    const row = db.transaction((tx) =>
-      insertNewUnoMatch(tx, {
+    const { row, partnerId } = db.transaction((tx) => {
+      const resolvedPartnerId =
+        body.mode === 'pvp'
+          ? requireGamePartnerId(
+              tx,
+              userId,
+              'Второй пользователь ещё не создан — пока можно играть с ботом',
+            )
+          : null;
+      const created = insertNewUnoMatch(tx, {
         creatorId: userId,
         mode: body.mode,
         rules: body.rules,
         wager,
-        partnerId,
+        partnerId: resolvedPartnerId,
         timestamp: now(),
-      }),
-    );
+      });
+      return { row: created, partnerId: resolvedPartnerId };
+    });
 
     broadcastGameSync(hub, { actorId: userId, mode: body.mode });
 
@@ -107,13 +111,13 @@ export function registerUnoRoutes(app: FastifyInstance, deps: GameRouteDeps): vo
         matchId: row.id,
         title: `${GAME_TITLE}${rulesText}`,
         body: wager
-          ? `${request.currentUser.name} приглашает в ${GAME_TITLE} на желание: «${wager}»`
+          ? `${request.currentUser.name} приглашает в ${GAME_TITLE} на желание: «${truncatePushText(wager, 60)}»`
           : `${request.currentUser.name} начал(а) партию в ${GAME_TITLE}!`,
       });
     }
 
     return reply.code(201).send({
-      match: sanitizeUnoStateForUser(row, userId, usersMap),
+      match: sanitizeUnoStateForUser(row, userId, loadPublicUsersMap(db)),
     });
   });
 
@@ -398,12 +402,11 @@ export function registerUnoRoutes(app: FastifyInstance, deps: GameRouteDeps): vo
       });
 
       const nextJson = JSON.stringify(st);
-      tx.update(gameMatches)
-        .set({ stateJson: nextJson, updatedAt: ts })
-        .where(eq(gameMatches.id, row.id))
-        .run();
+      // Preserve row.updatedAt so UNO declare/catch does not reset turn timers,
+      // nudge cooldown, or fire false "your turn" live toasts.
+      tx.update(gameMatches).set({ stateJson: nextJson }).where(eq(gameMatches.id, row.id)).run();
 
-      return { ...row, stateJson: nextJson, updatedAt: ts };
+      return { ...row, stateJson: nextJson };
     });
 
     broadcastGameSync(hub, { actorId: userId, mode: updated.mode });
@@ -443,10 +446,12 @@ export function registerUnoRoutes(app: FastifyInstance, deps: GameRouteDeps): vo
         actorName: request.currentUser.name,
         text: body.text,
         timestamp: now(),
+        requirePvp: true,
         parseState: parseUnoState,
         setReaction: (state, role, text, at) => {
           state.lastReaction = { by: role, text, at };
         },
+        pushOnPvp: { canSend: canSendReactionPush },
       });
 
       return {
@@ -501,6 +506,18 @@ export function registerUnoRoutes(app: FastifyInstance, deps: GameRouteDeps): vo
           mode: updated.mode,
           finished: updated.status === 'finished',
         });
+        if (updated.mode === 'pvp') {
+          notifyGamePartner(push, {
+            actorId: userId,
+            slug: SLUG,
+            matchId: updated.id,
+            body:
+              updated.status === 'finished'
+                ? `${request.currentUser.name} сдался(ась) — победа за тобой!`
+                : `${request.currentUser.name} отменил(а) партию до первого хода`,
+            tagSuffix: 'finish',
+          });
+        }
       }
 
       return {
@@ -525,7 +542,7 @@ export function registerUnoRoutes(app: FastifyInstance, deps: GameRouteDeps): vo
         userId,
         actorName: request.currentUser.name,
         timestamp: now(),
-        allowAbandoned: false,
+        allowAbandoned: true,
         parseState: parseUnoState,
         pushTitle: `Реванш в ${GAME_TITLE}!`,
         pushBody: `${request.currentUser.name} предлагает реванш в ${GAME_TITLE}`,

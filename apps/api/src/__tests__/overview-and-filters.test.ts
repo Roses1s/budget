@@ -124,7 +124,7 @@ describe('Overview, transactions filters & game deep-link endpoints', () => {
   it('returns 200 on /api/health, JSON 404 on unknown /api route, and enforces gomoku bot-match privacy', async () => {
     const health = await h.app.inject({ method: 'GET', url: '/api/health' });
     expect(health.statusCode).toBe(200);
-    expect(health.json()).toMatchObject({ status: 'ok', version: '1.26.0', stage: 'mvp' });
+    expect(health.json()).toMatchObject({ status: 'ok', version: '1.27.0', stage: 'mvp' });
 
     const missing = await h.app.inject({ method: 'GET', url: '/api/does-not-exist' });
     expect(missing.statusCode).toBe(404);

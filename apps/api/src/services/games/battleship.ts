@@ -372,7 +372,12 @@ export function buildBattleshipListResponse(
   };
 
   let pendingTurnsCount = 0;
-  const pvpFinishedOutcomes: Array<'me' | 'partner'> = [];
+  const finishedEntries: Array<{
+    finishedAt: number;
+    row: GameMatchRow;
+    state: BattleshipInternalState;
+    summary: BattleshipMatchSummaryDto;
+  }> = [];
 
   for (const row of rows) {
     const state = parseBattleshipState(row);
@@ -384,40 +389,52 @@ export function buildBattleshipListResponse(
         pendingTurnsCount += 1;
       }
     } else if (row.status === 'finished') {
-      if (recentMatches.length < 10) {
-        recentMatches.push(summary);
+      finishedEntries.push({
+        finishedAt: row.finishedAt ?? row.updatedAt,
+        row,
+        state,
+        summary,
+      });
+    }
+  }
+
+  finishedEntries.sort((a, b) => b.finishedAt - a.finishedAt);
+  const pvpFinishedOutcomes: Array<'me' | 'partner'> = [];
+
+  for (const { row, state, summary } of finishedEntries) {
+    if (recentMatches.length < 10) {
+      recentMatches.push(summary);
+    }
+
+    const oppBoard = summary.myRole === 'p1' ? state.p2 : state.p1;
+    const manualShots = oppBoard.shotsReceived.filter((s) => !s.auto);
+    const hits = manualShots.filter((s) => s.result === 'hit' || s.result === 'sunk').length;
+
+    if (manualShots.length >= 5) {
+      const acc = Math.round((hits / manualShots.length) * 100);
+      if (stats.bestAccuracyPercent === null || acc > stats.bestAccuracyPercent) {
+        stats.bestAccuracyPercent = acc;
       }
+    }
 
-      const oppBoard = summary.myRole === 'p1' ? state.p2 : state.p1;
-      const manualShots = oppBoard.shotsReceived.filter((s) => !s.auto);
-      const hits = manualShots.filter((s) => s.result === 'hit' || s.result === 'sunk').length;
-
-      if (manualShots.length >= 5) {
-        const acc = Math.round((hits / manualShots.length) * 100);
-        if (stats.bestAccuracyPercent === null || acc > stats.bestAccuracyPercent) {
-          stats.bestAccuracyPercent = acc;
-        }
+    if (summary.didIWin === true && hits >= 20) {
+      if (stats.fastestWinMoves === null || manualShots.length < stats.fastestWinMoves) {
+        stats.fastestWinMoves = manualShots.length;
       }
+    }
 
-      if (summary.didIWin === true && hits >= 20) {
-        if (stats.fastestWinMoves === null || manualShots.length < stats.fastestWinMoves) {
-          stats.fastestWinMoves = manualShots.length;
-        }
-      }
-
-      if (row.mode === 'pvp') {
-        if (summary.didIWin === true) {
-          stats.pvpMyWins += 1;
-          pvpFinishedOutcomes.push('me');
-        } else if (summary.didIWin === false) {
-          stats.pvpPartnerWins += 1;
-          pvpFinishedOutcomes.push('partner');
-        }
-      } else if (summary.didIWin === true) {
-        stats.botWins += 1;
+    if (row.mode === 'pvp') {
+      if (summary.didIWin === true) {
+        stats.pvpMyWins += 1;
+        pvpFinishedOutcomes.push('me');
       } else if (summary.didIWin === false) {
-        stats.botLosses += 1;
+        stats.pvpPartnerWins += 1;
+        pvpFinishedOutcomes.push('partner');
       }
+    } else if (summary.didIWin === true) {
+      stats.botWins += 1;
+    } else if (summary.didIWin === false) {
+      stats.botLosses += 1;
     }
   }
 

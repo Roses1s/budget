@@ -7,7 +7,7 @@ import {
   type BattleshipMode,
   type BattleshipStatus,
 } from '@budget/shared';
-import { and, desc, eq, or } from 'drizzle-orm';
+import { and, desc, eq, ne, or } from 'drizzle-orm';
 import { type FastifyInstance } from 'fastify';
 import { gameMatches, type GameMatchRow } from '../db/schema.js';
 import { HttpError } from '../lib/errors.js';
@@ -60,11 +60,11 @@ export function registerBattleshipRoutes(app: FastifyInstance, deps: GameRouteDe
       .where(
         and(
           eq(gameMatches.gameId, SLUG),
+          ne(gameMatches.status, 'abandoned'),
           or(eq(gameMatches.player1Id, userId), eq(gameMatches.player2Id, userId)),
         ),
       )
       .orderBy(desc(gameMatches.updatedAt))
-      .limit(100)
       .all();
 
     return buildBattleshipListResponse(rows, userId, request.currentUser.name, usersById);
@@ -138,7 +138,10 @@ export function registerBattleshipRoutes(app: FastifyInstance, deps: GameRouteDe
       const bothReady = state.p1.ready && state.p2.ready;
       const nextStatus: BattleshipStatus = bothReady ? 'playing' : 'setup';
       if (bothReady) {
-        state.shotsLeftInTurn = state.rules === 'salvo' ? computeSalvoCount(state.p1, state.p2) : 1;
+        const firstBoard = row.turnPlayer === 'p2' ? state.p2 : state.p1;
+        const targetBoard = row.turnPlayer === 'p2' ? state.p1 : state.p2;
+        state.shotsLeftInTurn =
+          state.rules === 'salvo' ? computeSalvoCount(firstBoard, targetBoard) : 1;
       }
 
       const nextJson = JSON.stringify(state);
@@ -264,6 +267,7 @@ export function registerBattleshipRoutes(app: FastifyInstance, deps: GameRouteDe
       actorName: request.currentUser.name,
       text,
       timestamp: now(),
+      requirePvp: true,
       parseState: parseBattleshipState,
       setReaction: (state, role, msg, ts) => {
         state.lastReaction = { shooter: role, text: msg, ts };
@@ -320,10 +324,10 @@ export function registerBattleshipRoutes(app: FastifyInstance, deps: GameRouteDe
     const userId = request.currentUser.id;
     const timestamp = now();
 
-    const updatedRow = db.transaction((tx) => {
+    const { updatedRow, changed } = db.transaction((tx) => {
       const { row, role } = loadParticipantGameMatch(tx, SLUG, id, userId);
       if (row.status === 'finished' || row.status === 'abandoned') {
-        return row;
+        return { updatedRow: row, changed: false };
       }
 
       const nextStatus: BattleshipStatus = row.status === 'playing' ? 'finished' : 'abandoned';
@@ -335,19 +339,36 @@ export function registerBattleshipRoutes(app: FastifyInstance, deps: GameRouteDe
         .run();
 
       return {
-        ...row,
-        status: nextStatus,
-        winnerRole,
-        updatedAt: timestamp,
-        finishedAt: timestamp,
+        updatedRow: {
+          ...row,
+          status: nextStatus,
+          winnerRole,
+          updatedAt: timestamp,
+          finishedAt: timestamp,
+        },
+        changed: true,
       };
     });
 
-    broadcastGameSync(hub, {
-      actorId: userId,
-      mode: updatedRow.mode,
-      finished: updatedRow.status === 'finished',
-    });
+    if (changed) {
+      broadcastGameSync(hub, {
+        actorId: userId,
+        mode: updatedRow.mode,
+        finished: updatedRow.status === 'finished',
+      });
+      if (updatedRow.mode === 'pvp') {
+        notifyGamePartner(push, {
+          actorId: userId,
+          slug: SLUG,
+          matchId: updatedRow.id,
+          body:
+            updatedRow.status === 'finished'
+              ? `${request.currentUser.name} сдался(ась) — победа за тобой!`
+              : `${request.currentUser.name} отменил(а) партию до начала боя`,
+          tagSuffix: 'finish',
+        });
+      }
+    }
 
     return {
       match: sanitizeBattleshipStateForUser(updatedRow, userId, loadPublicUsersMap(db)),

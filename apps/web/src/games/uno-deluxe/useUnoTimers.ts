@@ -1,7 +1,15 @@
 import { useCallback, useEffect, useMemo, useRef } from 'react';
 
 export type UnoTimerKey =
-  'shake' | 'deckShuffle' | 'botStart' | 'drawnHighlight' | 'drawnOverlay' | 'callout' | 'deal';
+  | 'shake'
+  | 'deckShuffle'
+  | 'botStart'
+  | 'drawnHighlight'
+  | 'drawnOverlay'
+  | 'callout'
+  | 'deal'
+  | 'reactionBubble'
+  | 'summary';
 
 export type UnoRafKey = 'shake' | 'drawnHighlight' | 'deckShuffle';
 

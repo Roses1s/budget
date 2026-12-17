@@ -2,6 +2,7 @@ import {
   GAMES_NUDGE_COOLDOWN_MS,
   type GamesAttentionResponse,
   type GamesHistoryResponse,
+  type GamesOverviewResponse,
 } from '@budget/shared';
 import { eq } from 'drizzle-orm';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -333,7 +334,8 @@ describe('Games lobby v1.24.0: waiting list, nudge, unclaimed prizes & history/a
     const dec1 = Date.UTC(2026, 11, 2, 10, 0, 0);
     const dec2 = Date.UTC(2026, 11, 5, 10, 0, 0);
     const dec3 = Date.UTC(2026, 11, 8, 10, 0, 0);
-    const dec4 = Date.UTC(2026, 11, 12, 10, 0, 0);
+    const dec4 = Date.UTC(2026, 11, 10, 10, 0, 0);
+    const dec5 = Date.UTC(2026, 11, 12, 10, 0, 0);
 
     const makeRow = (
       id: string,
@@ -356,6 +358,18 @@ describe('Games lobby v1.24.0: waiting list, nudge, unclaimed prizes & history/a
       finishedAt: ts,
     });
 
+    // Full 20-hit fleet sink in 30 manual shots (67% >= 45%) -> sniper unlocked
+    const fullFleetShots = [
+      ...Array.from({ length: 19 }, (_, i) => ({
+        x: i % 10,
+        y: Math.floor(i / 10),
+        result: 'hit',
+      })),
+      { x: 9, y: 1, result: 'sunk' },
+      ...Array.from({ length: 10 }, (_, i) => ({ x: i, y: 9, result: 'miss' })),
+      { x: 0, y: 8, result: 'miss', auto: true },
+    ];
+
     h.db
       .insert(gameMatches)
       .values([
@@ -366,19 +380,10 @@ describe('Games lobby v1.24.0: waiting list, nudge, unclaimed prizes & history/a
           wagerCouponId: 'cpn_1',
         }),
         makeRow('m2', 'battleship', 'p1', dec1, {
-          moveCount: 4,
+          moveCount: 30,
           wager: 'Ужин',
           p1: { ready: true, ships: [], shotsReceived: [] },
-          p2: {
-            ready: true,
-            ships: [],
-            shotsReceived: [
-              { x: 0, y: 0, result: 'hit' },
-              { x: 1, y: 0, result: 'sunk' },
-              { x: 2, y: 0, result: 'miss' },
-              { x: 3, y: 0, result: 'miss', auto: true },
-            ],
-          },
+          p2: { ready: true, ships: [], shotsReceived: fullFleetShots },
         }),
         makeRow('m3', 'uno-deluxe', 'p1', dec2, {
           moveCount: 22,
@@ -389,12 +394,18 @@ describe('Games lobby v1.24.0: waiting list, nudge, unclaimed prizes & history/a
             maxStack: 4,
           },
         }),
-        makeRow('m4', 'quiz', 'p2', dec3, {
+        makeRow('m4', 'quiz', null, dec3, {
           mode: 'sync',
           percent: 100,
+        }),
+        makeRow('m4b', 'quiz', 'p2', dec4, {
+          mode: 'classic',
+          percent: 80,
+          correctCount: 4,
+          questions: [1, 2, 3, 4, 5],
           wager: 'Фильм',
         }),
-        makeRow('m5', 'quiz', 'p1', dec4, {
+        makeRow('m5', 'quiz', null, dec5, {
           mode: 'sync',
           percent: 60,
           wager: 'Массаж',
@@ -406,8 +417,9 @@ describe('Games lobby v1.24.0: waiting list, nudge, unclaimed prizes & history/a
       await h.app.inject({ method: 'GET', url: '/api/games/history', headers: { cookie: vanya } })
     ).json() as GamesHistoryResponse;
 
-    expect(allRes.recent).toHaveLength(5);
+    expect(allRes.recent).toHaveLength(6);
     expect(allRes.recent[0]?.matchId).toBe('m5');
+    expect(allRes.recent[0]?.outcome).toBe('sync');
     expect(allRes.records.bestStreak).toEqual({ name: 'Ваня', count: 3 });
     expect(allRes.records.couponsClaimed).toBe(1);
     expect(allRes.records.wagerMatches).toBe(5);
@@ -417,8 +429,10 @@ describe('Games lobby v1.24.0: waiting list, nudge, unclaimed prizes & history/a
     expect(allRes.monthlyCups).toHaveLength(2);
     expect(allRes.monthlyCups[0]).toMatchObject({
       month: '2026-12',
-      myWins: 3,
+      myWins: 2,
       partnerWins: 1,
+      draws: 0,
+      total: 5,
       leader: 'me',
       isCurrentMonth: true,
     });
@@ -426,6 +440,8 @@ describe('Games lobby v1.24.0: waiting list, nudge, unclaimed prizes & history/a
       month: '2026-11',
       myWins: 1,
       partnerWins: 0,
+      draws: 0,
+      total: 1,
       leader: 'me',
       isCurrentMonth: false,
     });
@@ -455,7 +471,7 @@ describe('Games lobby v1.24.0: waiting list, nudge, unclaimed prizes & history/a
         headers: { cookie: vanya },
       })
     ).json() as GamesHistoryResponse;
-    expect(quizOnly.recent.map((r) => r.matchId)).toEqual(['m5', 'm4']);
+    expect(quizOnly.recent.map((r) => r.matchId)).toEqual(['m5', 'm4b']);
     expect(quizOnly.totalFiltered).toBe(2);
   });
 
@@ -725,5 +741,445 @@ describe('Games lobby v1.24.0: waiting list, nudge, unclaimed prizes & history/a
     });
     expect(rematch2.statusCode).toBe(200);
     expect((rematch2.json() as { match: { id: string } }).match.id).toBe(rematchMatch.id);
+  });
+
+  it('preserves updatedAt on reactions, claim-wager, rematch, and UNO declare (nudge cooldown intact, duplicate UNO 409)', async () => {
+    const h = await setupLobbyHarness(true);
+    closers.push(h.close);
+    const vanya = await h.loginAs('vanya@tanyavanya.ru', 'Password123!');
+    const tanya = await h.loginAs('tanya@tanyavanya.ru', 'Password456!');
+
+    // Subscribe Tanya so push delivery works
+    await h.app.inject({
+      method: 'POST',
+      url: '/api/push/subscriptions',
+      headers: { cookie: tanya },
+      payload: {
+        endpoint: 'https://web.push.apple.com/tanya-audit-sub',
+        keys: {
+          p256dh:
+            'BL9w6fM4S2P1zQ5_xX0qT8y7uN3cW9rE2vB5kL1mP4sH6jD8fG0hJ2kL4mN6pQ8rS0tU2vW4xY6zA8bC0dE2fG4',
+          auth: 'mN9pQ2rS5tU8vW1xY4zA7b',
+        },
+      },
+    });
+
+    // Create Gomoku PvP with wager and make 1 move so it is Tanya's turn
+    const createRes = await h.app.inject({
+      method: 'POST',
+      url: '/api/games/gomoku/matches',
+      headers: { cookie: vanya },
+      payload: { mode: 'pvp', boardSize: 11, wager: 'Пицца' },
+    });
+    const gmId = (createRes.json() as { match: { id: string } }).match.id;
+    h.advanceTime(5_000);
+    await h.app.inject({
+      method: 'POST',
+      url: `/api/games/gomoku/matches/${gmId}/move`,
+      headers: { cookie: vanya },
+      payload: { x: 5, y: 5 },
+    });
+    const afterMoveRow = h.db.select().from(gameMatches).where(eq(gameMatches.id, gmId)).get()!;
+
+    // Nudge Tanya -> succeeds
+    h.advanceTime(60_000);
+    const nudge1 = await h.app.inject({
+      method: 'POST',
+      url: `/api/games/gomoku/matches/${gmId}/nudge`,
+      headers: { cookie: vanya },
+    });
+    expect(nudge1.statusCode).toBe(200);
+    expect((nudge1.json() as { sent: boolean }).sent).toBe(true);
+
+    // Reaction 10 min later MUST NOT bump updatedAt or reset nudge cooldown
+    h.advanceTime(10 * 60_000);
+    const pushesBeforeReact = h.sentPayloads.length;
+    const reactRes = await h.app.inject({
+      method: 'POST',
+      url: `/api/games/gomoku/matches/${gmId}/reaction`,
+      headers: { cookie: vanya },
+      payload: { text: 'Ау!' },
+    });
+    expect(reactRes.statusCode).toBe(200);
+    expect(h.sentPayloads.length).toBe(pushesBeforeReact + 1);
+    const afterReactRow = h.db.select().from(gameMatches).where(eq(gameMatches.id, gmId)).get()!;
+    expect(afterReactRow.updatedAt).toBe(afterMoveRow.updatedAt);
+
+    // Second nudge is still blocked by 3h cooldown
+    const nudge2 = await h.app.inject({
+      method: 'POST',
+      url: `/api/games/gomoku/matches/${gmId}/nudge`,
+      headers: { cookie: vanya },
+    });
+    expect(nudge2.statusCode).toBe(429);
+
+    // Tanya surrenders after a move -> finished, Vanya wins
+    h.advanceTime(30_000);
+    const surrenderRes = await h.app.inject({
+      method: 'POST',
+      url: `/api/games/gomoku/matches/${gmId}/abandon`,
+      headers: { cookie: tanya },
+    });
+    expect(surrenderRes.statusCode).toBe(200);
+    const afterFinishRow = h.db.select().from(gameMatches).where(eq(gameMatches.id, gmId)).get()!;
+    expect(afterFinishRow.status).toBe('finished');
+    expect(afterFinishRow.winnerRole).toBe('p1');
+
+    // Claim wager & create rematch MUST NOT bump old match's updatedAt
+    h.advanceTime(60_000);
+    const claimRes = await h.app.inject({
+      method: 'POST',
+      url: `/api/games/gomoku/matches/${gmId}/claim-wager`,
+      headers: { cookie: vanya },
+    });
+    expect(claimRes.statusCode).toBe(201);
+    const rematchRes = await h.app.inject({
+      method: 'POST',
+      url: `/api/games/gomoku/matches/${gmId}/rematch`,
+      headers: { cookie: vanya },
+    });
+    expect(rematchRes.statusCode).toBe(201);
+    const afterClaimRow = h.db.select().from(gameMatches).where(eq(gameMatches.id, gmId)).get()!;
+    expect(afterClaimRow.updatedAt).toBe(afterFinishRow.updatedAt);
+
+    // Reaction on finished PvP match is still allowed ("Хорошая игра!")
+    const postReact = await h.app.inject({
+      method: 'POST',
+      url: `/api/games/gomoku/matches/${gmId}/reaction`,
+      headers: { cookie: vanya },
+      payload: { text: 'Хорошая игра!' },
+    });
+    expect(postReact.statusCode).toBe(200);
+
+    // UNO declare: preserves updatedAt and rejects duplicate declare with 409
+    const unoRes = await h.app.inject({
+      method: 'POST',
+      url: '/api/games/uno-deluxe/matches',
+      headers: { cookie: vanya },
+      payload: { mode: 'pvp', rules: 'classic' },
+    });
+    const unoId = (unoRes.json() as { match: { id: string } }).match.id;
+    const unoRow = h.db.select().from(gameMatches).where(eq(gameMatches.id, unoId)).get()!;
+    const unoState = JSON.parse(unoRow.stateJson) as Record<string, unknown>;
+    unoState.p1Hand = [{ id: 'c1', color: 'red', value: '5' }];
+    unoState.unoDeclared = { p1: false, p2: false };
+    unoState.unoVulnerable = 'p1';
+    h.db
+      .update(gameMatches)
+      .set({ stateJson: JSON.stringify(unoState) })
+      .where(eq(gameMatches.id, unoId))
+      .run();
+
+    h.advanceTime(25_000);
+    const decl1 = await h.app.inject({
+      method: 'POST',
+      url: `/api/games/uno-deluxe/matches/${unoId}/uno`,
+      headers: { cookie: vanya },
+      payload: { action: 'declare' },
+    });
+    expect(decl1.statusCode).toBe(200);
+    const afterDeclRow = h.db.select().from(gameMatches).where(eq(gameMatches.id, unoId)).get()!;
+    expect(afterDeclRow.updatedAt).toBe(unoRow.updatedAt);
+
+    const decl2 = await h.app.inject({
+      method: 'POST',
+      url: `/api/games/uno-deluxe/matches/${unoId}/uno`,
+      headers: { cookie: vanya },
+      payload: { action: 'declare' },
+    });
+    expect(decl2.statusCode).toBe(409);
+  });
+
+  it('handles gomoku abandon before/after first move, cleanup finishedAt, and hides abandoned from recentMatches', async () => {
+    const h = await setupLobbyHarness(false);
+    closers.push(h.close);
+    const vanya = await h.loginAs('vanya@tanyavanya.ru', 'Password123!');
+
+    // Cancel before first move -> abandoned (no winner), excluded from recentMatches
+    const g0Res = await h.app.inject({
+      method: 'POST',
+      url: '/api/games/gomoku/matches',
+      headers: { cookie: vanya },
+      payload: { mode: 'pvp', boardSize: 11 },
+    });
+    const g0Id = (g0Res.json() as { match: { id: string } }).match.id;
+    const cancelRes = await h.app.inject({
+      method: 'POST',
+      url: `/api/games/gomoku/matches/${g0Id}/abandon`,
+      headers: { cookie: vanya },
+    });
+    expect(cancelRes.statusCode).toBe(200);
+    expect(
+      (cancelRes.json() as { match: { status: string; winnerId: string | null } }).match,
+    ).toMatchObject({
+      status: 'abandoned',
+      winnerId: null,
+    });
+
+    // Reaction on abandoned match is rejected with 409
+    const reactAbandoned = await h.app.inject({
+      method: 'POST',
+      url: `/api/games/gomoku/matches/${g0Id}/reaction`,
+      headers: { cookie: vanya },
+      payload: { text: 'Ой' },
+    });
+    expect(reactAbandoned.statusCode).toBe(409);
+
+    // Create 2 bot matches, clean up -> finishedAt is set and none appear in recentMatches
+    const b1 = await h.app.inject({
+      method: 'POST',
+      url: '/api/games/gomoku/matches',
+      headers: { cookie: vanya },
+      payload: { mode: 'bot', botDifficulty: 'easy', boardSize: 11 },
+    });
+    const b1Id = (b1.json() as { match: { id: string } }).match.id;
+    await h.app.inject({
+      method: 'POST',
+      url: '/api/games/gomoku/matches',
+      headers: { cookie: vanya },
+      payload: { mode: 'bot', botDifficulty: 'easy', boardSize: 11 },
+    });
+    const cleanup = await h.app.inject({
+      method: 'POST',
+      url: '/api/games/gomoku/bot-matches/cleanup',
+      headers: { cookie: vanya },
+    });
+    expect(cleanup.statusCode).toBe(200);
+    expect((cleanup.json() as { removedCount: number }).removedCount).toBe(2);
+
+    const b1Row = h.db.select().from(gameMatches).where(eq(gameMatches.id, b1Id)).get()!;
+    expect(b1Row.status).toBe('abandoned');
+    expect(b1Row.finishedAt).not.toBeNull();
+
+    const listRes = (
+      await h.app.inject({
+        method: 'GET',
+        url: '/api/games/gomoku/matches',
+        headers: { cookie: vanya },
+      })
+    ).json() as { recentMatches: Array<{ id: string }> };
+    expect(listRes.recentMatches).toHaveLength(0);
+  });
+
+  it('rejects reactions on bot matches in Battleship/UNO and allows UNO rematch after abandon', async () => {
+    const h = await setupLobbyHarness(false);
+    closers.push(h.close);
+    const vanya = await h.loginAs('vanya@tanyavanya.ru', 'Password123!');
+
+    const bsBot = await h.app.inject({
+      method: 'POST',
+      url: '/api/games/battleship/matches',
+      headers: { cookie: vanya },
+      payload: { mode: 'bot_easy', rules: 'classic' },
+    });
+    const bsBotId = (bsBot.json() as { match: { id: string } }).match.id;
+    const bsReact = await h.app.inject({
+      method: 'POST',
+      url: `/api/games/battleship/matches/${bsBotId}/reaction`,
+      headers: { cookie: vanya },
+      payload: { text: 'Бот?' },
+    });
+    expect(bsReact.statusCode).toBe(400);
+
+    const unoBot = await h.app.inject({
+      method: 'POST',
+      url: '/api/games/uno-deluxe/matches',
+      headers: { cookie: vanya },
+      payload: { mode: 'bot_easy', rules: 'classic' },
+    });
+    const unoBotId = (unoBot.json() as { match: { id: string } }).match.id;
+    const unoReact = await h.app.inject({
+      method: 'POST',
+      url: `/api/games/uno-deluxe/matches/${unoBotId}/reaction`,
+      headers: { cookie: vanya },
+      payload: { text: 'Бот?' },
+    });
+    expect(unoReact.statusCode).toBe(400);
+
+    // UNO PvP abandoned before first move allows rematch and resets wager to null
+    const unoPvp = await h.app.inject({
+      method: 'POST',
+      url: '/api/games/uno-deluxe/matches',
+      headers: { cookie: vanya },
+      payload: { mode: 'pvp', rules: 'stack', wager: 'Чай' },
+    });
+    const unoPvpId = (unoPvp.json() as { match: { id: string } }).match.id;
+    const cancel = await h.app.inject({
+      method: 'POST',
+      url: `/api/games/uno-deluxe/matches/${unoPvpId}/surrender`,
+      headers: { cookie: vanya },
+    });
+    expect((cancel.json() as { match: { status: string } }).match.status).toBe('abandoned');
+
+    const rematch = await h.app.inject({
+      method: 'POST',
+      url: `/api/games/uno-deluxe/matches/${unoPvpId}/rematch`,
+      headers: { cookie: vanya },
+    });
+    expect(rematch.statusCode).toBe(201);
+    expect((rematch.json() as { match: { wager: string | null } }).match.wager).toBeNull();
+  });
+
+  it('does not count quiz sync as draw or break streaks, enforces 20-hit sniper, and credits uno_master to the catcher', async () => {
+    const h = await setupLobbyHarness(false);
+    closers.push(h.close);
+    const vanya = await h.loginAs('vanya@tanyavanya.ru', 'Password123!');
+
+    const base = Date.UTC(2026, 11, 1, 10, 0, 0);
+    const row = (
+      id: string,
+      gameId: string,
+      winnerRole: 'p1' | 'p2' | null,
+      ts: number,
+      state: Record<string, unknown>,
+    ) => ({
+      id,
+      gameId,
+      mode: 'pvp',
+      status: 'finished',
+      player1Id: h.vanyaUser.id,
+      player2Id: h.tanyaUser.id,
+      turnPlayer: 'p1',
+      winnerRole,
+      stateJson: JSON.stringify(state),
+      createdAt: ts - 1000,
+      updatedAt: ts,
+      finishedAt: ts,
+    });
+
+    h.db
+      .insert(gameMatches)
+      .values([
+        // Win 1: Vanya wins Battleship by surrender after 1 hit (100% acc, < 20 hits -> NO sniper!)
+        row('s1', 'battleship', 'p1', base, {
+          moveCount: 1,
+          p1: { ready: true, ships: [], shotsReceived: [] },
+          p2: { ready: true, ships: [], shotsReceived: [{ x: 0, y: 0, result: 'hit' }] },
+        }),
+        // Cooperative sync quiz between two Vanya wins -> must NOT break streak or count as draw
+        row('s2', 'quiz', null, base + 1000, { mode: 'sync', percent: 40 }),
+        // Win 2: Vanya wins UNO, BUT Tanya (p2) made the UNO catch -> uno_master holder MUST be Tanya!
+        row('s3', 'uno-deluxe', 'p1', base + 2000, {
+          moveCount: 18,
+          stats: {
+            p1: { cardsPlayed: 8, cardsDrawn: 2, actionsPlayed: 1, unoCatches: 0 },
+            p2: { cardsPlayed: 7, cardsDrawn: 4, actionsPlayed: 1, unoCatches: 1 },
+            maxStack: 2,
+          },
+        }),
+      ])
+      .run();
+
+    const overview = (
+      await h.app.inject({ method: 'GET', url: '/api/games/overview', headers: { cookie: vanya } })
+    ).json() as GamesOverviewResponse;
+    expect(overview.allTime).toMatchObject({ myWins: 2, partnerWins: 0, draws: 0, total: 3 });
+    expect(overview.byGame.quiz).toMatchObject({
+      myWins: 0,
+      partnerWins: 0,
+      draws: 0,
+      totalFinished: 1,
+    });
+    expect(overview.currentStreak).toEqual({ leader: 'me', name: 'Ваня', count: 2 });
+
+    const history = (
+      await h.app.inject({ method: 'GET', url: '/api/games/history', headers: { cookie: vanya } })
+    ).json() as GamesHistoryResponse;
+    expect(history.records.bestStreak).toEqual({ name: 'Ваня', count: 2 });
+    const syncItem = history.recent.find((r) => r.matchId === 's2');
+    expect(syncItem?.outcome).toBe('sync');
+    const sniper = history.achievements.find((a) => a.id === 'sniper');
+    expect(sniper?.unlocked).toBe(false);
+    const unoMaster = history.achievements.find((a) => a.id === 'uno_master');
+    expect(unoMaster?.unlocked).toBe(true);
+    expect(unoMaster?.holderName).toBe('Таня');
+  });
+
+  it('does not truncate Battleship (100+) or UNO (50+) list stats across many matches', async () => {
+    const h = await setupLobbyHarness(false);
+    closers.push(h.close);
+    const vanya = await h.loginAs('vanya@tanyavanya.ru', 'Password123!');
+
+    const base = Date.UTC(2026, 10, 1, 10, 0, 0);
+    const unoRows = Array.from({ length: 60 }, (_, i) => ({
+      id: `uno_bulk_${i}`,
+      gameId: 'uno-deluxe',
+      mode: 'pvp',
+      status: 'finished',
+      player1Id: h.vanyaUser.id,
+      player2Id: h.tanyaUser.id,
+      turnPlayer: 'p1',
+      winnerRole: 'p1',
+      stateJson: JSON.stringify({
+        rules: 'classic',
+        deck: [],
+        discardPile: [{ id: 'd0', color: 'red', value: '1' }],
+        activeColor: 'red',
+        p1Hand: [],
+        p2Hand: [{ id: 'd1', color: 'blue', value: '2' }],
+        pendingDraw: 0,
+        pendingDrawType: null,
+        drawnCardId: null,
+        unoDeclared: { p1: false, p2: false },
+        unoVulnerable: null,
+        moveCount: 10,
+        recentEvents: [],
+        lastReaction: null,
+        wager: null,
+        wagerCouponId: null,
+        rematchMatchId: null,
+        stats: {
+          p1: { cardsPlayed: 7, cardsDrawn: 0, actionsPlayed: 0, unoCatches: 0 },
+          p2: { cardsPlayed: 6, cardsDrawn: 0, actionsPlayed: 0, unoCatches: 0 },
+          maxStack: 0,
+        },
+      }),
+      createdAt: base + i * 1000,
+      updatedAt: base + i * 1000,
+      finishedAt: base + i * 1000,
+    }));
+    const bsRows = Array.from({ length: 105 }, (_, i) => ({
+      id: `bs_bulk_${i}`,
+      gameId: 'battleship',
+      mode: 'pvp',
+      status: 'finished',
+      player1Id: h.vanyaUser.id,
+      player2Id: h.tanyaUser.id,
+      turnPlayer: 'p1',
+      winnerRole: 'p1',
+      stateJson: JSON.stringify({
+        p1: { ready: true, ships: [], shotsReceived: [] },
+        p2: { ready: true, ships: [], shotsReceived: [] },
+        moveCount: 25,
+        lastShot: null,
+      }),
+      createdAt: base + i * 1000,
+      updatedAt: base + i * 1000,
+      finishedAt: base + i * 1000,
+    }));
+    h.db
+      .insert(gameMatches)
+      .values([...unoRows, ...bsRows])
+      .run();
+
+    const unoList = (
+      await h.app.inject({
+        method: 'GET',
+        url: '/api/games/uno-deluxe/matches',
+        headers: { cookie: vanya },
+      })
+    ).json() as { stats: { pvpWins: number }; recentMatches: unknown[] };
+    expect(unoList.stats.pvpWins).toBe(60);
+    expect(unoList.recentMatches).toHaveLength(15);
+
+    const bsList = (
+      await h.app.inject({
+        method: 'GET',
+        url: '/api/games/battleship/matches',
+        headers: { cookie: vanya },
+      })
+    ).json() as { stats: { pvpMyWins: number }; recentMatches: unknown[] };
+    expect(bsList.stats.pvpMyWins).toBe(105);
+    expect(bsList.recentMatches).toHaveLength(10);
   });
 });

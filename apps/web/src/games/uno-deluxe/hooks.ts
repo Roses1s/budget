@@ -98,6 +98,7 @@ export function usePlayUnoDeluxeCardsMutation() {
       void qc.invalidateQueries({ queryKey: ['games', 'attention'] });
       if (res.match.status === 'finished') {
         void qc.invalidateQueries({ queryKey: ['games', 'overview'] });
+        void qc.invalidateQueries({ queryKey: ['games', 'history'] });
         void qc.invalidateQueries({ queryKey: ['analytics'] });
       }
     },
@@ -126,6 +127,7 @@ export function useDrawUnoDeluxeCardMutation() {
       void qc.invalidateQueries({ queryKey: ['games', 'attention'] });
       if (res.match.status === 'finished') {
         void qc.invalidateQueries({ queryKey: ['games', 'overview'] });
+        void qc.invalidateQueries({ queryKey: ['games', 'history'] });
         void qc.invalidateQueries({ queryKey: ['analytics'] });
       }
     },
@@ -152,6 +154,7 @@ export function usePassUnoDeluxeTurnMutation() {
       void qc.invalidateQueries({ queryKey: ['games', 'attention'] });
       if (res.match.status === 'finished') {
         void qc.invalidateQueries({ queryKey: ['games', 'overview'] });
+        void qc.invalidateQueries({ queryKey: ['games', 'history'] });
         void qc.invalidateQueries({ queryKey: ['analytics'] });
       }
     },
@@ -205,6 +208,7 @@ export function useSurrenderUnoDeluxeMutation() {
       void qc.invalidateQueries({ queryKey: ['games', 'attention'] });
       if (res.match.status === 'finished') {
         void qc.invalidateQueries({ queryKey: ['games', 'overview'] });
+        void qc.invalidateQueries({ queryKey: ['games', 'history'] });
         void qc.invalidateQueries({ queryKey: ['analytics'] });
       }
     },
@@ -240,6 +244,8 @@ export function useClaimUnoDeluxeWagerMutation() {
     onSuccess: (res) => {
       qc.setQueryData(qkMatch(res.match.id), { match: res.match });
       void qc.invalidateQueries({ queryKey: QK_MATCHES });
+      void qc.invalidateQueries({ queryKey: ['games', 'attention'] });
+      void qc.invalidateQueries({ queryKey: ['games', 'history'] });
       void qc.invalidateQueries({ queryKey: ['together'] });
     },
   });

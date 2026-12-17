@@ -10,7 +10,7 @@ import {
   Sparkles,
   Users,
 } from 'lucide-react';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { triggerHaptic } from '../../lib/haptics';
 import { GameWagerPicker } from '../shared/GameWagerPicker';
 import { CleanupBotMatchesButton } from '../shared/CleanupBotMatchesButton';
@@ -19,6 +19,7 @@ import { UnoDeluxeRulesModal } from './UnoDeluxeRulesModal';
 
 interface UnoDeluxeLobbyProps {
   listData: UnoListResponse | undefined;
+  initialWager?: string;
   showRules: boolean;
   onOpenRules: () => void;
   onCloseRules: () => void;
@@ -27,6 +28,7 @@ interface UnoDeluxeLobbyProps {
 
 export function UnoDeluxeLobby({
   listData,
+  initialWager = '',
   showRules,
   onOpenRules,
   onCloseRules,
@@ -34,10 +36,17 @@ export function UnoDeluxeLobby({
 }: UnoDeluxeLobbyProps) {
   const [selectedMode, setSelectedMode] = useState<UnoMode>('pvp');
   const [selectedRules, setSelectedRules] = useState<UnoRuleSet>('stack');
-  const [wager, setWager] = useState('');
+  const [wager, setWager] = useState(initialWager);
   const [lobbyError, setLobbyError] = useState<string | null>(null);
   const [historyFilter, setHistoryFilter] = useState<'all' | 'pvp' | 'bot'>('all');
   const [showAllFinished, setShowAllFinished] = useState(false);
+
+  useEffect(() => {
+    if (initialWager) {
+      setSelectedMode('pvp');
+      setWager(initialWager);
+    }
+  }, [initialWager]);
 
   const createMut = useCreateUnoDeluxeMatchMutation();
 

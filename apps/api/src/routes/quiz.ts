@@ -28,6 +28,7 @@ import { generateId } from '../lib/crypto.js';
 import { HttpError } from '../lib/errors.js';
 import {
   broadcastGameSync,
+  createReactionPushCooldown,
   executeClaimGameWager,
   executeGameReaction,
   GAME_META,
@@ -52,6 +53,7 @@ import { truncatePushText } from '../push/service.js';
 
 const SLUG = 'quiz' as const;
 const { routePrefix } = GAME_META[SLUG];
+const REACTION_PUSH_COOLDOWN_MS = 15_000;
 
 interface QuizInternalQuestion {
   prompt: string;
@@ -142,6 +144,7 @@ export function registerQuizRoutes(app: FastifyInstance, deps: GameRouteDeps): v
   const { db, env, hub, push } = deps;
   const now = deps.now ?? (() => Date.now());
   const requireAuth = createRequireAuth(db, env, now);
+  const canSendReactionPush = createReactionPushCooldown(REACTION_PUSH_COOLDOWN_MS);
 
   app.get(`${routePrefix}/matches`, { preHandler: [requireAuth] }, async (request) => {
     const userId = request.currentUser.id;
@@ -149,7 +152,7 @@ export function registerQuizRoutes(app: FastifyInstance, deps: GameRouteDeps): v
     const rows = loadUserGameMatches(db, SLUG, userId);
 
     const activeMatches: QuizMatchDto[] = [];
-    const recentMatches: QuizMatchDto[] = [];
+    const finishedEntries: Array<{ finishedAt: number; dto: QuizMatchDto }> = [];
     const usedPromptSet = new Set<string>();
     let completed = 0;
     let percentSum = 0;
@@ -165,16 +168,17 @@ export function registerQuizRoutes(app: FastifyInstance, deps: GameRouteDeps): v
       }
       if (row.status === 'playing') {
         activeMatches.push(dto);
-      } else {
-        if (recentMatches.length < 12) {
-          recentMatches.push(dto);
-        }
-        if (row.status === 'finished' && dto.percent !== null) {
+      } else if (row.status === 'finished') {
+        finishedEntries.push({ finishedAt: row.finishedAt ?? row.updatedAt, dto });
+        if (dto.percent !== null) {
           completed += 1;
           percentSum += dto.percent;
         }
       }
     }
+
+    finishedEntries.sort((a, b) => b.finishedAt - a.finishedAt);
+    const recentMatches = finishedEntries.slice(0, 12).map((entry) => entry.dto);
 
     const response: QuizListResponse = {
       activeMatches,
@@ -315,11 +319,14 @@ export function registerQuizRoutes(app: FastifyInstance, deps: GameRouteDeps): v
     broadcastGameSync(hub, { actorId: userId, mode: 'pvp', finished: true });
 
     const finalState = parseState(updated);
+    const isSyncMode = finalState.mode === 'sync';
     notifyGamePartner(push, {
       actorId: userId,
       slug: SLUG,
       matchId: updated.id,
-      body: `${request.currentUser.name} прошёл(а) викторину: ${finalState.correctCount ?? 0} из ${finalState.questions.length}`,
+      body: isSyncMode
+        ? `${request.currentUser.name} ответил(а) на блиц: совпали в ${finalState.correctCount ?? 0} из ${finalState.questions.length}`
+        : `${request.currentUser.name} прошёл(а) викторину: ${finalState.correctCount ?? 0} из ${finalState.questions.length}`,
     });
 
     return { match: toQuizDto(updated, userId, loadPublicUsersMap(db)) };
@@ -328,21 +335,34 @@ export function registerQuizRoutes(app: FastifyInstance, deps: GameRouteDeps): v
   app.post(`${routePrefix}/matches/:id/abandon`, { preHandler: [requireAuth] }, async (request) => {
     const { id } = gameIdParamSchema.parse(request.params);
     const userId = request.currentUser.id;
-    const { row } = loadParticipantGameMatch(db, SLUG, id, userId);
+    const ts = now();
 
-    if (row.status === 'finished' || row.status === 'abandoned') {
-      return { match: toQuizDto(row, userId, loadPublicUsersMap(db)) };
+    const { updated, changed } = db.transaction((tx) => {
+      const { row } = loadParticipantGameMatch(tx, SLUG, id, userId);
+      if (row.status === 'finished' || row.status === 'abandoned') {
+        return { updated: row, changed: false };
+      }
+
+      tx.update(gameMatches)
+        .set({ status: 'abandoned', updatedAt: ts, finishedAt: ts })
+        .where(eq(gameMatches.id, id))
+        .run();
+
+      const nextRow: GameMatchRow = { ...row, status: 'abandoned', updatedAt: ts, finishedAt: ts };
+      return { updated: nextRow, changed: true };
+    });
+
+    if (changed) {
+      broadcastGameSync(hub, { actorId: userId, mode: 'pvp' });
+      notifyGamePartner(push, {
+        actorId: userId,
+        slug: SLUG,
+        matchId: updated.id,
+        body: `${request.currentUser.name} отменил(а) раунд викторины`,
+        tagSuffix: 'finish',
+      });
     }
 
-    const ts = now();
-    db.update(gameMatches)
-      .set({ status: 'abandoned', updatedAt: ts, finishedAt: ts })
-      .where(eq(gameMatches.id, id))
-      .run();
-
-    broadcastGameSync(hub, { actorId: userId, mode: 'pvp' });
-
-    const updated: GameMatchRow = { ...row, status: 'abandoned', updatedAt: ts, finishedAt: ts };
     return { match: toQuizDto(updated, userId, loadPublicUsersMap(db)) };
   });
 
@@ -362,10 +382,12 @@ export function registerQuizRoutes(app: FastifyInstance, deps: GameRouteDeps): v
         actorName: request.currentUser.name,
         text,
         timestamp: now(),
+        requirePvp: true,
         parseState,
         setReaction: (state, role, msg, ts) => {
           state.lastReaction = { by: role, text: msg, at: ts };
         },
+        pushOnPvp: { canSend: canSendReactionPush },
       });
       return { match: toQuizDto(updated, request.currentUser.id, loadPublicUsersMap(db)) };
     },

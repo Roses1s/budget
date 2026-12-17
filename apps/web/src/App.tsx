@@ -61,7 +61,7 @@ export function App() {
   const mode = useLayoutMode();
   const meQuery = useMeQuery();
   const healthQuery = useHealthQuery();
-  const { pathname } = useLocation();
+  const { pathname, search } = useLocation();
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
   const gameRouteMatch = /^\/games\/(battleship|gomoku|quiz|uno-deluxe)$/.exec(pathname);
@@ -120,6 +120,7 @@ export function App() {
     useAppLiveToasts({
       userId: myUserId,
       pathname,
+      search,
       activeMatchKey,
       isUnlockedAuth,
       pendingItems: gamesAttention.data?.pendingItems,

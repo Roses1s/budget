@@ -118,6 +118,7 @@ export function useFireShotMutation() {
       void qc.invalidateQueries({ queryKey: ['games', 'attention'] });
       if (res.match.status === 'finished') {
         void qc.invalidateQueries({ queryKey: ['games', 'overview'] });
+        void qc.invalidateQueries({ queryKey: ['games', 'history'] });
         void qc.invalidateQueries({ queryKey: ['analytics'] });
       }
     },
@@ -181,6 +182,7 @@ export function useSurrenderBattleshipMutation() {
       void qc.invalidateQueries({ queryKey: ['games', 'attention'] });
       if (res.match.status === 'finished') {
         void qc.invalidateQueries({ queryKey: ['games', 'overview'] });
+        void qc.invalidateQueries({ queryKey: ['games', 'history'] });
         void qc.invalidateQueries({ queryKey: ['analytics'] });
       }
     },
@@ -200,6 +202,8 @@ export function useClaimBattleshipWagerMutation() {
     onSuccess: (res) => {
       qc.setQueryData(['games', 'battleship', 'match', res.match.id], { match: res.match });
       void qc.invalidateQueries({ queryKey: ['games', 'battleship', 'matches'] });
+      void qc.invalidateQueries({ queryKey: ['games', 'attention'] });
+      void qc.invalidateQueries({ queryKey: ['games', 'history'] });
       void qc.invalidateQueries({ queryKey: ['together'] });
     },
   });

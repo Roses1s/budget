@@ -22,7 +22,7 @@ export function applyGomokuMatchToCache(
   const recentMatches = prev.recentMatches.filter((m) => m.id !== match.id);
   if (match.status === 'playing') {
     activeMatches.unshift(match);
-  } else {
+  } else if (match.status === 'finished') {
     recentMatches.unshift(match);
   }
   return {
@@ -110,6 +110,7 @@ export function useGomokuMoveMutation(
       if (res.match.status === 'finished') {
         void qc.invalidateQueries({ queryKey: GOMOKU_LIST_KEY });
         void qc.invalidateQueries({ queryKey: ['games', 'overview'] });
+        void qc.invalidateQueries({ queryKey: ['games', 'history'] });
         void qc.invalidateQueries({ queryKey: ['analytics'] });
       }
       callbacks?.onSuccess?.(res);
@@ -136,6 +137,9 @@ export function useAbandonGomokuMatchMutation(
       );
       qc.setQueryData(['games', 'gomoku', 'match', res.match.id], res);
       void qc.invalidateQueries({ queryKey: ['games'] });
+      if (res.match.status === 'finished') {
+        void qc.invalidateQueries({ queryKey: ['analytics'] });
+      }
       callbacks?.onSuccess?.(res);
     },
   });
@@ -176,6 +180,8 @@ export function useClaimGomokuWagerMutation(
         applyGomokuMatchToCache(prev, res.match),
       );
       qc.setQueryData(['games', 'gomoku', 'match', res.match.id], { match: res.match });
+      void qc.invalidateQueries({ queryKey: ['games', 'attention'] });
+      void qc.invalidateQueries({ queryKey: ['games', 'history'] });
       void qc.invalidateQueries({ queryKey: ['together'] });
       callbacks?.onSuccess?.(res);
     },

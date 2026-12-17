@@ -1,6 +1,10 @@
 import {
+  GAME_SHORT_TITLES,
+  GAME_SLUGS,
+  pluralizeRu,
   type GameAchievementDto,
   type GameHistoryItemDto,
+  type GameHistoryOutcome,
   type GameLeaderPerGameDto,
   type GameMonthlyCupDto,
   type GamesHistoryResponse,
@@ -9,14 +13,13 @@ import {
 import { type GameMatchRow } from '../../db/schema.js';
 import { currentMoscowDate, currentMoscowHour } from '../../lib/date.js';
 
-export const ALL_GAME_SLUGS: readonly GameSlug[] = ['battleship', 'uno-deluxe', 'gomoku', 'quiz'];
+export const ALL_GAME_SLUGS: readonly GameSlug[] = GAME_SLUGS;
 
-export const LOBBY_GAME_TITLES: Record<GameSlug, string> = {
-  battleship: 'Морской бой',
-  gomoku: '5 в ряд',
-  quiz: 'Викторина для двоих',
-  'uno-deluxe': 'УНО',
-};
+export const LOBBY_GAME_TITLES: Record<GameSlug, string> = GAME_SHORT_TITLES;
+
+export function isQuizSyncState(gameId: string, state: RawGameState): boolean {
+  return gameId === 'quiz' && state.mode === 'sync';
+}
 
 export function isKnownGameSlug(slug: string): slug is GameSlug {
   return slug === 'battleship' || slug === 'gomoku' || slug === 'quiz' || slug === 'uno-deluxe';
@@ -85,6 +88,15 @@ export function evaluateActiveMatchTurn(
       const oppBoard = state[oppRole] as { ready?: unknown } | undefined;
       const myReady = myBoard?.ready === true;
       const oppReady = oppBoard?.ready === true;
+      if (myReady && oppReady) {
+        const isMine = row.turnPlayer === myRole;
+        return {
+          needsMyAction: isMine,
+          waitingForPartner: !isMine,
+          myActionLabel: 'Ваш ход',
+          waitingLabel: 'Ход партнёра',
+        };
+      }
       return {
         needsMyAction: !myReady,
         waitingForPartner: myReady && !oppReady,
@@ -158,20 +170,16 @@ export function evaluateActiveMatchTurn(
   };
 }
 
-function pluralizeRu(count: number, one: string, few: string, many: string): string {
-  const abs = Math.abs(Math.trunc(count));
-  const mod100 = abs % 100;
-  const mod10 = abs % 10;
-  if (mod100 >= 11 && mod100 <= 14) return `${count} ${many}`;
-  if (mod10 === 1) return `${count} ${one}`;
-  if (mod10 >= 2 && mod10 <= 4) return `${count} ${few}`;
-  return `${count} ${many}`;
+function formatCountRu(count: number, one: string, few: string, many: string): string {
+  return `${count} ${pluralizeRu(count, one, few, many)}`;
 }
 
-function computeBattleshipWinnerAccuracy(
+const BATTLESHIP_FULL_FLEET_HITS = 20;
+
+function computeBattleshipWinnerStats(
   state: RawGameState,
   winnerRole: string | null,
-): number | null {
+): { accuracy: number; hits: number } | null {
   if (winnerRole !== 'p1' && winnerRole !== 'p2') return null;
   const loserRole = winnerRole === 'p1' ? 'p2' : 'p1';
   const board = state[loserRole] as { shotsReceived?: unknown } | undefined;
@@ -186,15 +194,15 @@ function computeBattleshipWinnerAccuracy(
     if (rec.result === 'hit' || rec.result === 'sunk') hits += 1;
   }
   if (shots === 0) return null;
-  return Math.round((hits / shots) * 100);
+  return { accuracy: Math.round((hits / shots) * 100), hits };
 }
 
-function extractUnoCatches(state: RawGameState): number {
+function extractUnoCatchesByRole(state: RawGameState): { p1: number; p2: number } {
   const stats = state.stats as
     { p1?: { unoCatches?: unknown }; p2?: { unoCatches?: unknown } } | undefined;
   const p1 = typeof stats?.p1?.unoCatches === 'number' ? stats.p1.unoCatches : 0;
   const p2 = typeof stats?.p2?.unoCatches === 'number' ? stats.p2.unoCatches : 0;
-  return p1 + p2;
+  return { p1, p2 };
 }
 
 function formatMatchSummary(
@@ -216,13 +224,13 @@ function formatMatchSummary(
   }
 
   if (slug === 'battleship') {
-    const acc = computeBattleshipWinnerAccuracy(state, winnerRole);
+    const stats = computeBattleshipWinnerStats(state, winnerRole);
     const moves = typeof state.moveCount === 'number' ? state.moveCount : null;
-    if (acc !== null && moves !== null) {
-      return `Точность ${acc}% · ${pluralizeRu(moves, 'ход', 'хода', 'ходов')}`;
+    if (stats !== null && moves !== null) {
+      return `Точность ${stats.accuracy}% · ${formatCountRu(moves, 'ход', 'хода', 'ходов')}`;
     }
-    if (acc !== null) return `Точность ${acc}%`;
-    return moves !== null ? pluralizeRu(moves, 'ход', 'хода', 'ходов') : null;
+    if (stats !== null) return `Точность ${stats.accuracy}%`;
+    return moves !== null ? formatCountRu(moves, 'ход', 'хода', 'ходов') : null;
   }
 
   if (slug === 'gomoku') {
@@ -230,13 +238,13 @@ function formatMatchSummary(
     const size = state.boardSize === 11 || state.boardSize === 15 ? state.boardSize : null;
     const parts: string[] = [];
     if (size) parts.push(`${size}×${size}`);
-    if (moves !== null) parts.push(pluralizeRu(moves, 'ход', 'хода', 'ходов'));
+    if (moves !== null) parts.push(formatCountRu(moves, 'ход', 'хода', 'ходов'));
     return parts.length > 0 ? parts.join(' · ') : null;
   }
 
   if (slug === 'uno-deluxe') {
     const moves = typeof state.moveCount === 'number' ? state.moveCount : null;
-    return moves !== null ? pluralizeRu(moves, 'ход', 'хода', 'ходов') : null;
+    return moves !== null ? formatCountRu(moves, 'ход', 'хода', 'ходов') : null;
   }
 
   return null;
@@ -276,12 +284,18 @@ export function buildGamesHistory({
     .filter((r) => isKnownGameSlug(r.gameId))
     .sort((a, b) => (a.finishedAt ?? a.updatedAt) - (b.finishedAt ?? b.updatedAt));
 
-  const perGame = new Map<GameSlug, { myWins: number; partnerWins: number; draws: number }>();
+  const perGame = new Map<
+    GameSlug,
+    { myWins: number; partnerWins: number; draws: number; total: number }
+  >();
   for (const slug of ALL_GAME_SLUGS) {
-    perGame.set(slug, { myWins: 0, partnerWins: 0, draws: 0 });
+    perGame.set(slug, { myWins: 0, partnerWins: 0, draws: 0, total: 0 });
   }
 
-  const months = new Map<string, { myWins: number; partnerWins: number; draws: number }>();
+  const months = new Map<
+    string,
+    { myWins: number; partnerWins: number; draws: number; total: number }
+  >();
   const playedGames = new Set<GameSlug>();
 
   let myWinsTotal = 0;
@@ -314,8 +328,10 @@ export function buildGamesHistory({
     const ts = row.finishedAt ?? row.updatedAt;
     const state = parseRawGameState(row.stateJson);
     const myRole: 'p1' | 'p2' = row.player1Id === userId ? 'p1' : 'p2';
-    const outcome: 'win' | 'lose' | 'draw' =
-      row.winnerRole === myRole
+    const isSync = isQuizSyncState(slug, state);
+    const outcome: GameHistoryOutcome = isSync
+      ? 'sync'
+      : row.winnerRole === myRole
         ? 'win'
         : row.winnerRole === 'p1' || row.winnerRole === 'p2'
           ? 'lose'
@@ -326,10 +342,12 @@ export function buildGamesHistory({
     const monthKey = currentMoscowDate(ts).slice(0, 7);
     let monthBucket = months.get(monthKey);
     if (!monthBucket) {
-      monthBucket = { myWins: 0, partnerWins: 0, draws: 0 };
+      monthBucket = { myWins: 0, partnerWins: 0, draws: 0, total: 0 };
       months.set(monthKey, monthBucket);
     }
 
+    bucket.total += 1;
+    monthBucket.total += 1;
     if (outcome === 'win') {
       bucket.myWins += 1;
       monthBucket.myWins += 1;
@@ -338,7 +356,7 @@ export function buildGamesHistory({
       bucket.partnerWins += 1;
       monthBucket.partnerWins += 1;
       partnerWinsTotal += 1;
-    } else {
+    } else if (outcome === 'draw') {
       bucket.draws += 1;
       monthBucket.draws += 1;
     }
@@ -368,7 +386,7 @@ export function buildGamesHistory({
     if (outcome === 'draw') {
       curStreakLeader = null;
       curStreakCount = 0;
-    } else {
+    } else if (outcome === 'win' || outcome === 'lose') {
       const side: 'me' | 'partner' = outcome === 'win' ? 'me' : 'partner';
       if (curStreakLeader === side) {
         curStreakCount += 1;
@@ -387,7 +405,7 @@ export function buildGamesHistory({
     if (myWinsTotal >= 10) markUnlocked('ten_wins', ts, myName);
     if (partnerWinsTotal >= 10) markUnlocked('ten_wins', ts, oppLabel);
 
-    if (slug === 'quiz' && state.mode === 'sync' && typeof state.percent === 'number') {
+    if (isSync && typeof state.percent === 'number') {
       quizSyncSum += state.percent;
       quizSyncCount += 1;
       if (state.percent === 100) {
@@ -395,25 +413,35 @@ export function buildGamesHistory({
       }
     }
 
-    if (slug === 'battleship' && outcome !== 'draw') {
-      const acc = computeBattleshipWinnerAccuracy(state, row.winnerRole);
-      if (acc !== null) {
-        if (acc > bestBattleshipAccuracy) bestBattleshipAccuracy = acc;
-        if (acc >= 45) markUnlocked('sniper', ts, winnerName);
+    if (slug === 'battleship' && (outcome === 'win' || outcome === 'lose')) {
+      const stats = computeBattleshipWinnerStats(state, row.winnerRole);
+      if (stats !== null && stats.hits >= BATTLESHIP_FULL_FLEET_HITS) {
+        if (stats.accuracy > bestBattleshipAccuracy) bestBattleshipAccuracy = stats.accuracy;
+        if (stats.accuracy >= 45) markUnlocked('sniper', ts, winnerName);
       }
     }
 
     if (slug === 'uno-deluxe') {
-      totalUnoCatches += extractUnoCatches(state);
+      const catches = extractUnoCatchesByRole(state);
+      const matchCatches = catches.p1 + catches.p2;
+      totalUnoCatches += matchCatches;
       const unoMaxWins = Math.max(bucket.myWins, bucket.partnerWins);
       if (totalUnoCatches >= 1 || unoMaxWins >= 10) {
-        const holder =
-          bucket.myWins >= 10 ? myName : bucket.partnerWins >= 10 ? oppLabel : winnerName;
+        let holder: string | null = null;
+        if (bucket.myWins >= 10) {
+          holder = myName;
+        } else if (bucket.partnerWins >= 10) {
+          holder = oppLabel;
+        } else if (matchCatches > 0) {
+          const myCatches = myRole === 'p1' ? catches.p1 : catches.p2;
+          const oppCatches = myRole === 'p1' ? catches.p2 : catches.p1;
+          holder = myCatches > oppCatches ? myName : oppCatches > myCatches ? oppLabel : null;
+        }
         markUnlocked('uno_master', ts, holder);
       }
     }
 
-    if (slug === 'gomoku' && outcome !== 'draw') {
+    if (slug === 'gomoku' && (outcome === 'win' || outcome === 'lose')) {
       markUnlocked('strategist', ts, winnerName);
     }
 
@@ -450,7 +478,7 @@ export function buildGamesHistory({
         myWins: m.myWins,
         partnerWins: m.partnerWins,
         draws: m.draws,
-        total: m.myWins + m.partnerWins + m.draws,
+        total: m.total,
         leader,
         leaderName: leader === 'me' ? myName : leader === 'partner' ? oppLabel : null,
         isCurrentMonth: month === currentMonth,
@@ -459,9 +487,9 @@ export function buildGamesHistory({
 
   const leadersByGame: GameLeaderPerGameDto[] = ALL_GAME_SLUGS.map((slug) => {
     const g = perGame.get(slug)!;
-    const total = g.myWins + g.partnerWins + g.draws;
+    const competitive = g.myWins + g.partnerWins + g.draws;
     const leader: 'me' | 'partner' | 'tie' | null =
-      total === 0
+      competitive === 0
         ? null
         : g.myWins > g.partnerWins
           ? 'me'
@@ -474,7 +502,7 @@ export function buildGamesHistory({
       myWins: g.myWins,
       partnerWins: g.partnerWins,
       draws: g.draws,
-      total,
+      total: g.total,
       leader,
       leaderName: leader === 'me' ? myName : leader === 'partner' ? oppLabel : null,
     };

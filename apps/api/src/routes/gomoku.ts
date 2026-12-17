@@ -23,6 +23,7 @@ import { generateId } from '../lib/crypto.js';
 import { HttpError } from '../lib/errors.js';
 import {
   broadcastGameSync,
+  createReactionPushCooldown,
   executeClaimGameWager,
   executeGameReaction,
   executeGameRematch,
@@ -32,6 +33,7 @@ import {
   loadPublicUsersMap,
   loadUserGameMatches,
   notifyGamePartner,
+  otherGameRole,
   requireGamePartnerId,
   resolveWinnerUserId,
   type GamePlayerRole,
@@ -44,9 +46,11 @@ import {
   type InternalGameReaction,
 } from '../lib/game-wager.js';
 import { createRequireAuth } from '../plugins/auth.js';
+import { truncatePushText } from '../push/service.js';
 
 const SLUG = 'gomoku' as const;
 const { routePrefix } = GAME_META[SLUG];
+const REACTION_PUSH_COOLDOWN_MS = 15_000;
 
 interface GomokuInternalState {
   boardSize?: GomokuBoardSize;
@@ -116,6 +120,7 @@ export function registerGomokuRoutes(app: FastifyInstance, deps: GameRouteDeps):
   const { db, env, hub, push } = deps;
   const now = deps.now ?? (() => Date.now());
   const requireAuth = createRequireAuth(db, env, now);
+  const canSendReactionPush = createReactionPushCooldown(REACTION_PUSH_COOLDOWN_MS);
 
   app.get(`${routePrefix}/matches`, { preHandler: [requireAuth] }, async (request) => {
     const userId = request.currentUser.id;
@@ -123,7 +128,7 @@ export function registerGomokuRoutes(app: FastifyInstance, deps: GameRouteDeps):
     const rows = loadUserGameMatches(db, SLUG, userId);
 
     const activeMatches: GomokuMatchDto[] = [];
-    const recentMatches: GomokuMatchDto[] = [];
+    const finishedEntries: Array<{ finishedAt: number; dto: GomokuMatchDto }> = [];
     let played = 0;
     let wins = 0;
     let pvpWins = 0;
@@ -132,19 +137,18 @@ export function registerGomokuRoutes(app: FastifyInstance, deps: GameRouteDeps):
       const dto = toGomokuDto(row, userId, usersMap);
       if (row.status === 'playing') {
         activeMatches.push(dto);
-      } else {
-        if (recentMatches.length < 12) {
-          recentMatches.push(dto);
-        }
-        if (row.status === 'finished') {
-          played += 1;
-          if (dto.winnerId === userId) {
-            wins += 1;
-            if (row.mode === 'pvp') pvpWins += 1;
-          }
+      } else if (row.status === 'finished') {
+        finishedEntries.push({ finishedAt: row.finishedAt ?? row.updatedAt, dto });
+        played += 1;
+        if (dto.winnerId === userId) {
+          wins += 1;
+          if (row.mode === 'pvp') pvpWins += 1;
         }
       }
     }
+
+    finishedEntries.sort((a, b) => b.finishedAt - a.finishedAt);
+    const recentMatches = finishedEntries.slice(0, 12).map((entry) => entry.dto);
 
     const response: GomokuListResponse = {
       activeMatches,
@@ -168,7 +172,6 @@ export function registerGomokuRoutes(app: FastifyInstance, deps: GameRouteDeps):
     const ts = now();
     const usersMap = loadPublicUsersMap(db);
 
-    const player2Id = input.mode === 'pvp' ? requireGamePartnerId(db, userId) : null;
     const cleanWager = input.mode === 'pvp' && input.wager?.trim() ? input.wager.trim() : null;
     const boardSize: GomokuBoardSize = input.boardSize;
 
@@ -189,21 +192,25 @@ export function registerGomokuRoutes(app: FastifyInstance, deps: GameRouteDeps):
     };
 
     const id = generateId('gm');
-    const created: GameMatchRow = {
-      id,
-      gameId: SLUG,
-      mode: input.mode,
-      status: 'playing',
-      player1Id: userId,
-      player2Id,
-      turnPlayer: 'p1',
-      winnerRole: null,
-      stateJson: JSON.stringify(state),
-      createdAt: ts,
-      updatedAt: ts,
-      finishedAt: null,
-    };
-    db.insert(gameMatches).values(created).run();
+    const created = db.transaction((tx) => {
+      const player2Id = input.mode === 'pvp' ? requireGamePartnerId(tx, userId) : null;
+      const row: GameMatchRow = {
+        id,
+        gameId: SLUG,
+        mode: input.mode,
+        status: 'playing',
+        player1Id: userId,
+        player2Id,
+        turnPlayer: 'p1',
+        winnerRole: null,
+        stateJson: JSON.stringify(state),
+        createdAt: ts,
+        updatedAt: ts,
+        finishedAt: null,
+      };
+      tx.insert(gameMatches).values(row).run();
+      return row;
+    });
 
     broadcastGameSync(hub, { actorId: userId, mode: input.mode });
 
@@ -212,7 +219,9 @@ export function registerGomokuRoutes(app: FastifyInstance, deps: GameRouteDeps):
         actorId: userId,
         slug: SLUG,
         matchId: id,
-        body: `${request.currentUser.name} начал(а) новую партию`,
+        body: cleanWager
+          ? `${request.currentUser.name} приглашает в партию на желание: «${truncatePushText(cleanWager, 60)}»`
+          : `${request.currentUser.name} начал(а) новую партию`,
       });
     }
 
@@ -344,21 +353,65 @@ export function registerGomokuRoutes(app: FastifyInstance, deps: GameRouteDeps):
   app.post(`${routePrefix}/matches/:id/abandon`, { preHandler: [requireAuth] }, async (request) => {
     const { id } = gameIdParamSchema.parse(request.params);
     const userId = request.currentUser.id;
-    const { row } = loadParticipantGameMatch(db, SLUG, id, userId);
+    const ts = now();
 
-    if (row.status === 'finished' || row.status === 'abandoned') {
-      return { match: toGomokuDto(row, userId, loadPublicUsersMap(db)) };
+    const { updated, changed } = db.transaction((tx) => {
+      const { row, role } = loadParticipantGameMatch(tx, SLUG, id, userId);
+      if (row.status === 'finished' || row.status === 'abandoned') {
+        return { updated: row, changed: false };
+      }
+
+      const state = parseState(row);
+      const noMovesYet = state.moveCount === 0;
+      const nextStatus: GomokuStatus = noMovesYet ? 'abandoned' : 'finished';
+      const winnerRole: GamePlayerRole | null = noMovesYet ? null : otherGameRole(role);
+      if (winnerRole) {
+        state.winnerSymbol = winnerRole === 'p1' ? 1 : 2;
+      }
+      const nextJson = JSON.stringify(state);
+
+      tx.update(gameMatches)
+        .set({
+          status: nextStatus,
+          winnerRole,
+          stateJson: nextJson,
+          updatedAt: ts,
+          finishedAt: ts,
+        })
+        .where(eq(gameMatches.id, id))
+        .run();
+
+      const nextRow: GameMatchRow = {
+        ...row,
+        status: nextStatus,
+        winnerRole,
+        stateJson: nextJson,
+        updatedAt: ts,
+        finishedAt: ts,
+      };
+      return { updated: nextRow, changed: true };
+    });
+
+    if (changed) {
+      broadcastGameSync(hub, {
+        actorId: userId,
+        mode: updated.mode,
+        finished: updated.status === 'finished',
+      });
+      if (updated.mode === 'pvp') {
+        notifyGamePartner(push, {
+          actorId: userId,
+          slug: SLUG,
+          matchId: updated.id,
+          body:
+            updated.status === 'finished'
+              ? `${request.currentUser.name} сдался(ась) — победа за тобой!`
+              : `${request.currentUser.name} отменил(а) партию до первого хода`,
+          tagSuffix: 'finish',
+        });
+      }
     }
 
-    const ts = now();
-    db.update(gameMatches)
-      .set({ status: 'abandoned', updatedAt: ts, finishedAt: ts })
-      .where(eq(gameMatches.id, id))
-      .run();
-
-    broadcastGameSync(hub, { actorId: userId, mode: row.mode });
-
-    const updated: GameMatchRow = { ...row, status: 'abandoned', updatedAt: ts, finishedAt: ts };
     return { match: toGomokuDto(updated, userId, loadPublicUsersMap(db)) };
   });
 
@@ -383,6 +436,7 @@ export function registerGomokuRoutes(app: FastifyInstance, deps: GameRouteDeps):
         setReaction: (state, role, msg, ts) => {
           state.lastReaction = { by: role, text: msg, at: ts };
         },
+        pushOnPvp: { canSend: canSendReactionPush },
       });
       return { match: toGomokuDto(updated, request.currentUser.id, loadPublicUsersMap(db)) };
     },
