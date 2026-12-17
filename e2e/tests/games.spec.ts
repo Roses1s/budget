@@ -45,8 +45,9 @@ test.describe('Mini-Games', () => {
     await page.goto('/games/uno-deluxe');
     await expect(page.getByRole('heading', { name: 'УНО', exact: true })).toBeVisible();
     await page.getByRole('button', { name: 'Правила УНО' }).click();
-    await expect(page.getByRole('dialog', { name: 'Правила УНО' })).toBeVisible();
-    await page.getByRole('button', { name: 'Закрыть' }).click();
+    const rulesDialog = page.getByRole('dialog', { name: 'Правила УНО' });
+    await expect(rulesDialog).toBeVisible();
+    await rulesDialog.getByRole('button', { name: 'Закрыть', exact: true }).click();
 
     await page.getByRole('button', { name: 'Бот · лёгк.' }).click();
     await page.getByRole('button', { name: 'Открыть игровой стол' }).click();
