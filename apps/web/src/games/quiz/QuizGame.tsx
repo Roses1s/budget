@@ -5,13 +5,10 @@ import {
   QUIZ_QUESTION_BANK,
   QUIZ_QUICK_PHRASES,
   resolveQuizTemplateOptions,
-  type CreateQuizMatchInput,
   type QuizCategory,
-  type QuizListResponse,
   type QuizMatchDto,
   type QuizMode,
 } from '@budget/shared';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   Check,
   CheckCircle2,
@@ -28,42 +25,26 @@ import {
   VolumeX,
   XCircle,
 } from 'lucide-react';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { AdaptiveOverlay } from '../../components/AdaptiveOverlay';
 import { ConfirmDialog } from '../../components/ConfirmDialog';
 import { useMeQuery } from '../../hooks/useAuth';
-import { apiFetch } from '../../lib/api';
 import { triggerHaptic } from '../../lib/haptics';
-import { useGamePolling } from '../shared/useGamePolling';
 import { GameReactionBar } from '../shared/GameReactionBar';
 import { GameSummaryModal } from '../shared/GameSummaryModal';
 import { GameWagerPicker } from '../shared/GameWagerPicker';
 import { PartnerOnlineBadge } from '../shared/PartnerOnlineBadge';
 import { playGameSound, readGameSoundEnabled, saveGameSoundEnabled } from '../shared/sound';
-
-const QUIZ_LIST_KEY = ['games', 'quiz', 'matches'] as const;
-const hasActiveQuizList = (data: QuizListResponse) => data.activeMatches.length > 0;
-const isWaitingQuizList = (data: QuizListResponse) => data.activeMatches.some((m) => !m.canSubmit);
-
-function applyQuizMatchToCache(
-  prev: QuizListResponse | undefined,
-  match: QuizMatchDto,
-): QuizListResponse | undefined {
-  if (!prev) return prev;
-  const activeMatches = prev.activeMatches.filter((m) => m.id !== match.id);
-  const recentMatches = prev.recentMatches.filter((m) => m.id !== match.id);
-  if (match.status === 'playing') {
-    activeMatches.unshift(match);
-  } else {
-    recentMatches.unshift(match);
-  }
-  return {
-    ...prev,
-    activeMatches,
-    recentMatches: recentMatches.slice(0, 15),
-    pendingCount: activeMatches.filter((m) => m.canSubmit).length,
-  };
-}
+import {
+  useAbandonQuizMatchMutation,
+  useClaimQuizWagerMutation,
+  useCreateQuizMatchMutation,
+  useQuizMatchesQuery,
+  useQuizMatchQuery,
+  useQuizReactionMutation,
+  useSubmitQuizAnswersMutation,
+} from './hooks';
 
 interface DraftQuestion {
   key: string;
@@ -96,12 +77,25 @@ function pickRandomDraftQuestions(
 }
 
 export default function QuizGame() {
-  const qc = useQueryClient();
   const { data: me } = useMeQuery();
   const myId = me?.user.id ?? '';
   const myName = me?.user.name ?? 'Таня';
   const partnerName = me?.partner?.name ?? (myName === 'Таня' ? 'Ваня' : 'Таня');
-  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [searchParams, setSearchParams] = useSearchParams();
+  const selectedId = searchParams.get('match');
+  const setSelectedId = useCallback(
+    (id: string) => {
+      setSearchParams(
+        (prev) => {
+          const next = new URLSearchParams(prev);
+          next.set('match', id);
+          return next;
+        },
+        { replace: true },
+      );
+    },
+    [setSearchParams],
+  );
   const [answersMap, setAnswersMap] = useState<Record<string, (number | null)[]>>({});
   const [errorText, setErrorText] = useState<string | null>(null);
 
@@ -128,18 +122,7 @@ export default function QuizGame() {
     });
   };
 
-  const listPolling = useGamePolling({
-    hasActive: hasActiveQuizList,
-    isWaitingForPartner: isWaitingQuizList,
-    connectedIntervalMs: 10_000,
-    disconnectedIntervalMs: 4_000,
-  });
-  const listQuery = useQuery({
-    queryKey: QUIZ_LIST_KEY,
-    queryFn: () => apiFetch<QuizListResponse>('/api/games/quiz/matches'),
-    staleTime: 10_000,
-    ...listPolling,
-  });
+  const listQuery = useQuizMatchesQuery();
 
   const activeMatches = useMemo(
     () => listQuery.data?.activeMatches ?? [],
@@ -150,27 +133,25 @@ export default function QuizGame() {
     [listQuery.data?.recentMatches],
   );
 
-  const activeMatch: QuizMatchDto | null = useMemo(() => {
-    const all = [...activeMatches, ...recentMatches];
-    if (selectedId) {
-      const found = all.find((m) => m.id === selectedId);
-      if (found) return found;
-    }
-    return activeMatches.find((m) => m.canSubmit) ?? activeMatches[0] ?? recentMatches[0] ?? null;
+  const matchedInList = useMemo(() => {
+    if (!selectedId) return null;
+    return (
+      activeMatches.find((m) => m.id === selectedId) ??
+      recentMatches.find((m) => m.id === selectedId) ??
+      null
+    );
   }, [activeMatches, recentMatches, selectedId]);
 
-  const createMut = useMutation({
-    mutationFn: (input: CreateQuizMatchInput) =>
-      apiFetch<{ match: QuizMatchDto }>('/api/games/quiz/matches', {
-        method: 'POST',
-        body: JSON.stringify(input),
-      }),
+  const directMatchQuery = useQuizMatchQuery(selectedId, Boolean(selectedId) && !matchedInList);
+
+  const activeMatch: QuizMatchDto | null = useMemo(() => {
+    if (matchedInList) return matchedInList;
+    if (selectedId && directMatchQuery.data) return directMatchQuery.data;
+    return activeMatches.find((m) => m.canSubmit) ?? activeMatches[0] ?? recentMatches[0] ?? null;
+  }, [activeMatches, directMatchQuery.data, matchedInList, recentMatches, selectedId]);
+
+  const createMut = useCreateQuizMatchMutation({
     onSuccess: (res) => {
-      qc.setQueryData<QuizListResponse>(QUIZ_LIST_KEY, (prev) =>
-        applyQuizMatchToCache(prev, res.match),
-      );
-      void qc.invalidateQueries({ queryKey: ['games', 'attention'] });
-      void qc.invalidateQueries({ queryKey: QUIZ_LIST_KEY });
       setSelectedId(res.match.id);
       setBuilderOpen(false);
       setBuilderError(null);
@@ -184,20 +165,8 @@ export default function QuizGame() {
     },
   });
 
-  const submitMut = useMutation({
-    mutationFn: ({ id, answers }: { id: string; answers: number[] }) =>
-      apiFetch<{ match: QuizMatchDto }>(`/api/games/quiz/matches/${id}/submit`, {
-        method: 'POST',
-        body: JSON.stringify({ answers }),
-      }),
+  const submitMut = useSubmitQuizAnswersMutation({
     onSuccess: (res) => {
-      qc.setQueryData<QuizListResponse>(QUIZ_LIST_KEY, (prev) =>
-        applyQuizMatchToCache(prev, res.match),
-      );
-      void qc.invalidateQueries({ queryKey: ['games', 'attention'] });
-      void qc.invalidateQueries({ queryKey: QUIZ_LIST_KEY });
-      void qc.invalidateQueries({ queryKey: ['games', 'overview'] });
-      void qc.invalidateQueries({ queryKey: ['analytics'] });
       setErrorText(null);
       const won = (res.match.percent ?? 0) >= 60;
       playGameSound(won ? 'win' : 'lose', soundEnabled);
@@ -205,51 +174,25 @@ export default function QuizGame() {
     },
     onError: (err) => {
       setErrorText(err instanceof Error ? err.message : 'Не удалось отправить ответы');
-      void qc.invalidateQueries({ queryKey: QUIZ_LIST_KEY });
       playGameSound('error', soundEnabled);
       triggerHaptic(30);
     },
   });
 
-  const abandonMut = useMutation({
-    mutationFn: (id: string) =>
-      apiFetch<{ match: QuizMatchDto }>(`/api/games/quiz/matches/${id}/abandon`, {
-        method: 'POST',
-      }),
-    onSuccess: (res) => {
-      qc.setQueryData<QuizListResponse>(QUIZ_LIST_KEY, (prev) =>
-        applyQuizMatchToCache(prev, res.match),
-      );
-      void qc.invalidateQueries({ queryKey: ['games'] });
+  const abandonMut = useAbandonQuizMatchMutation({
+    onSuccess: () => {
       triggerHaptic(10);
     },
   });
 
-  const reactionMut = useMutation({
-    mutationFn: ({ id, text }: { id: string; text: string }) =>
-      apiFetch<{ match: QuizMatchDto }>(`/api/games/quiz/matches/${id}/reaction`, {
-        method: 'POST',
-        body: JSON.stringify({ text }),
-      }),
-    onSuccess: (res) => {
-      qc.setQueryData<QuizListResponse>(QUIZ_LIST_KEY, (prev) =>
-        applyQuizMatchToCache(prev, res.match),
-      );
+  const reactionMut = useQuizReactionMutation({
+    onSuccess: () => {
       playGameSound('reaction', soundEnabled);
     },
   });
 
-  const claimWagerMut = useMutation({
-    mutationFn: (id: string) =>
-      apiFetch<{ match: QuizMatchDto; couponId: string }>(
-        `/api/games/quiz/matches/${id}/claim-wager`,
-        { method: 'POST' },
-      ),
-    onSuccess: (res) => {
-      qc.setQueryData<QuizListResponse>(QUIZ_LIST_KEY, (prev) =>
-        applyQuizMatchToCache(prev, res.match),
-      );
-      void qc.invalidateQueries({ queryKey: ['together'] });
+  const claimWagerMut = useClaimQuizWagerMutation({
+    onSuccess: () => {
       playGameSound('win', soundEnabled);
     },
   });

@@ -2,14 +2,11 @@ import {
   GOMOKU_BOARD_SIZES,
   GOMOKU_QUICK_PHRASES,
   createEmptyGomokuBoard,
-  type CreateGomokuMatchInput,
   type GomokuBoardSize,
   type GomokuCoord,
   type GomokuDifficulty,
-  type GomokuListResponse,
   type GomokuMatchDto,
 } from '@budget/shared';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   Bot,
   Check,
@@ -28,41 +25,25 @@ import {
   Volume2,
   VolumeX,
 } from 'lucide-react';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { ConfirmDialog } from '../../components/ConfirmDialog';
-import { apiFetch } from '../../lib/api';
 import { triggerHaptic } from '../../lib/haptics';
-import { useGamePolling } from '../shared/useGamePolling';
 import { GameReactionBar } from '../shared/GameReactionBar';
 import { GameSummaryModal } from '../shared/GameSummaryModal';
 import { GameWagerPicker } from '../shared/GameWagerPicker';
 import { PartnerOnlineBadge } from '../shared/PartnerOnlineBadge';
 import { playGameSound, readGameSoundEnabled, saveGameSoundEnabled } from '../shared/sound';
-
-const GOMOKU_LIST_KEY = ['games', 'gomoku', 'matches'] as const;
-const hasActiveGomokuList = (data: GomokuListResponse) => data.activeMatches.length > 0;
-const isWaitingGomokuList = (data: GomokuListResponse) =>
-  data.activeMatches.some((m) => m.mode === 'pvp' && !m.isMyTurn);
-
-function applyGomokuMatchToCache(
-  prev: GomokuListResponse | undefined,
-  match: GomokuMatchDto,
-): GomokuListResponse | undefined {
-  if (!prev) return prev;
-  const activeMatches = prev.activeMatches.filter((m) => m.id !== match.id);
-  const recentMatches = prev.recentMatches.filter((m) => m.id !== match.id);
-  if (match.status === 'playing') {
-    activeMatches.unshift(match);
-  } else {
-    recentMatches.unshift(match);
-  }
-  return {
-    ...prev,
-    activeMatches,
-    recentMatches: recentMatches.slice(0, 15),
-    pendingCount: activeMatches.filter((m) => m.isMyTurn).length,
-  };
-}
+import {
+  useAbandonGomokuMatchMutation,
+  useClaimGomokuWagerMutation,
+  useCreateGomokuMatchMutation,
+  useGomokuMatchesQuery,
+  useGomokuMatchQuery,
+  useGomokuMoveMutation,
+  useGomokuReactionMutation,
+  useRematchGomokuMutation,
+} from './hooks';
 
 const DIFFICULTY_LABELS: Record<GomokuDifficulty, string> = {
   easy: 'Лёгкий',
@@ -71,8 +52,21 @@ const DIFFICULTY_LABELS: Record<GomokuDifficulty, string> = {
 };
 
 export default function GomokuGame() {
-  const qc = useQueryClient();
-  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [searchParams, setSearchParams] = useSearchParams();
+  const selectedId = searchParams.get('match');
+  const setSelectedId = useCallback(
+    (id: string) => {
+      setSearchParams(
+        (prev) => {
+          const next = new URLSearchParams(prev);
+          next.set('match', id);
+          return next;
+        },
+        { replace: true },
+      );
+    },
+    [setSearchParams],
+  );
   const [botDifficulty, setBotDifficulty] = useState<GomokuDifficulty>('medium');
   const [boardSize, setBoardSize] = useState<GomokuBoardSize>(() =>
     typeof window !== 'undefined' && window.innerWidth < 640 ? 11 : 15,
@@ -98,18 +92,7 @@ export default function GomokuGame() {
     });
   };
 
-  const listPolling = useGamePolling({
-    hasActive: hasActiveGomokuList,
-    isWaitingForPartner: isWaitingGomokuList,
-    connectedIntervalMs: 10_000,
-    disconnectedIntervalMs: 4_000,
-  });
-  const listQuery = useQuery({
-    queryKey: GOMOKU_LIST_KEY,
-    queryFn: () => apiFetch<GomokuListResponse>('/api/games/gomoku/matches'),
-    staleTime: 10_000,
-    ...listPolling,
-  });
+  const listQuery = useGomokuMatchesQuery();
 
   const activeMatches = useMemo(
     () => listQuery.data?.activeMatches ?? [],
@@ -120,27 +103,25 @@ export default function GomokuGame() {
     [listQuery.data?.recentMatches],
   );
 
-  const activeMatch: GomokuMatchDto | null = useMemo(() => {
-    const all = [...activeMatches, ...recentMatches];
-    if (selectedId) {
-      const found = all.find((m) => m.id === selectedId);
-      if (found) return found;
-    }
-    return activeMatches.find((m) => m.isMyTurn) ?? activeMatches[0] ?? null;
+  const matchedInList = useMemo(() => {
+    if (!selectedId) return null;
+    return (
+      activeMatches.find((m) => m.id === selectedId) ??
+      recentMatches.find((m) => m.id === selectedId) ??
+      null
+    );
   }, [activeMatches, recentMatches, selectedId]);
 
-  const createMut = useMutation({
-    mutationFn: (input: CreateGomokuMatchInput) =>
-      apiFetch<{ match: GomokuMatchDto }>('/api/games/gomoku/matches', {
-        method: 'POST',
-        body: JSON.stringify(input),
-      }),
+  const directMatchQuery = useGomokuMatchQuery(selectedId, Boolean(selectedId) && !matchedInList);
+
+  const activeMatch: GomokuMatchDto | null = useMemo(() => {
+    if (matchedInList) return matchedInList;
+    if (selectedId && directMatchQuery.data) return directMatchQuery.data;
+    return activeMatches.find((m) => m.isMyTurn) ?? activeMatches[0] ?? null;
+  }, [activeMatches, directMatchQuery.data, matchedInList, selectedId]);
+
+  const createMut = useCreateGomokuMatchMutation({
     onSuccess: (res) => {
-      qc.setQueryData<GomokuListResponse>(GOMOKU_LIST_KEY, (prev) =>
-        applyGomokuMatchToCache(prev, res.match),
-      );
-      void qc.invalidateQueries({ queryKey: ['games', 'attention'] });
-      void qc.invalidateQueries({ queryKey: GOMOKU_LIST_KEY });
       setSelectedId(res.match.id);
       setPendingCell(null);
       setWagerInput('');
@@ -154,22 +135,8 @@ export default function GomokuGame() {
     },
   });
 
-  const moveMut = useMutation({
-    mutationFn: ({ id, x, y }: { id: string; x: number; y: number }) =>
-      apiFetch<{ match: GomokuMatchDto }>(`/api/games/gomoku/matches/${id}/move`, {
-        method: 'POST',
-        body: JSON.stringify({ x, y }),
-      }),
+  const moveMut = useGomokuMoveMutation({
     onSuccess: (res) => {
-      qc.setQueryData<GomokuListResponse>(GOMOKU_LIST_KEY, (prev) =>
-        applyGomokuMatchToCache(prev, res.match),
-      );
-      void qc.invalidateQueries({ queryKey: ['games', 'attention'] });
-      if (res.match.status === 'finished') {
-        void qc.invalidateQueries({ queryKey: GOMOKU_LIST_KEY });
-        void qc.invalidateQueries({ queryKey: ['games', 'overview'] });
-        void qc.invalidateQueries({ queryKey: ['analytics'] });
-      }
       setPendingCell(null);
       setErrorText(null);
       if (res.match.status === 'finished') {
@@ -184,66 +151,31 @@ export default function GomokuGame() {
     onError: (err) => {
       setErrorText(err instanceof Error ? err.message : 'Не удалось сделать ход');
       setPendingCell(null);
-      void qc.invalidateQueries({ queryKey: GOMOKU_LIST_KEY });
       triggerHaptic(30);
     },
   });
 
-  const abandonMut = useMutation({
-    mutationFn: (id: string) =>
-      apiFetch<{ match: GomokuMatchDto }>(`/api/games/gomoku/matches/${id}/abandon`, {
-        method: 'POST',
-      }),
-    onSuccess: (res) => {
-      qc.setQueryData<GomokuListResponse>(GOMOKU_LIST_KEY, (prev) =>
-        applyGomokuMatchToCache(prev, res.match),
-      );
-      void qc.invalidateQueries({ queryKey: ['games'] });
+  const abandonMut = useAbandonGomokuMatchMutation({
+    onSuccess: () => {
       setPendingCell(null);
       triggerHaptic(10);
     },
   });
 
-  const reactionMut = useMutation({
-    mutationFn: ({ id, text }: { id: string; text: string }) =>
-      apiFetch<{ match: GomokuMatchDto }>(`/api/games/gomoku/matches/${id}/reaction`, {
-        method: 'POST',
-        body: JSON.stringify({ text }),
-      }),
-    onSuccess: (res) => {
-      qc.setQueryData<GomokuListResponse>(GOMOKU_LIST_KEY, (prev) =>
-        applyGomokuMatchToCache(prev, res.match),
-      );
+  const reactionMut = useGomokuReactionMutation({
+    onSuccess: () => {
       playGameSound('reaction', soundEnabled);
     },
   });
 
-  const claimWagerMut = useMutation({
-    mutationFn: (id: string) =>
-      apiFetch<{ match: GomokuMatchDto; couponId: string }>(
-        `/api/games/gomoku/matches/${id}/claim-wager`,
-        { method: 'POST' },
-      ),
-    onSuccess: (res) => {
-      qc.setQueryData<GomokuListResponse>(GOMOKU_LIST_KEY, (prev) =>
-        applyGomokuMatchToCache(prev, res.match),
-      );
-      void qc.invalidateQueries({ queryKey: ['together'] });
+  const claimWagerMut = useClaimGomokuWagerMutation({
+    onSuccess: () => {
       playGameSound('win', soundEnabled);
     },
   });
 
-  const rematchMut = useMutation({
-    mutationFn: (id: string) =>
-      apiFetch<{ match: GomokuMatchDto }>(`/api/games/gomoku/matches/${id}/rematch`, {
-        method: 'POST',
-      }),
+  const rematchMut = useRematchGomokuMutation({
     onSuccess: (res) => {
-      qc.setQueryData<GomokuListResponse>(GOMOKU_LIST_KEY, (prev) =>
-        applyGomokuMatchToCache(prev, res.match),
-      );
-      void qc.invalidateQueries({ queryKey: ['games', 'attention'] });
-      void qc.invalidateQueries({ queryKey: GOMOKU_LIST_KEY });
       setSummaryOpen(false);
       setSelectedId(res.match.id);
       setPendingCell(null);
