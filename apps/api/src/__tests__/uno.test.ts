@@ -464,4 +464,123 @@ describe('UNO API, Bot, PvP, Zero-Card-Leak & Wager Coupons (v1.15.0)', () => {
       await h.close();
     }
   });
+
+  it('protects player with pre-armed callUno=true vs bot and closes stale UNO window after opponent draws', async () => {
+    const h = await createTestHarness(true);
+    try {
+      const vanyaCookie = await h.loginAs(VANYA.email, VANYA.password);
+      const tanyaCookie = await h.loginAs(TANYA.email, TANYA.password);
+
+      // Part A: pre-armed callUno=true vs bot_hard protects 100% from bot UNO catch
+      const botRes = await h.app.inject({
+        method: 'POST',
+        url: '/api/games/uno-deluxe/matches',
+        headers: { cookie: vanyaCookie },
+        payload: { mode: 'bot_hard', rules: 'classic' },
+      });
+      expect(botRes.statusCode).toBe(201);
+      const botMatchId = botRes.json<{ match: UnoMatchStateDto }>().match.id;
+
+      const botRow = h.dbCtx.db
+        .select()
+        .from(gameMatches)
+        .where(eq(gameMatches.id, botMatchId))
+        .get()!;
+      const botState = JSON.parse(botRow.stateJson) as Record<string, unknown>;
+      botState.activeColor = 'red';
+      botState.discardPile = [{ id: 'r_5_a', color: 'red', value: '5' }];
+      botState.p1Hand = [
+        { id: 'r_8_a', color: 'red', value: '8' },
+        { id: 'b_9_a', color: 'blue', value: '9' },
+      ];
+      botState.p2Hand = [
+        { id: 'r_3_a', color: 'red', value: '3' },
+        { id: 'y_4_a', color: 'yellow', value: '4' },
+        { id: 'g_6_a', color: 'green', value: '6' },
+      ];
+      h.dbCtx.db
+        .update(gameMatches)
+        .set({ stateJson: JSON.stringify(botState) })
+        .where(eq(gameMatches.id, botMatchId))
+        .run();
+
+      const playProtected = await h.app.inject({
+        method: 'POST',
+        url: `/api/games/uno-deluxe/matches/${botMatchId}/play`,
+        headers: { cookie: vanyaCookie },
+        payload: { cardIds: ['r_8_a'], callUno: true },
+      });
+      expect(playProtected.statusCode).toBe(200);
+      const protectedBody = playProtected.json<{
+        botSteps: UnoBotStep[];
+        match: UnoMatchStateDto;
+      }>();
+      expect(protectedBody.botSteps.some((s) => s.type === 'catch')).toBe(false);
+      expect(protectedBody.match.myHand).toHaveLength(1);
+      expect(protectedBody.match.myUnoDeclared).toBe(true);
+      expect(protectedBody.match.canDeclareUno).toBe(false);
+
+      // Part B: in PvP, if opponent draws instead of catching, stale UNO window closes for both players
+      const pvpRes = await h.app.inject({
+        method: 'POST',
+        url: '/api/games/uno-deluxe/matches',
+        headers: { cookie: vanyaCookie },
+        payload: { mode: 'pvp', rules: 'classic' },
+      });
+      expect(pvpRes.statusCode).toBe(201);
+      const pvpMatchId = pvpRes.json<{ match: UnoMatchStateDto }>().match.id;
+
+      const pvpRow = h.dbCtx.db
+        .select()
+        .from(gameMatches)
+        .where(eq(gameMatches.id, pvpMatchId))
+        .get()!;
+      const pvpState = JSON.parse(pvpRow.stateJson) as Record<string, unknown>;
+      pvpState.activeColor = 'red';
+      pvpState.discardPile = [{ id: 'r_2_a', color: 'red', value: '2' }];
+      pvpState.p1Hand = [
+        { id: 'r_9_a', color: 'red', value: '9' },
+        { id: 'g_7_a', color: 'green', value: '7' },
+      ];
+      pvpState.p2Hand = [
+        { id: 'b_4_a', color: 'blue', value: '4' },
+        { id: 'y_6_a', color: 'yellow', value: '6' },
+      ];
+      h.dbCtx.db
+        .update(gameMatches)
+        .set({ stateJson: JSON.stringify(pvpState) })
+        .where(eq(gameMatches.id, pvpMatchId))
+        .run();
+
+      // Vanya forgets UNO
+      const forgotRes = await h.app.inject({
+        method: 'POST',
+        url: `/api/games/uno-deluxe/matches/${pvpMatchId}/play`,
+        headers: { cookie: vanyaCookie },
+        payload: { cardIds: ['r_9_a'], callUno: false },
+      });
+      expect(forgotRes.statusCode).toBe(200);
+      expect(forgotRes.json<{ match: UnoMatchStateDto }>().match.canDeclareUno).toBe(true);
+
+      // Tanya draws instead of catching -> window closes
+      const drawInstead = await h.app.inject({
+        method: 'POST',
+        url: `/api/games/uno-deluxe/matches/${pvpMatchId}/draw`,
+        headers: { cookie: tanyaCookie },
+      });
+      expect(drawInstead.statusCode).toBe(200);
+      expect(drawInstead.json<{ match: UnoMatchStateDto }>().match.canCatchOpponentUno).toBe(false);
+
+      const vanyaAfter = (
+        await h.app.inject({
+          method: 'GET',
+          url: `/api/games/uno-deluxe/matches/${pvpMatchId}`,
+          headers: { cookie: vanyaCookie },
+        })
+      ).json<{ match: UnoMatchStateDto }>().match;
+      expect(vanyaAfter.canDeclareUno).toBe(false);
+    } finally {
+      await h.close();
+    }
+  });
 });

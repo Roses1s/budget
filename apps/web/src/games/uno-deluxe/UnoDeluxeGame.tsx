@@ -17,6 +17,7 @@ import {
   ArrowLeft,
   ArrowUpDown,
   Bot,
+  Check,
   Flame,
   Gift,
   HelpCircle,
@@ -274,8 +275,9 @@ function RulesModal({ open, onClose }: { open: boolean; onClose: () => void }) {
             перевести дальше картой +2 (на +2) или +4 (на +2/+4), увеличивая сумму добора.
           </p>
           <p>
-            <strong className="text-text">УНО!:</strong> когда осталась 1 карта, нажмите большую
-            кнопку <strong>«УНО!»</strong> — иначе соперник успеет поймать вас и выдать +2 карты!
+            <strong className="text-text">УНО!:</strong> когда после хода останется 1 карта, нажмите
+            кнопку <strong>«Сказать УНО!»</strong> перед броском предпоследней карты — иначе
+            соперник или бот сможет поймать вас и выдать +2 карты!
           </p>
         </div>
       </div>
@@ -300,6 +302,7 @@ export function UnoDeluxeGame() {
   const [soundEnabled, setSoundEnabled] = useState<boolean>(() => readDeluxeSoundEnabled());
   const [sortMode, setSortMode] = useState<HandSortMode>('color');
   const [selectedCardIds, setSelectedCardIds] = useState<string[]>([]);
+  const [preArmedUno, setPreArmedUno] = useState(false);
   const [wildPickerCardIds, setWildPickerCardIds] = useState<string[] | null>(null);
   const [tableNotice, setTableNotice] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
@@ -559,6 +562,7 @@ export function UnoDeluxeGame() {
       pendingBotHandRef.current = null;
       fliedTopCardIdsRef.current.clear();
       setSelectedCardIds([]);
+      setPreArmedUno(false);
       setWildPickerCardIds(null);
       setOptimisticFlight(null);
       setFlights([]);
@@ -585,6 +589,7 @@ export function UnoDeluxeGame() {
     pendingBotHandRef.current = null;
     fliedTopCardIdsRef.current.clear();
     setSelectedCardIds([]);
+    setPreArmedUno(false);
     setWildPickerCardIds(null);
     setOptimisticFlight(null);
     setFlights([]);
@@ -686,10 +691,17 @@ export function UnoDeluxeGame() {
         } else if (lastEv.type === 'play') {
           fxRef.current?.emit('play', colorHex, origin);
           playDeluxeSound('play', soundEnabled);
-        } else if (lastEv.type === 'uno' || lastEv.type === 'catch') {
+        } else if (lastEv.type === 'uno') {
           fxRef.current?.emit('uno', '#f59e0b', origin);
-          triggerCallout(lastEv.type === 'uno' ? 'УНО!' : 'Пойман +2!', 'amber');
+          triggerCallout('УНО!', 'amber');
           playDeluxeSound('uno', soundEnabled);
+        } else if (lastEv.type === 'catch') {
+          fxRef.current?.emit('shockwave', '#ef4444', origin);
+          triggerCallout('Вас поймали! +2', 'red');
+          triggerShake();
+          triggerHaptic(26);
+          launchDrawCascade('player', lastEv.count ?? 2);
+          playDeluxeSound('penalty', soundEnabled);
         } else if (lastEv.type === 'draw') {
           launchDrawCascade('opponent', 1);
           playDeluxeSound('draw', soundEnabled);
@@ -794,11 +806,19 @@ export function UnoDeluxeGame() {
       } else {
         fireImpact();
       }
-    } else if (step.type === 'uno' || step.type === 'catch') {
+    } else if (step.type === 'uno') {
       setBotStepLandedIdx(stepIdx);
       fxRef.current?.emit('uno', '#f59e0b', getDiscardOrigin());
-      triggerCallout(step.type === 'uno' ? 'УНО!' : 'Пойман +2!', 'amber');
+      triggerCallout('УНО!', 'amber');
       playDeluxeSound('uno', soundEnabled);
+    } else if (step.type === 'catch') {
+      setBotStepLandedIdx(stepIdx);
+      fxRef.current?.emit('shockwave', '#ef4444', getDiscardOrigin());
+      triggerCallout('Вас поймали! +2', 'red');
+      triggerShake();
+      triggerHaptic(26);
+      launchDrawCascade('player', step.count ?? 2);
+      playDeluxeSound('penalty', soundEnabled);
     } else if (step.type === 'draw') {
       setBotStepLandedIdx(stepIdx);
       const prevStep = stepIdx > 0 ? botReplay.steps[stepIdx - 1] : null;
@@ -831,15 +851,29 @@ export function UnoDeluxeGame() {
     triggerShake,
   ]);
 
-  // Keep selectedCardIds clean when hand changes
+  // Keep selectedCardIds and preArmedUno clean when hand / selection changes
   useEffect(() => {
     if (!match) {
       setSelectedCardIds([]);
+      setPreArmedUno(false);
       return;
     }
     const validIds = new Set(match.myHand.map((c) => c.id));
     setSelectedCardIds((prev) => prev.filter((id) => validIds.has(id)));
   }, [match]);
+
+  useEffect(() => {
+    if (!match || !match.isMyTurn || match.status !== 'playing') {
+      setPreArmedUno(false);
+      return;
+    }
+    const canDropToOne =
+      match.myHand.length === 2 ||
+      (selectedCardIds.length > 0 && match.myHand.length - selectedCardIds.length === 1);
+    if (!canDropToOne) {
+      setPreArmedUno(false);
+    }
+  }, [match, selectedCardIds]);
 
   // Play selected card(s) with real FLIP flight from exact hand/finger position to discard pile
   const executePlay = useCallback(
@@ -857,6 +891,7 @@ export function UnoDeluxeGame() {
       const prevTop = match.topCard;
       const handAfterMyPlay = match.myHand.filter((c) => !cardIds.includes(c.id));
       const willRemainOne = handAfterMyPlay.length === 1;
+      const shouldCallUno = willRemainOne && preArmedUno;
 
       // Capture exact viewport rects of every played card BEFORE removing them from hand
       const discardRect = discardSlotRef.current?.getBoundingClientRect() ?? null;
@@ -873,6 +908,7 @@ export function UnoDeluxeGame() {
       setActionError(null);
       setWildPickerCardIds(null);
       setSelectedCardIds([]);
+      setPreArmedUno(false);
       setFlyOrigin('player');
 
       const hasFlipFlight = Boolean(toBox && cardFromBoxes.some(Boolean));
@@ -882,23 +918,30 @@ export function UnoDeluxeGame() {
       const fireLandingEffects = () => {
         const origin = getDiscardOrigin();
         const callout = getSpecialCallout(tailCard, resolvedColor);
-        if (callout) triggerCallout(callout.label, callout.tone);
+        if (shouldCallUno) {
+          fxRef.current?.emit('uno', '#f59e0b', origin);
+          triggerCallout('УНО!', 'amber');
+          playDeluxeSound('uno', soundEnabled);
+          triggerHaptic(22);
+        } else if (callout) {
+          triggerCallout(callout.label, callout.tone);
+        }
         if (tailCard.value === 'reverse') setOrbitClockwise((c) => !c);
 
         if (tailCard.value === 'draw2' || tailCard.value === 'wild4') {
           fxRef.current?.emit('shockwave', colorHex, origin);
-          playDeluxeSound('penalty', soundEnabled);
+          if (!shouldCallUno) playDeluxeSound('penalty', soundEnabled);
           triggerShake();
           triggerHaptic(22);
         } else if (tailCard.color === 'wild') {
           fxRef.current?.emit('wild', colorHex, origin);
-          playDeluxeSound('wild', soundEnabled);
+          if (!shouldCallUno) playDeluxeSound('wild', soundEnabled);
           triggerHaptic(14);
         } else if (tailCard.value === 'skip' || tailCard.value === 'reverse') {
           fxRef.current?.emit('play', colorHex, origin);
-          playDeluxeSound('action', soundEnabled);
+          if (!shouldCallUno) playDeluxeSound('action', soundEnabled);
           triggerHaptic(14);
-        } else {
+        } else if (!shouldCallUno) {
           fxRef.current?.emit('play', colorHex, origin);
           playDeluxeSound('play', soundEnabled);
           triggerHaptic(10);
@@ -965,8 +1008,7 @@ export function UnoDeluxeGame() {
           matchId,
           cardIds,
           chosenColor,
-          // Player can still manually shout UNO! or get caught — don't auto-shout silently so UNO button matters
-          callUno: false,
+          callUno: shouldCallUno,
         });
         serverDone = true;
         if (flightDone) {
@@ -974,7 +1016,9 @@ export function UnoDeluxeGame() {
         }
         lastSeenMoveRef.current = { matchId: res.match.id, moveCount: res.match.moveCount };
 
-        if (willRemainOne && res.match.canDeclareUno) {
+        if (shouldCallUno) {
+          setTableNotice('Вы крикнули «УНО!» — осталась 1 карта');
+        } else if (willRemainOne && res.match.canDeclareUno) {
           setTableNotice('Осталась 1 карта — жмите «УНО!»');
         } else if (cardsToPlay.length > 1) {
           setTableNotice(`Комбо: ${formatUnoComboLabel(cardsToPlay, chosenColor)}`);
@@ -1003,6 +1047,7 @@ export function UnoDeluxeGame() {
       match,
       matchId,
       playMut,
+      preArmedUno,
       enqueueFlights,
       getDiscardOrigin,
       scheduleBotReplay,
@@ -1583,6 +1628,9 @@ export function UnoDeluxeGame() {
     const displayedOppCount =
       activeReplayStep?.opponentCardCountAfter ?? match?.opponentCardCount ?? 0;
     const displayedPendingDraw = activeReplayStep?.pendingDrawAfter ?? match?.pendingDraw ?? 0;
+    const displayedOpponentUno = activeReplayStep
+      ? activeReplayStep.opponentUnoAfter
+      : Boolean(match?.opponentUnoDeclared);
 
     const displayedPrevCards: UnoCard[] = botReplay
       ? botReplay.currentIndex > 0
@@ -1602,6 +1650,18 @@ export function UnoDeluxeGame() {
     const drawnCardObj = match?.drawnCardId
       ? (match.myHand.find((c) => c.id === match.drawnCardId) ?? null)
       : null;
+
+    // Show pre-arm "UNO!" toggle whenever player's next drop can leave them with 1 card
+    const canPreArmUno = Boolean(
+      isPlayerTurn &&
+      !busy &&
+      match &&
+      ((match.myHand.length === 2 && (match.playableCardIds.length > 0 || Boolean(drawnCardObj))) ||
+        (selectedCardIds.length > 0 && match.myHand.length - selectedCardIds.length === 1)),
+    );
+    const isMatchPoint = Boolean(
+      match && match.status === 'playing' && displayedHand.length === 1 && !optimisticFlight,
+    );
 
     // Fan parameters for opponent card backs (cap rendered backs at 12 for crisp look)
     const oppVisualCount = Math.min(displayedOppCount, 12);
@@ -1860,9 +1920,13 @@ export function UnoDeluxeGame() {
                     <span className="rounded-full bg-black/45 px-2 py-0.5 text-[10px] font-bold tabular-nums text-white/90 ring-1 ring-white/15">
                       {displayedOppCount} карт
                     </span>
-                    {match.opponentUnoDeclared ? (
+                    {displayedOpponentUno ? (
                       <span className="rounded-full bg-amber-500 px-2 py-0.5 text-[10px] font-black uppercase text-white shadow">
                         UNO!
+                      </span>
+                    ) : !botBusy && match.canCatchOpponentUno ? (
+                      <span className="animate-pulse rounded-full bg-red-600 px-2 py-0.5 text-[10px] font-black uppercase text-white shadow">
+                        Без УНО!
                       </span>
                     ) : null}
                   </div>
@@ -1873,19 +1937,6 @@ export function UnoDeluxeGame() {
                     </span>
                   ) : null}
                 </div>
-
-                {/* Catch opponent UNO! button */}
-                {!botBusy && match.canCatchOpponentUno ? (
-                  <button
-                    type="button"
-                    disabled={unoMut.isPending}
-                    onClick={() => void handleUnoAction('catch')}
-                    className="no-select ml-1 inline-flex h-8 animate-bounce items-center gap-1 rounded-full bg-red-600 px-3 text-[11px] font-extrabold text-white shadow-[0_0_20px_rgba(239,68,68,0.8)] ring-2 ring-white active:scale-95"
-                  >
-                    <Flame className="h-3.5 w-3.5" />
-                    <span>Поймать +2!</span>
-                  </button>
-                ) : null}
               </div>
 
               {/* Opponent speech bubble */}
@@ -2137,8 +2188,18 @@ export function UnoDeluxeGame() {
                 </div>
               </div>
 
-              {/* Giant emergency UNO! button right below center */}
-              {!botBusy && match.canDeclareUno ? (
+              {/* Prominent center UNO action: catch opponent / emergency declare / pre-arm before 2nd-to-last card */}
+              {!botBusy && match.canCatchOpponentUno ? (
+                <button
+                  type="button"
+                  disabled={unoMut.isPending}
+                  onClick={() => void handleUnoAction('catch')}
+                  className="no-select relative z-20 mt-2.5 inline-flex h-11 animate-bounce items-center gap-2 rounded-full bg-gradient-to-r from-red-600 via-rose-600 to-red-700 px-5 text-xs font-black uppercase tracking-wider text-white shadow-[0_0_28px_rgba(239,68,68,0.9)] ring-2 ring-white active:scale-95 sm:text-sm"
+                >
+                  <Flame className="h-4 w-4" />
+                  <span>Поймать на «УНО!» (+2)</span>
+                </button>
+              ) : !botBusy && match.canDeclareUno ? (
                 <button
                   type="button"
                   disabled={unoMut.isPending}
@@ -2147,6 +2208,33 @@ export function UnoDeluxeGame() {
                 >
                   <Flame className="h-4 w-4" />
                   <span>Кричать «УНО!»</span>
+                </button>
+              ) : canPreArmUno && !drawnCardObj ? (
+                <button
+                  type="button"
+                  aria-pressed={preArmedUno}
+                  onClick={() => {
+                    triggerHaptic(14);
+                    playDeluxeSound('select', soundEnabled);
+                    setPreArmedUno((v) => !v);
+                  }}
+                  className={`no-select relative z-20 mt-2.5 inline-flex h-10 items-center gap-2 rounded-full px-5 text-xs font-extrabold uppercase tracking-wide text-white ring-2 transition-all active:scale-95 ${
+                    preArmedUno
+                      ? 'bg-gradient-to-r from-emerald-500 to-amber-500 shadow-[0_0_24px_rgba(16,185,129,0.75)] ring-white'
+                      : 'animate-pulse bg-gradient-to-r from-amber-500 via-orange-500 to-red-500 shadow-[0_0_22px_rgba(245,158,11,0.75)] ring-amber-200'
+                  }`}
+                >
+                  {preArmedUno ? (
+                    <>
+                      <Check className="h-4 w-4 stroke-[3]" />
+                      <span>УНО! заряжено — ходите</span>
+                    </>
+                  ) : (
+                    <>
+                      <Flame className="h-4 w-4" />
+                      <span>Сказать «УНО!» перед ходом</span>
+                    </>
+                  )}
                 </button>
               ) : null}
 
@@ -2182,6 +2270,34 @@ export function UnoDeluxeGame() {
                   <div className="animate-uno-flip-reveal">
                     <UnoDeluxeCard card={drawnCardObj} size="md" selected />
                   </div>
+                  {canPreArmUno ? (
+                    <button
+                      type="button"
+                      aria-pressed={preArmedUno}
+                      onClick={() => {
+                        triggerHaptic(14);
+                        playDeluxeSound('select', soundEnabled);
+                        setPreArmedUno((v) => !v);
+                      }}
+                      className={`no-select inline-flex h-9 items-center gap-1.5 rounded-full px-4 text-xs font-extrabold uppercase tracking-wide text-white ring-2 transition-all active:scale-95 ${
+                        preArmedUno
+                          ? 'bg-gradient-to-r from-emerald-500 to-amber-500 ring-white'
+                          : 'bg-gradient-to-r from-amber-500 to-orange-600 ring-amber-200'
+                      }`}
+                    >
+                      {preArmedUno ? (
+                        <>
+                          <Check className="h-3.5 w-3.5 stroke-[3]" />
+                          <span>УНО! заряжено</span>
+                        </>
+                      ) : (
+                        <>
+                          <Flame className="h-3.5 w-3.5" />
+                          <span>Сказать «УНО!»</span>
+                        </>
+                      )}
+                    </button>
+                  ) : null}
                   <div className="flex w-full max-w-xs gap-2">
                     <button
                       type="button"
@@ -2231,6 +2347,15 @@ export function UnoDeluxeGame() {
                   <span className="text-[11px] font-semibold text-white/75 tabular-nums">
                     {myName}: {displayedHand.length}
                   </span>
+                  {match.myUnoDeclared && !optimisticFlight ? (
+                    <span className="rounded-full bg-amber-500 px-2 py-0.5 text-[10px] font-black uppercase text-white shadow-[0_0_12px_rgba(245,158,11,0.75)]">
+                      UNO!
+                    </span>
+                  ) : isMatchPoint && match.canDeclareUno && !botBusy ? (
+                    <span className="animate-pulse rounded-full bg-red-600 px-2 py-0.5 text-[10px] font-black uppercase text-white">
+                      1 карта!
+                    </span>
+                  ) : null}
                 </div>
 
                 {selectedCardIds.length > 0 && isPlayerTurn && !drawnCardObj ? (
@@ -2257,8 +2382,12 @@ export function UnoDeluxeGame() {
                     <span>Итоги / Реванш</span>
                   </button>
                 ) : isPlayerTurn ? (
-                  <span className="text-[10px] font-medium text-white/65">
-                    Свайп вверх или 2 тапа
+                  <span className="text-[10px] font-medium text-white/75">
+                    {canPreArmUno
+                      ? preArmedUno
+                        ? 'УНО! заряжено — кидайте карту'
+                        : 'Останется 1 карта — нажмите «УНО!»'
+                      : 'Свайп вверх или 2 тапа'}
                   </span>
                 ) : null}
               </div>
@@ -2361,7 +2490,8 @@ export function UnoDeluxeGame() {
                               highlightGold={
                                 isComboBonus ||
                                 (displayedPendingDraw > 0 && isPlayable) ||
-                                isFreshlyDrawn
+                                isFreshlyDrawn ||
+                                isMatchPoint
                               }
                               dimmed={isDimmed}
                               comboIndex={

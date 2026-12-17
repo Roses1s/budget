@@ -236,7 +236,11 @@ function sanitizeUnoStateForUser(
     opponentCardCount: oppHand.length,
     myUnoDeclared: state.unoDeclared[role] && myHand.length === 1,
     opponentUnoDeclared: state.unoDeclared[oppRole] && oppHand.length === 1,
-    canDeclareUno: row.status === 'playing' && myHand.length === 1 && !state.unoDeclared[role],
+    canDeclareUno:
+      row.status === 'playing' &&
+      myHand.length === 1 &&
+      !state.unoDeclared[role] &&
+      state.unoVulnerable === role,
     canCatchOpponentUno:
       row.status === 'playing' && state.unoVulnerable === oppRole && oppHand.length === 1,
     recentEvents,
