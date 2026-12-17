@@ -4,6 +4,7 @@
  */
 import { z } from 'zod';
 import { type GameSlug } from './attention.js';
+import { type GameAchievementId } from './overview-constants.js';
 
 export * from './overview-constants.js';
 
@@ -54,3 +55,83 @@ export interface GamesOverviewResponse {
   } | null;
   byGame: Record<GameSlug, GameOverviewPerGameDto>;
 }
+
+export interface GameNudgeResponse {
+  ok: true;
+  sent: boolean;
+  reason?: 'quiet_hours' | 'push_disabled';
+  lastNudgeAt: number | null;
+  nextNudgeAt: number | null;
+}
+
+export interface GameHistoryItemDto {
+  matchId: string;
+  gameId: GameSlug;
+  gameTitle: string;
+  opponentName: string;
+  outcome: 'win' | 'lose' | 'draw';
+  winnerName: string | null;
+  summary: string | null;
+  wager: string | null;
+  wagerClaimed: boolean;
+  finishedAt: number;
+}
+
+export interface GameMonthlyCupDto {
+  month: string;
+  myWins: number;
+  partnerWins: number;
+  draws: number;
+  total: number;
+  leader: 'me' | 'partner' | 'tie';
+  leaderName: string | null;
+  isCurrentMonth: boolean;
+}
+
+export interface GameLeaderPerGameDto {
+  gameId: GameSlug;
+  gameTitle: string;
+  myWins: number;
+  partnerWins: number;
+  draws: number;
+  total: number;
+  leader: 'me' | 'partner' | 'tie' | null;
+  leaderName: string | null;
+}
+
+export interface GameAchievementDto {
+  id: GameAchievementId;
+  title: string;
+  description: string;
+  unlocked: boolean;
+  progress: number;
+  target: number;
+  unlockedAt: number | null;
+  holderName: string | null;
+}
+
+export interface GamesHistoryResponse {
+  myName: string;
+  partnerName: string | null;
+  recent: GameHistoryItemDto[];
+  totalFiltered: number;
+  monthlyCups: GameMonthlyCupDto[];
+  records: {
+    bestStreak: { name: string; count: number } | null;
+    couponsClaimed: number;
+    wagerMatches: number;
+    quizAvgSyncPercent: number | null;
+    quizSyncCount: number;
+    leadersByGame: GameLeaderPerGameDto[];
+  };
+  achievements: GameAchievementDto[];
+  unlockedCount: number;
+}
+
+export const gamesHistoryQuerySchema = z.object({
+  game: z.enum(['battleship', 'gomoku', 'quiz', 'uno-deluxe']).optional(),
+  wagerOnly: z
+    .enum(['1', 'true', '0', 'false'])
+    .optional()
+    .transform((v) => v === '1' || v === 'true'),
+});

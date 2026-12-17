@@ -1,47 +1,65 @@
 /**
  * Единые эндпоинты лобби мини-игр:
- * - `GET /api/games/attention` — бейджи ожидания и список «Ждут твоего хода» (`pendingItems`).
+ * - `GET /api/games/attention` — бейджи ожидания, «Ждут твоего хода», «Ждёте партнёра» и «Незабранные призы».
  * - `GET /api/games/overview` — общий PvP-счёт пары (всё время, текущий месяц, серия побед, по играм).
+ * - `GET /api/games/history` — лента завершённых партий с фильтрами, Кубок месяца, рекорды и 12 достижений.
+ * - `POST /api/games/:slug/matches/:id/nudge` — мягкое напоминание о ходе партнёру (cooldown 3 ч + тихие часы).
  */
 import {
+  GAMES_NUDGE_COOLDOWN_MS,
+  gamesHistoryQuerySchema,
+  type GameNudgeResponse,
   type GameOverviewPerGameDto,
   type GamesAttentionItem,
   type GamesAttentionResponse,
   type GamesOverviewResponse,
   type GameSlug,
+  type GamesUnclaimedPrizeItem,
+  type GamesWaitingItem,
 } from '@budget/shared';
 import { and, desc, eq, inArray, or } from 'drizzle-orm';
 import { type FastifyInstance } from 'fastify';
-import { type AppDb } from '../db/index.js';
 import { gameMatches } from '../db/schema.js';
-import { type AppEnv } from '../env.js';
 import { currentMoscowDate } from '../lib/date.js';
+import { HttpError } from '../lib/errors.js';
+import {
+  GAME_META,
+  loadParticipantGameMatch,
+  notifyGamePartner,
+  type GameRouteDeps,
+} from '../lib/game-routes.js';
 import { createRequireAuth } from '../plugins/auth.js';
+import {
+  ALL_GAME_SLUGS,
+  buildGamesHistory,
+  evaluateActiveMatchTurn,
+  extractEffectiveLastNudgeAt,
+  extractMatchWager,
+  isKnownGameSlug,
+  isMatchWagerClaimed,
+  isNudgeQuietHours,
+  LOBBY_GAME_TITLES,
+  parseRawGameState,
+} from '../services/games/lobby-stats.js';
 import { getPartner, loadPublicUsersMap } from '../services/users.js';
 
-const ALL_SLUGS: readonly GameSlug[] = ['battleship', 'uno-deluxe', 'gomoku', 'quiz'];
-
-const GAME_TITLES: Record<GameSlug, string> = {
-  battleship: 'Морской бой',
-  gomoku: '5 в ряд',
-  quiz: 'Викторина для двоих',
-  'uno-deluxe': 'УНО',
-};
-
-function isKnownSlug(slug: string): slug is GameSlug {
-  return slug === 'battleship' || slug === 'gomoku' || slug === 'quiz' || slug === 'uno-deluxe';
+function formatCooldownHint(remainingMs: number): string {
+  const totalMin = Math.max(1, Math.ceil(remainingMs / 60_000));
+  const hours = Math.floor(totalMin / 60);
+  const mins = totalMin % 60;
+  if (hours > 0 && mins > 0) return `${hours} ч ${mins} мин`;
+  if (hours > 0) return `${hours} ч`;
+  return `${mins} мин`;
 }
 
-export function registerGamesAttentionRoutes(
-  app: FastifyInstance,
-  deps: { db: AppDb; env: AppEnv; now?: () => number },
-): void {
-  const { db, env } = deps;
+export function registerGamesAttentionRoutes(app: FastifyInstance, deps: GameRouteDeps): void {
+  const { db, env, hub, push } = deps;
   const now = deps.now ?? (() => Date.now());
   const requireAuth = createRequireAuth(db, env, now);
 
   app.get('/api/games/attention', { preHandler: [requireAuth] }, async (request) => {
     const userId = request.currentUser.id;
+    const ts = now();
     const usersMap = loadPublicUsersMap(db);
 
     const activeRows = db
@@ -65,85 +83,92 @@ export function registerGamesAttentionRoutes(
 
     const pvpPendingItems: GamesAttentionItem[] = [];
     const anyPendingItems: GamesAttentionItem[] = [];
+    const waitingItems: GamesWaitingItem[] = [];
 
     for (const row of activeRows) {
-      if (!isKnownSlug(row.gameId)) continue;
+      if (!isKnownGameSlug(row.gameId)) continue;
       const myRole: 'p1' | 'p2' = row.player1Id === userId ? 'p1' : 'p2';
-      let needsAction = false;
-      let actionLabel = 'Ваш ход';
-
-      if (row.gameId === 'battleship') {
-        if (row.status === 'setup') {
-          try {
-            const parsed = JSON.parse(row.stateJson) as {
-              p1?: { ready?: boolean };
-              p2?: { ready?: boolean };
-            };
-            const myReady = myRole === 'p1' ? parsed.p1?.ready : parsed.p2?.ready;
-            if (!myReady) {
-              needsAction = true;
-              actionLabel = 'Расставьте флот';
-            }
-          } catch {
-            // ignore
-          }
-        } else if (row.turnPlayer === myRole) {
-          needsAction = true;
-          actionLabel = 'Ваш ход';
-        }
-      } else if (row.gameId === 'gomoku') {
-        if (row.status === 'playing' && row.turnPlayer === myRole) {
-          needsAction = true;
-          actionLabel = 'Ваш ход';
-        }
-      } else if (row.gameId === 'quiz') {
-        if (row.status === 'playing' && row.turnPlayer === myRole) {
-          needsAction = true;
-          let isSync = false;
-          try {
-            const parsed = JSON.parse(row.stateJson) as { mode?: string };
-            isSync = parsed.mode === 'sync';
-          } catch {
-            // ignore
-          }
-          actionLabel = isSync ? 'Ответьте на блиц на совпадение' : 'Пройдите викторину';
-        }
-      } else if (row.gameId === 'uno-deluxe') {
-        if (row.status === 'playing') {
-          let oppVulnerable = false;
-          try {
-            const parsed = JSON.parse(row.stateJson) as { unoVulnerable?: string | null };
-            const oppRole = myRole === 'p1' ? 'p2' : 'p1';
-            oppVulnerable = parsed.unoVulnerable === oppRole;
-          } catch {
-            // ignore
-          }
-          if (row.turnPlayer === myRole) {
-            needsAction = true;
-            actionLabel = oppVulnerable ? 'Ваш ход · можно поймать на УНО!' : 'Ваш ход';
-          } else if (oppVulnerable) {
-            needsAction = true;
-            actionLabel = 'Поймайте на «УНО!» (+2)';
-          }
-        }
-      }
-
-      if (!needsAction) continue;
-
-      byGame[row.gameId] += 1;
+      const state = parseRawGameState(row.stateJson);
+      const wager = extractMatchWager(state);
+      const turn = evaluateActiveMatchTurn(row, myRole, state);
       const oppId = row.mode === 'pvp' ? (myRole === 'p1' ? row.player2Id : row.player1Id) : null;
-      const item: GamesAttentionItem = {
-        gameId: row.gameId,
-        gameTitle: GAME_TITLES[row.gameId],
-        matchId: row.id,
-        opponentName: oppId ? (usersMap.get(oppId)?.name ?? null) : null,
-        actionLabel,
-        updatedAt: row.updatedAt,
-      };
-      anyPendingItems.push(item);
-      if (row.mode === 'pvp') {
-        pvpPendingItems.push(item);
+      const oppName = oppId ? (usersMap.get(oppId)?.name ?? null) : null;
+
+      if (turn.needsMyAction) {
+        byGame[row.gameId] += 1;
+        const item: GamesAttentionItem = {
+          gameId: row.gameId,
+          gameTitle: LOBBY_GAME_TITLES[row.gameId],
+          matchId: row.id,
+          opponentName: oppName,
+          actionLabel: turn.myActionLabel,
+          wager,
+          updatedAt: row.updatedAt,
+        };
+        anyPendingItems.push(item);
+        if (row.mode === 'pvp') {
+          pvpPendingItems.push(item);
+        }
+      } else if (row.mode === 'pvp' && turn.waitingForPartner) {
+        const lastNudgeAt = extractEffectiveLastNudgeAt(state, row.updatedAt);
+        const nextNudgeAt =
+          lastNudgeAt !== null && lastNudgeAt + GAMES_NUDGE_COOLDOWN_MS > ts
+            ? lastNudgeAt + GAMES_NUDGE_COOLDOWN_MS
+            : null;
+        waitingItems.push({
+          gameId: row.gameId,
+          gameTitle: LOBBY_GAME_TITLES[row.gameId],
+          matchId: row.id,
+          opponentName: oppName ?? 'Партнёр',
+          statusLabel: turn.waitingLabel,
+          wager,
+          updatedAt: row.updatedAt,
+          lastNudgeAt,
+          nextNudgeAt,
+        });
       }
+    }
+
+    const wonPvpRows = db
+      .select({
+        id: gameMatches.id,
+        gameId: gameMatches.gameId,
+        player1Id: gameMatches.player1Id,
+        player2Id: gameMatches.player2Id,
+        stateJson: gameMatches.stateJson,
+        finishedAt: gameMatches.finishedAt,
+        updatedAt: gameMatches.updatedAt,
+      })
+      .from(gameMatches)
+      .where(
+        and(
+          eq(gameMatches.mode, 'pvp'),
+          eq(gameMatches.status, 'finished'),
+          or(
+            and(eq(gameMatches.player1Id, userId), eq(gameMatches.winnerRole, 'p1')),
+            and(eq(gameMatches.player2Id, userId), eq(gameMatches.winnerRole, 'p2')),
+          ),
+        ),
+      )
+      .orderBy(desc(gameMatches.finishedAt), desc(gameMatches.updatedAt))
+      .all();
+
+    const unclaimedPrizes: GamesUnclaimedPrizeItem[] = [];
+    for (const row of wonPvpRows) {
+      if (!isKnownGameSlug(row.gameId)) continue;
+      const state = parseRawGameState(row.stateJson);
+      const wager = extractMatchWager(state);
+      if (!wager || isMatchWagerClaimed(state)) continue;
+      const oppId = row.player1Id === userId ? row.player2Id : row.player1Id;
+      unclaimedPrizes.push({
+        gameId: row.gameId,
+        gameTitle: LOBBY_GAME_TITLES[row.gameId],
+        matchId: row.id,
+        opponentName: (oppId ? usersMap.get(oppId)?.name : null) ?? 'Партнёр',
+        wager,
+        finishedAt: row.finishedAt ?? row.updatedAt,
+      });
+      if (unclaimedPrizes.length >= 20) break;
     }
 
     const pendingCount = byGame.battleship + byGame.gomoku + byGame.quiz + byGame['uno-deluxe'];
@@ -156,6 +181,8 @@ export function registerGamesAttentionRoutes(
       byGame,
       pendingItem: orderedItems[0] ?? null,
       pendingItems: orderedItems,
+      waitingItems,
+      unclaimedPrizes,
     };
     return response;
   });
@@ -184,7 +211,7 @@ export function registerGamesAttentionRoutes(
       .all();
 
     const byGame = {} as Record<GameSlug, GameOverviewPerGameDto>;
-    for (const slug of ALL_SLUGS) {
+    for (const slug of ALL_GAME_SLUGS) {
       byGame[slug] = {
         gameId: slug,
         myWins: 0,
@@ -203,7 +230,7 @@ export function registerGamesAttentionRoutes(
     let streakClosed = false;
 
     for (const row of finishedPvpRows) {
-      if (!isKnownSlug(row.gameId)) continue;
+      if (!isKnownGameSlug(row.gameId)) continue;
       const myRole: 'p1' | 'p2' = row.player1Id === userId ? 'p1' : 'p2';
       const outcome: 'me' | 'partner' | 'draw' =
         row.winnerRole === myRole
@@ -265,5 +292,143 @@ export function registerGamesAttentionRoutes(
     };
 
     return response;
+  });
+
+  app.get('/api/games/history', { preHandler: [requireAuth] }, async (request) => {
+    const userId = request.currentUser.id;
+    const query = gamesHistoryQuerySchema.parse(request.query);
+    const partner = getPartner(db, userId);
+
+    const rows = db
+      .select({
+        id: gameMatches.id,
+        gameId: gameMatches.gameId,
+        player1Id: gameMatches.player1Id,
+        winnerRole: gameMatches.winnerRole,
+        stateJson: gameMatches.stateJson,
+        finishedAt: gameMatches.finishedAt,
+        updatedAt: gameMatches.updatedAt,
+      })
+      .from(gameMatches)
+      .where(
+        and(
+          eq(gameMatches.mode, 'pvp'),
+          eq(gameMatches.status, 'finished'),
+          or(eq(gameMatches.player1Id, userId), eq(gameMatches.player2Id, userId)),
+        ),
+      )
+      .all();
+
+    return buildGamesHistory({
+      rows,
+      userId,
+      myName: request.currentUser.name,
+      partnerName: partner?.name ?? null,
+      nowMs: now(),
+      filterGame: query.game,
+      wagerOnly: query.wagerOnly,
+      recentLimit: 20,
+    });
+  });
+
+  app.post('/api/games/:slug/matches/:id/nudge', { preHandler: [requireAuth] }, async (request) => {
+    const params = request.params as { slug?: string; id?: string };
+    const slug = params.slug ?? '';
+    const matchId = params.id ?? '';
+    if (!isKnownGameSlug(slug) || !matchId) {
+      throw new HttpError(404, 'Партия не найдена');
+    }
+
+    const userId = request.currentUser.id;
+    const actorName = request.currentUser.name;
+    const ts = now();
+
+    const result = db.transaction((tx): GameNudgeResponse & { shouldPush: boolean } => {
+      const { row, role } = loadParticipantGameMatch(tx, slug, matchId, userId);
+
+      if (row.mode !== 'pvp') {
+        throw new HttpError(400, 'Напомнить можно только в партии вдвоём');
+      }
+      if (row.status !== 'setup' && row.status !== 'playing') {
+        throw new HttpError(409, 'Эта партия уже завершена');
+      }
+
+      const state = parseRawGameState(row.stateJson);
+      const turn = evaluateActiveMatchTurn(row, role, state);
+      if (!turn.waitingForPartner) {
+        throw new HttpError(409, 'Сейчас ваш ход — напоминать не нужно');
+      }
+
+      const effectiveLast = extractEffectiveLastNudgeAt(state, row.updatedAt);
+      if (effectiveLast !== null && ts - effectiveLast < GAMES_NUDGE_COOLDOWN_MS) {
+        const remaining = GAMES_NUDGE_COOLDOWN_MS - (ts - effectiveLast);
+        throw new HttpError(
+          429,
+          `Напоминание уже отправлялось недавно — можно снова через ${formatCooldownHint(remaining)}`,
+        );
+      }
+
+      if (isNudgeQuietHours(ts)) {
+        return {
+          ok: true,
+          sent: false,
+          reason: 'quiet_hours',
+          lastNudgeAt: effectiveLast,
+          nextNudgeAt: null,
+          shouldPush: false,
+        };
+      }
+
+      if (!push?.isConfigured) {
+        return {
+          ok: true,
+          sent: false,
+          reason: 'push_disabled',
+          lastNudgeAt: effectiveLast,
+          nextNudgeAt: null,
+          shouldPush: false,
+        };
+      }
+
+      // Preserve row.updatedAt so the partner's waiting duration stays accurate.
+      const nextState = { ...state, lastNudgeAt: ts };
+      tx.update(gameMatches)
+        .set({ stateJson: JSON.stringify(nextState) })
+        .where(eq(gameMatches.id, row.id))
+        .run();
+
+      return {
+        ok: true,
+        sent: true,
+        lastNudgeAt: ts,
+        nextNudgeAt: ts + GAMES_NUDGE_COOLDOWN_MS,
+        shouldPush: true,
+      };
+    });
+
+    if (result.shouldPush) {
+      notifyGamePartner(push, {
+        actorId: userId,
+        slug,
+        matchId,
+        title: `${GAME_META[slug].title} — ждёт ход`,
+        body: `${actorName} ждёт твой ход в «${GAME_META[slug].title}»`,
+        tagSuffix: 'nudge',
+      });
+      hub?.broadcastSync({
+        entities: ['games'],
+        actorId: userId,
+        onlyUserId: userId,
+      });
+    }
+
+    const payload: GameNudgeResponse = {
+      ok: true,
+      sent: result.sent,
+      ...(result.reason ? { reason: result.reason } : {}),
+      lastNudgeAt: result.lastNudgeAt,
+      nextNudgeAt: result.nextNudgeAt,
+    };
+    return payload;
   });
 }

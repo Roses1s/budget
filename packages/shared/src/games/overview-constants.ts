@@ -1,3 +1,22 @@
+export const GAMES_NUDGE_COOLDOWN_MS = 3 * 60 * 60 * 1000;
+
+export const GAME_ACHIEVEMENT_IDS = [
+  'first_match',
+  'first_coupon',
+  'all_games',
+  'streak_3',
+  'streak_5',
+  'ten_wins',
+  'telepaths',
+  'sniper',
+  'uno_master',
+  'strategist',
+  'night_owl',
+  'generous_wager',
+] as const;
+
+export type GameAchievementId = (typeof GAME_ACHIEVEMENT_IDS)[number];
+
 export const GAME_WAGER_PRESETS: readonly string[] = [
   'Кофе в постель',
   'Массаж 15 минут',

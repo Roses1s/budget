@@ -114,7 +114,7 @@ export function buildApp({
   app.get('/api/health', async () => {
     return {
       status: 'ok',
-      version: '1.23.0',
+      version: '1.24.0',
       stage: 'mvp',
       time: new Date().toISOString(),
     };
@@ -152,7 +152,7 @@ export function buildApp({
   registerRecurringRoutes(app, { db, env, hub, push, now });
   registerGoalRoutes(app, { db, env, hub, now });
   registerAnalyticsRoutes(app, { db, env, now });
-  registerGamesAttentionRoutes(app, { db, env, now });
+  registerGamesAttentionRoutes(app, { db, env, hub, push, now });
   registerBattleshipRoutes(app, { db, env, hub, push, now });
   registerGomokuRoutes(app, { db, env, hub, push, now });
   registerQuizRoutes(app, { db, env, hub, push, now });
