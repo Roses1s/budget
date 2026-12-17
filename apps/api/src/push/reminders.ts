@@ -49,16 +49,14 @@ export async function runReminderTick({
     return { skippedQuietHours: false, dateRemindersSent: 0, recurringRemindersSent: 0 };
   }
 
-  const existingKeys = new Set(
+  const hasDelivered = (key: string): boolean =>
     db
       .select({ key: reminderDeliveries.deliveryKey })
       .from(reminderDeliveries)
-      .all()
-      .map((r) => r.key),
-  );
+      .where(eq(reminderDeliveries.deliveryKey, key))
+      .get() !== undefined;
 
   const markDelivered = (key: string) => {
-    existingKeys.add(key);
     db.insert(reminderDeliveries)
       .values({ deliveryKey: key, sentAt: ts })
       .onConflictDoNothing()
@@ -88,7 +86,7 @@ export async function runReminderTick({
 
     for (const user of allUsers) {
       const key = `date:${d.id}:${todayIso}:d${daysLeft}:${user.id}`;
-      if (existingKeys.has(key)) continue;
+      if (hasDelivered(key)) continue;
 
       const sent = await push.notifyUserAsync(user.id, 'notesAndCoupons', {
         title,
@@ -96,8 +94,10 @@ export async function runReminderTick({
         url: '/together?tab=dates',
         tag: `date-reminder-${d.id}-${daysLeft}`,
       });
-      markDelivered(key);
-      if (sent) dateRemindersSent += 1;
+      if (sent) {
+        markDelivered(key);
+        dateRemindersSent += 1;
+      }
     }
   }
 
@@ -135,7 +135,7 @@ export async function runReminderTick({
 
     for (const userId of targetUserIds) {
       const key = `rec:${rec.id}:${rec.nextDueDate}:d${daysUntilDue}:${userId}`;
-      if (existingKeys.has(key)) continue;
+      if (hasDelivered(key)) continue;
 
       const sent = await push.notifyUserAsync(userId, 'sharedTransactions', {
         title,
@@ -143,8 +143,10 @@ export async function runReminderTick({
         url: '/budget?tab=recurring',
         tag: `rec-reminder-${rec.id}-${daysUntilDue}`,
       });
-      markDelivered(key);
-      if (sent) recurringRemindersSent += 1;
+      if (sent) {
+        markDelivered(key);
+        recurringRemindersSent += 1;
+      }
     }
   }
 

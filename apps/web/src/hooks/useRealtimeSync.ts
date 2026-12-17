@@ -47,11 +47,18 @@ export function useRealtimeSync(enabled: boolean): void {
     let heartbeatTimer: ReturnType<typeof setInterval> | null = null;
     let pongTimeoutTimer: ReturnType<typeof setTimeout> | null = null;
     let retryAttempt = 0;
+    let consecutiveAbnormalCloses = 0;
     let hasConnectedOnce = false;
 
     const invalidateAllSyncQueries = () => {
+      const now = Date.now();
+      if (now - lastWakeInvalidateRef.current <= 2_000) return;
+      lastWakeInvalidateRef.current = now;
+
+      void qc.invalidateQueries({ queryKey: AUTH_ME_KEY });
       void qc.invalidateQueries({ queryKey: ['overview'] });
       void qc.invalidateQueries({ queryKey: ['accounts'] });
+      void qc.invalidateQueries({ queryKey: ['categories'] });
       void qc.invalidateQueries({ queryKey: ['transactions'] });
       void qc.invalidateQueries({ queryKey: ['budgets'] });
       void qc.invalidateQueries({ queryKey: ['goals'] });
@@ -115,14 +122,23 @@ export function useRealtimeSync(enabled: boolean): void {
       try {
         ws.send(JSON.stringify({ type: 'ping', ts: Date.now() }));
         pongTimeoutTimer = setTimeout(() => {
-          // Zombie socket (common after iOS background suspension): force reconnect
-          if (ws) {
-            try {
-              ws.close();
-            } catch {
-              // ignore
-            }
+          // Zombie socket (common after iOS background suspension): detach immediately
+          // instead of waiting for a slow `onclose`, then reconnect right away.
+          if (!ws || disposed) return;
+          const stale = ws;
+          ws = null;
+          stale.onopen = null;
+          stale.onclose = null;
+          stale.onerror = null;
+          stale.onmessage = null;
+          clearTimers();
+          setPartnerOnline(false);
+          try {
+            stale.close();
+          } catch {
+            // ignore
           }
+          connect();
         }, timeoutMs);
       } catch {
         scheduleReconnect();
@@ -155,14 +171,17 @@ export function useRealtimeSync(enabled: boolean): void {
         const isReconnect = hasConnectedOnce;
         hasConnectedOnce = true;
         retryAttempt = 0;
+        consecutiveAbnormalCloses = 0;
         setStatus('connected');
         sendVisibility();
 
-        // Catch up any moves / sync events that happened while socket was disconnected
+        // Catch up any moves / sync events that happened while socket was disconnected.
+        // Skip /api/health inside checkForAppUpdate because invalidating ['health'] already fetches it
+        // (and App.tsx reports the updated server version via reportServerVersion).
         if (isReconnect) {
           invalidateAllSyncQueries();
           void qc.invalidateQueries({ queryKey: ['health'] });
-          void checkForAppUpdate({ force: true, silent: true });
+          void checkForAppUpdate({ force: true, silent: true, skipHealth: true });
         }
 
         heartbeatTimer = setInterval(() => {
@@ -214,6 +233,19 @@ export function useRealtimeSync(enabled: boolean): void {
           return;
         }
 
+        // Browsers report HTTP 401 during the WS handshake as close code 1006.
+        // Re-check auth after repeated abnormal closes while online so an expired session stops retrying forever.
+        if (
+          event.code === 1006 &&
+          !event.wasClean &&
+          (typeof navigator === 'undefined' || navigator.onLine)
+        ) {
+          consecutiveAbnormalCloses += 1;
+          if (consecutiveAbnormalCloses === 2 || consecutiveAbnormalCloses % 5 === 0) {
+            void qc.invalidateQueries({ queryKey: AUTH_ME_KEY });
+          }
+        }
+
         scheduleReconnect();
       };
 
@@ -242,12 +274,8 @@ export function useRealtimeSync(enabled: boolean): void {
         sendAppPing(3_000);
       }
 
-      // Throttle query invalidation to at most once every 2s on wake events
-      const now = Date.now();
-      if (now - lastWakeInvalidateRef.current > 2_000) {
-        lastWakeInvalidateRef.current = now;
-        invalidateAllSyncQueries();
-      }
+      // Shared 2s throttle with socket.onopen avoids double refetch storms on wake+reconnect
+      invalidateAllSyncQueries();
     };
 
     connect();

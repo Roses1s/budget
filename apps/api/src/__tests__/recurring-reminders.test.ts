@@ -526,4 +526,81 @@ describe('Recurring payments, quick templates & reminder scheduler', () => {
     ).find((p) => p.id === purchaseId);
     expect(updatedPurchase?.categoryId).toBeNull();
   });
+
+  it('retries a reminder on the next tick when push delivery fails transiently', async () => {
+    const h = await createHarness();
+    cleanup = h.close;
+
+    await h.app.inject({
+      method: 'POST',
+      url: '/api/push/subscriptions',
+      headers: { cookie: h.vanyaCookie },
+      payload: VALID_VANYA_SUB,
+    });
+
+    await h.app.inject({
+      method: 'POST',
+      url: '/api/recurring',
+      headers: { cookie: h.vanyaCookie },
+      payload: {
+        title: 'Спортзал',
+        type: 'expense',
+        amount: 300_000,
+        accountId: h.personalAccountId,
+        categoryId: h.expenseCatId,
+        dayOfMonth: 15,
+        remindBeforeDays: 0,
+      },
+    });
+
+    let shouldFail = true;
+    let calls = 0;
+    const dayMs = Date.UTC(2026, 11, 15, 10, 0, 0);
+    const flakyEnv = loadEnv({
+      NODE_ENV: 'test',
+      DATABASE_PATH: ':memory:',
+      SESSION_TTL_DAYS: '30',
+      VAPID_PUBLIC_KEY:
+        'BEl62iUYgUivxIkv69yViEuiBIa-Ib9-SkvMeAtA3LFgDzkrxZJjSgSnfckjBJuBkr3qBUYIHBQFLXYp5Nksh8U',
+      VAPID_PRIVATE_KEY: 'test-private-key-value-for-unit-tests',
+      VAPID_SUBJECT: 'mailto:test@tanyavanya.ru',
+    });
+    const flakyPush = new PushService(
+      h.db,
+      flakyEnv,
+      new RealtimeHub(h.db, flakyEnv, () => dayMs),
+      {
+        now: () => dayMs,
+        transport: async () => {
+          calls += 1;
+          if (shouldFail) {
+            throw Object.assign(new Error('Push gateway 503'), { statusCode: 503 });
+          }
+        },
+      },
+    );
+
+    const firstTick = await runReminderTick({ db: h.db, push: flakyPush, now: () => dayMs });
+    expect(calls).toBe(1);
+    expect(firstTick.recurringRemindersSent).toBe(0);
+
+    // Gateway recovers -> next tick must deliver the reminder instead of dropping it
+    shouldFail = false;
+    const secondTick = await runReminderTick({
+      db: h.db,
+      push: flakyPush,
+      now: () => dayMs + 30 * 60_000,
+    });
+    expect(calls).toBe(2);
+    expect(secondTick.recurringRemindersSent).toBe(1);
+
+    // Third tick -> already delivered, no duplicate
+    const thirdTick = await runReminderTick({
+      db: h.db,
+      push: flakyPush,
+      now: () => dayMs + 60 * 60_000,
+    });
+    expect(calls).toBe(2);
+    expect(thirdTick.recurringRemindersSent).toBe(0);
+  });
 });
