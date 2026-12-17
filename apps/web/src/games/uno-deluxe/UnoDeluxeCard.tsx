@@ -1,5 +1,5 @@
 import { type UnoCard, type UnoCardColor, type UnoColor } from '@budget/shared';
-import { useId } from 'react';
+import { memo, useId } from 'react';
 
 export const DELUXE_COLORS: Record<
   UnoCardColor,
@@ -97,7 +97,7 @@ interface UnoDeluxeCardProps {
  * Прорисованная глянцевая SVG-карта «УНО Deluxe» (viewBox 100×148):
  * объёмный градиент, белая рамка, диагональный овал, верхний стеклянный блик и сочные символы.
  */
-export function UnoDeluxeCard({
+export const UnoDeluxeCard = memo(function UnoDeluxeCard({
   card,
   size = 'md',
   activeWildColor,
@@ -130,7 +130,7 @@ export function UnoDeluxeCard({
 
   return (
     <div
-      className={`no-select relative shrink-0 rounded-[14px] transition-all duration-200 ${dim.cls} ${ringClass} ${
+      className={`no-select relative shrink-0 rounded-[14px] transition-[filter,box-shadow] duration-200 ease-out ${dim.cls} ${ringClass} ${
         dimmed ? 'brightness-[0.58] saturate-[0.7]' : ''
       } ${className}`}
       style={{
@@ -358,7 +358,7 @@ export function UnoDeluxeCard({
       ) : null}
     </div>
   );
-}
+});
 
 interface UnoDeluxeCardBackProps {
   size?: DeluxeCardSize;
@@ -368,7 +368,7 @@ interface UnoDeluxeCardBackProps {
   className?: string;
 }
 
-export function UnoDeluxeCardBack({
+export const UnoDeluxeCardBack = memo(function UnoDeluxeCardBack({
   size = 'md',
   countLabel,
   penaltyBadge,
@@ -453,4 +453,4 @@ export function UnoDeluxeCardBack({
       ) : null}
     </div>
   );
-}
+});

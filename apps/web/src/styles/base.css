@@ -204,30 +204,96 @@
 
 @keyframes uno-fly-from-player {
   0% {
-    transform: translateY(110px) scale(0.92) rotate(-10deg);
-    opacity: 0.35;
+    transform: translate3d(-14px, 130px, 0) scale(0.88) rotate(-11deg);
+    opacity: 0.25;
   }
-  55% {
-    transform: translateY(-10px) scale(1.09) rotate(3deg);
+  58% {
+    transform: translate3d(2px, -8px, 0) scale(1.06) rotate(2.5deg);
     opacity: 1;
   }
   100% {
-    transform: translateY(0) scale(1) rotate(0deg);
+    transform: translate3d(0, 0, 0) scale(1) rotate(0deg);
     opacity: 1;
   }
 }
 
 @keyframes uno-fly-from-opponent {
   0% {
-    transform: translateY(-110px) scale(0.86) rotate(12deg);
-    opacity: 0.35;
+    transform: translate3d(-8px, -135px, 0) scale(0.8) rotate(13deg);
+    opacity: 0.25;
   }
   60% {
-    transform: translateY(8px) scale(1.07) rotate(-2deg);
+    transform: translate3d(0, 7px, 0) scale(1.05) rotate(-2deg);
     opacity: 1;
   }
   100% {
-    transform: translateY(0) scale(1) rotate(0deg);
+    transform: translate3d(0, 0, 0) scale(1) rotate(0deg);
+    opacity: 1;
+  }
+}
+
+@keyframes uno-draw-to-player {
+  0% {
+    transform: translate3d(0, 0, 0) scale(1) rotate(0deg);
+    opacity: 0.98;
+  }
+  45% {
+    transform: translate3d(18px, 78px, 0) scale(0.96) rotate(9deg);
+    opacity: 0.95;
+  }
+  100% {
+    transform: translate3d(32px, 175px, 0) scale(0.82) rotate(15deg);
+    opacity: 0;
+  }
+}
+
+@keyframes uno-draw-to-opponent {
+  0% {
+    transform: translate3d(0, 0, 0) scale(1) rotate(0deg);
+    opacity: 0.98;
+  }
+  45% {
+    transform: translate3d(12px, -74px, 0) scale(0.88) rotate(-9deg);
+    opacity: 0.95;
+  }
+  100% {
+    transform: translate3d(24px, -165px, 0) scale(0.62) rotate(-14deg);
+    opacity: 0;
+  }
+}
+
+@keyframes uno-deck-pulse {
+  0%,
+  100% {
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  50% {
+    transform: translate3d(0, -3px, 0) scale(1.065);
+  }
+}
+
+@keyframes uno-deck-ripple {
+  0% {
+    transform: scale(0.94);
+    opacity: 0.78;
+  }
+  100% {
+    transform: scale(1.38);
+    opacity: 0;
+  }
+}
+
+@keyframes uno-card-enter {
+  0% {
+    transform: translate3d(0, -28px, 0) scale(0.84);
+    opacity: 0;
+  }
+  65% {
+    transform: translate3d(0, -4px, 0) scale(1.05);
+    opacity: 1;
+  }
+  100% {
+    transform: translate3d(0, 0, 0) scale(1);
     opacity: 1;
   }
 }
@@ -311,15 +377,42 @@
 }
 
 .animate-uno-fly-player {
-  animation: uno-fly-from-player 340ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: uno-fly-from-player 420ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  will-change: transform, opacity;
 }
 
 .animate-uno-fly-opponent {
-  animation: uno-fly-from-opponent 380ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: uno-fly-from-opponent 450ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  will-change: transform, opacity;
+}
+
+.animate-uno-draw-player {
+  animation: uno-draw-to-player 380ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  will-change: transform, opacity;
+}
+
+.animate-uno-draw-opponent {
+  animation: uno-draw-to-opponent 400ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  will-change: transform, opacity;
+}
+
+.animate-uno-deck-pulse {
+  animation: uno-deck-pulse 1.35s cubic-bezier(0.45, 0, 0.55, 1) infinite;
+  will-change: transform;
+}
+
+.animate-uno-deck-ripple {
+  animation: uno-deck-ripple 1.5s cubic-bezier(0.16, 1, 0.3, 1) infinite;
+  will-change: transform, opacity;
+}
+
+.animate-uno-card-enter {
+  animation: uno-card-enter 380ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
 .animate-uno-flip-reveal {
-  animation: uno-flip-reveal 440ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: uno-flip-reveal 480ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  will-change: transform, opacity;
 }
 
 .animate-uno-table-shake {
@@ -327,19 +420,19 @@
 }
 
 .animate-uno-orbit-cw {
-  animation: uno-orbit-cw 14s linear infinite;
+  animation: uno-orbit-cw 16s linear infinite;
 }
 
 .animate-uno-orbit-ccw {
-  animation: uno-orbit-ccw 14s linear infinite;
+  animation: uno-orbit-ccw 16s linear infinite;
 }
 
 .animate-uno-bubble-pop {
-  animation: uno-bubble-pop 240ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: uno-bubble-pop 260ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
 .animate-uno-wheel-in {
-  animation: uno-wheel-in 240ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: uno-wheel-in 260ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -353,6 +446,11 @@
   .animate-wordle-shake,
   .animate-uno-fly-player,
   .animate-uno-fly-opponent,
+  .animate-uno-draw-player,
+  .animate-uno-draw-opponent,
+  .animate-uno-deck-pulse,
+  .animate-uno-deck-ripple,
+  .animate-uno-card-enter,
   .animate-uno-flip-reveal,
   .animate-uno-table-shake,
   .animate-uno-orbit-cw,
