@@ -1,6 +1,25 @@
 # История версий
 
-## `v1.25.0` (актуальный релиз) — Мини-игры, Волна 2А: живое общение и единый лоск (без миграций БД)
+## `v1.26.0` (актуальный релиз) — Мини-игры, Волна 2Б: апгрейд Викторины, Морского боя и 5 в ряд (миграция `0013`)
+
+- **Миграция и БД (`apps/api/drizzle/0013_quiz_custom_questions.sql`, `apps/api/drizzle/meta/_journal.json`, `apps/api/src/db/schema.ts`):**
+  - Добавлена таблица `quiz_custom_questions` (`id`, `author_id`, `category`, `prompt`, `options_json`, `created_at`) и индекс `idx_quiz_custom_questions_created` (всего 25 таблиц).
+- **Викторина (`packages/shared/src/games/{quiz,quiz-helpers}.ts`, `apps/api/src/routes/quiz.ts`, `apps/web/src/games/quiz/{hooks,QuizGame}.tsx`):**
+  - **Без повторов:** `GET /api/games/quiz/matches` возвращает `usedPrompts` из последних 30 незаброшенных матчей; `pickFreshQuizTemplates` отдаёт приоритет ещё не встречавшимся вопросам и автоматически начинает новый круг, когда все исчерпаны. В конструкторе показан счётчик свежих вопросов в выбранной теме.
+  - **Реванш в 1 тап:** добавлен идемпотентный `POST /api/games/quiz/matches/:id/rematch` (сохраняет `rematchMatchId` и **всегда сбрасывает `wager` в `null`**). Если партнёр уже создал реванш, кнопка «К реваншу» открывает его мгновенно; иначе открывает конструктор со свежими 5 вопросами и без желания на кону.
+  - **«Блиц: Кто из нас?»:** кнопка в шапке в 1 тап открывает конструктор в режиме `sync` с 5 свежими вопросами из категории `who` и заголовком «Блиц: Кто из нас?».
+  - **Банк «Наши вопросы»:** эндпоинты `GET/POST/DELETE /api/games/quiz/custom-questions` (лимит `100` шт., защита от дублей `409`, удаление только своих вопросов `403`). В конструкторе — вкладка **«Наши вопросы (N)»** с добавлением «+ В раунд» / удалением и кнопка закладки на каждой карточке вопроса.
+- **Морской бой (`packages/shared/src/games/battleship-engine.ts`, `apps/web/src/games/battleship/{BattleshipSetup,BattleshipBoard,BattleshipGame}.tsx`, `apps/web/src/styles/base.css`):**
+  - **3 пресета расстановки:** к «По краям» (`generateEdgeFleet`) добавлены **«Углы»** (`generateCornerFleet`) и **«Центр»** (`generateCenterFleet`) через общий helper `generatePreferredFleet` с гарантированной валидностью флота.
+  - **Скорость бота `1×` / `2×`:** кнопка в верхней панели активной партии против бота (`localStorage` `tv-battleship-bot-speed`; интервал `340 → 150 мс`).
+  - **Анимация попадания и потопления:** `.animate-hit-ring` на последнем попадании/потоплении и `.animate-ship-sink` на только что потопленных кораблях (отключаются при `prefers-reduced-motion: reduce`).
+  - **Единый `GameWagerPicker`:** блок выбора желания на кону переведён на общий компонент (`GameReactionBar` уже перенесён в `v1.25.0`).
+- **5 в ряд (`apps/web/src/games/gomoku/GomokuGame.tsx`):**
+  - **Масштаб `1×` / `1.5×` для `15×15`:** кнопка `1×`/`1.5×` (`localStorage` `tv-gomoku-zoom`) с плавной прокруткой (`scroll-smooth`, `overscroll-contain`).
+  - **3 темы доски:** «Классика», «Дерево» и AMOLED **«Ночь»** (`#000000`), с сохранением в `localStorage` (`tv-gomoku-theme`).
+- **Тесты (`battleship.test.ts`, `wave4-games.test.ts`, `games-lobby.test.ts`):** добавлены тесты на пресеты `generateCornerFleet`/`generateCenterFleet`, `pickFreshQuizTemplates` (приоритет свежих + цикл), CRUD «Наши вопросы» (дубль `409`, чужое удаление `403`), `usedPrompts` и идемпотентный реванш викторины со сбросом `wager: null`. Итого **172/172 Vitest**.
+
+## `v1.25.0` — Мини-игры, Волна 2А: живое общение и единый лоск (без миграций БД)
 
 - **Своя короткая фраза в реакциях во всех 4 играх (до 80 символов):**
   - В `packages/shared/src/games/{overview-constants,overview}.ts` добавлена константа `GAME_REACTION_MAX_LENGTH = 80` и расширена `gameReactionInputSchema` (`60 → 80`). `unoReactionSchema` и `sendReactionSchema` переведены с жёсткого `z.enum` на единую `gameReactionInputSchema`.

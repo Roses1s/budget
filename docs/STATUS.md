@@ -2,13 +2,13 @@
 
 ## Сейчас
 
-- **Статус:** стабильный релиз в продакшене (`v1.25.0`, `/api/health` → `{"status":"ok","version":"1.25.0","stage":"mvp"}`).
+- **Статус:** стабильный релиз в продакшене (`v1.26.0`, `/api/health` → `{"status":"ok","version":"1.26.0","stage":"mvp"}`).
 - **Актуальная рабочая ветка:** `arena/0e8131d0-budget` (в `main` ничего не вливается; автодеплой работает с любой ветки `arena/**`).
 - **Домен:** `https://tanyavanya.ru` (оба пользователя созданы, приложение проверено и работает на Samsung Galaxy A55 и iPhone 11; закрыто от поисковиков и ИИ-ботов через `robots.txt` + `X-Robots-Tag` + `404` на сканеры в Caddy).
 - **Последняя проверенная сборка:**
-  - Начальный JS-бандл: **154,68 КБ gzip** (`index` 59,48 + `react` 80,77 + `query` 14,43; `<= 200 КБ` лимит; `zod` полностью исключён из клиентского бандла), CSS: **11,06 КБ gzip** (+ ленивый `UnoDeluxeGame` CSS **1,03 КБ gzip**), Service Worker (`sw.js`): **6,16 КБ gzip** (precache 71 файл, 1574,05 KiB).
-  - Ленивые чанки: `AnalyticsPage` (Chart.js + мини-Wrapped) **65,16 КБ**, `UnoDeluxeGame` («УНО») **29,63 КБ**, `TogetherPage` (включая «Идеи для свиданий», свайпы и 47 пресетов) **23,12 КБ**, `BattleshipGame` **19,34 КБ**, `QuizGame` **14,13 КБ**, `BudgetPage` (Лимиты + Регулярные + Челленджи + Покупки) **13,26 КБ**, `MorePage` **7,78 КБ**, `ProfileSecurityPage` **7,64 КБ**, `GomokuGame` **6,20 КБ**, `GoalsPage` **5,95 КБ**, `GamesLobby` **5,83 КБ**, `FaqPage` **5,38 КБ**, `GamesStatsOverlay` **3,89 КБ**, `AccountsPage` **3,07 КБ**, `CategoriesPage` **2,60 КБ**, `GamesRouletteOverlay` **2,11 КБ**, `PartnerOnlineBadge` **1,55 КБ**, `CleanupBotMatchesButton` **1,22 КБ**, `GamesPage` **0,65 КБ** gzip.
-  - Автотесты и качество: **169/169 Vitest** (`@budget/shared` 41, `@budget/web` 45, `@budget/api` 83) + **12/12 Playwright E2E** (4 сценария × 3 профиля: `iphone-11` WebKit `414×896`, `android-a55` Chromium `412×915` + `360/390/414 px`, `desktop` Chromium `1280×720`) + **0 уязвимостей** в `pnpm audit --prod` + **0 `eslint-disable`** и **0 эмодзи** в UI.
+  - Начальный JS-бандл: **154,69 КБ gzip** (`index` 59,49 + `react` 80,77 + `query` 14,43; `<= 200 КБ` лимит; `zod` полностью исключён из клиентского бандла), CSS: **11,64 КБ gzip** (+ ленивый `UnoDeluxeGame` CSS **1,03 КБ gzip**), Service Worker (`sw.js`): **6,16 КБ gzip** (precache 73 файла, 1589,31 KiB).
+  - Ленивые чанки: `AnalyticsPage` (Chart.js + мини-Wrapped) **65,17 КБ**, `UnoDeluxeGame` («УНО») **29,44 КБ**, `TogetherPage` (включая «Идеи для свиданий», свайпы и 47 пресетов) **23,11 КБ**, `BattleshipGame` **19,71 КБ**, `QuizGame` **15,78 КБ**, `BudgetPage` (Лимиты + Регулярные + Челленджи + Покупки) **13,26 КБ**, `MorePage` **7,78 КБ**, `ProfileSecurityPage` **7,64 КБ**, `GomokuGame` **7,11 КБ**, `GoalsPage` **5,94 КБ**, `GamesLobby` **5,87 КБ**, `FaqPage` **5,38 КБ**, `GamesStatsOverlay` **3,90 КБ**, `AccountsPage` **3,07 КБ**, `CategoriesPage` **2,60 КБ**, `GamesRouletteOverlay` **2,10 КБ**, `GameSummaryModal` **1,57 КБ**, `PartnerOnlineBadge` **1,55 КБ**, `CleanupBotMatchesButton` **1,22 КБ**, `GamesPage` **0,64 КБ** gzip.
+  - Автотесты и качество: **172/172 Vitest** (`@budget/shared` 43, `@budget/web` 45, `@budget/api` 84) + **12/12 Playwright E2E** (4 сценария × 3 профиля: `iphone-11` WebKit `414×896`, `android-a55` Chromium `412×915` + `360/390/414 px`, `desktop` Chromium `1280×720`) + **0 уязвимостей** в `pnpm audit --prod` + **0 `eslint-disable`** и **0 эмодзи** в UI.
 
 ### Реализованные модули
 
@@ -27,7 +27,7 @@
 | «Мы вдвоём» — Волны 1–2 (Записка-плашка, Покупки с быстрыми чипами и авто-очисткой при записи в расходы, Даты, Вишлист с тайной бронью, Идеи + Рулетка, Купоны)                                                                                                                                  | Готово | `packages/shared/src/schemas/together.ts`, `apps/api/src/routes/together/`, `apps/web/src/pages/TogetherPage.tsx`, `apps/web/src/components/together/`                                                    |
 | Нативные Web Push уведомления + авто-напоминания (VAPID, 5 категорий, дневные напоминания по важным датам за 7 дней/в день события и по регулярным платежам за 1 день/в день оплаты, дедупликация)                                                                                               | Готово | `apps/api/src/push/{service,reminders}.ts`, `apps/api/src/routes/push.ts`, `apps/web/src/sw.ts`, `apps/web/src/components/PushSettingsCard.tsx`                                                           |
 
-### Миграции SQLite (Drizzle, 24 таблицы)
+### Миграции SQLite (Drizzle, 25 таблиц)
 
 - `apps/api/drizzle/0000_core.sql` — `users`, `sessions`, `accounts`, `categories`, `transactions`.
 - `apps/api/drizzle/0001_budgets_goals.sql` — `budgets`, `goals`, `goal_contributions`.
@@ -42,6 +42,7 @@
 - `apps/api/drizzle/0010_cleanup_removed_games.sql` — очистка исторических партий удалённых игр (`wordle`, классическое `uno`).
 - `apps/api/drizzle/0011_session_pin_attempts.sql` — колонка `sessions.pin_failed_attempts` (`DEFAULT 0`) для персистентного учёта неудачных попыток PIN.
 - `apps/api/drizzle/0012_indexes.sql` — удаление избыточного `idx_budgets_month` и добавление 9 индексов (`budgets.category_id`, `transactions.user_id`, `game_matches`, `planned_purchases.category_id`, `monthly_challenges.category_id`, `recurring_payments`).
+- `apps/api/drizzle/0013_quiz_custom_questions.sql` — таблица `quiz_custom_questions` и индекс `idx_quiz_custom_questions_created` для общего банка своих вопросов пары в «Викторине».
 
 ## Сервер и команды для владельца
 
