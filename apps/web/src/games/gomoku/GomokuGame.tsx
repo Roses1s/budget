@@ -32,7 +32,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { ConfirmDialog } from '../../components/ConfirmDialog';
 import { apiFetch } from '../../lib/api';
 import { triggerHaptic } from '../../lib/haptics';
-import { useRealtimeStore } from '../../store/realtime';
+import { useGamePolling } from '../shared/useGamePolling';
 import { GameReactionBar } from '../shared/GameReactionBar';
 import { GameSummaryModal } from '../shared/GameSummaryModal';
 import { GameWagerPicker } from '../shared/GameWagerPicker';
@@ -40,6 +40,9 @@ import { PartnerOnlineBadge } from '../shared/PartnerOnlineBadge';
 import { playGameSound, readGameSoundEnabled, saveGameSoundEnabled } from '../shared/sound';
 
 const GOMOKU_LIST_KEY = ['games', 'gomoku', 'matches'] as const;
+const hasActiveGomokuList = (data: GomokuListResponse) => data.activeMatches.length > 0;
+const isWaitingGomokuList = (data: GomokuListResponse) =>
+  data.activeMatches.some((m) => m.mode === 'pvp' && !m.isMyTurn);
 
 function applyGomokuMatchToCache(
   prev: GomokuListResponse | undefined,
@@ -69,7 +72,6 @@ const DIFFICULTY_LABELS: Record<GomokuDifficulty, string> = {
 
 export default function GomokuGame() {
   const qc = useQueryClient();
-  const wsStatus = useRealtimeStore((s) => s.status);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [botDifficulty, setBotDifficulty] = useState<GomokuDifficulty>('medium');
   const [boardSize, setBoardSize] = useState<GomokuBoardSize>(() =>
@@ -96,20 +98,17 @@ export default function GomokuGame() {
     });
   };
 
+  const listPolling = useGamePolling({
+    hasActive: hasActiveGomokuList,
+    isWaitingForPartner: isWaitingGomokuList,
+    connectedIntervalMs: 10_000,
+    disconnectedIntervalMs: 4_000,
+  });
   const listQuery = useQuery({
     queryKey: GOMOKU_LIST_KEY,
     queryFn: () => apiFetch<GomokuListResponse>('/api/games/gomoku/matches'),
     staleTime: 10_000,
-    refetchInterval: (query) => {
-      const data = query.state.data;
-      if (!data) return false;
-      const hasWaitingPvp = data.activeMatches.some((m) => m.mode === 'pvp' && !m.isMyTurn);
-      if (hasWaitingPvp || (data.activeMatches.length > 0 && wsStatus !== 'connected')) {
-        return 4_000;
-      }
-      return false;
-    },
-    refetchIntervalInBackground: false,
+    ...listPolling,
   });
 
   const activeMatches = useMemo(
@@ -169,6 +168,7 @@ export default function GomokuGame() {
       if (res.match.status === 'finished') {
         void qc.invalidateQueries({ queryKey: GOMOKU_LIST_KEY });
         void qc.invalidateQueries({ queryKey: ['games', 'overview'] });
+        void qc.invalidateQueries({ queryKey: ['analytics'] });
       }
       setPendingCell(null);
       setErrorText(null);
@@ -243,6 +243,7 @@ export default function GomokuGame() {
         applyGomokuMatchToCache(prev, res.match),
       );
       void qc.invalidateQueries({ queryKey: ['games', 'attention'] });
+      void qc.invalidateQueries({ queryKey: GOMOKU_LIST_KEY });
       setSummaryOpen(false);
       setSelectedId(res.match.id);
       setPendingCell(null);

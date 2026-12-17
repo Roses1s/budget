@@ -84,12 +84,20 @@ export function useUpdateProfileMutation() {
         method: 'PATCH',
         body: JSON.stringify(input),
       }),
-    onSuccess: ({ user }) => {
+    onSuccess: ({ user }, vars) => {
       queryClient.setQueryData<MeResponse | null>(AUTH_ME_KEY, (prev) =>
         prev ? { ...prev, user } : null,
       );
-      void queryClient.invalidateQueries({ queryKey: ['transactions'] });
-      void queryClient.invalidateQueries({ queryKey: ['overview'] });
+      if (vars.name !== undefined || vars.avatarColor !== undefined) {
+        void queryClient.invalidateQueries({ queryKey: ['transactions'] });
+        void queryClient.invalidateQueries({ queryKey: ['overview'] });
+        void queryClient.invalidateQueries({ queryKey: ['goals'] });
+        void queryClient.invalidateQueries({ queryKey: ['together'] });
+        void queryClient.invalidateQueries({ queryKey: ['games'] });
+        void queryClient.invalidateQueries({ queryKey: ['analytics'] });
+        void queryClient.invalidateQueries({ queryKey: ['purchases'] });
+        void queryClient.invalidateQueries({ queryKey: ['recurring'] });
+      }
     },
   });
 }

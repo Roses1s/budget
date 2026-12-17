@@ -34,7 +34,7 @@ import { ConfirmDialog } from '../../components/ConfirmDialog';
 import { useMeQuery } from '../../hooks/useAuth';
 import { apiFetch } from '../../lib/api';
 import { triggerHaptic } from '../../lib/haptics';
-import { useRealtimeStore } from '../../store/realtime';
+import { useGamePolling } from '../shared/useGamePolling';
 import { GameReactionBar } from '../shared/GameReactionBar';
 import { GameSummaryModal } from '../shared/GameSummaryModal';
 import { GameWagerPicker } from '../shared/GameWagerPicker';
@@ -42,6 +42,8 @@ import { PartnerOnlineBadge } from '../shared/PartnerOnlineBadge';
 import { playGameSound, readGameSoundEnabled, saveGameSoundEnabled } from '../shared/sound';
 
 const QUIZ_LIST_KEY = ['games', 'quiz', 'matches'] as const;
+const hasActiveQuizList = (data: QuizListResponse) => data.activeMatches.length > 0;
+const isWaitingQuizList = (data: QuizListResponse) => data.activeMatches.some((m) => !m.canSubmit);
 
 function applyQuizMatchToCache(
   prev: QuizListResponse | undefined,
@@ -99,7 +101,6 @@ export default function QuizGame() {
   const myId = me?.user.id ?? '';
   const myName = me?.user.name ?? 'Таня';
   const partnerName = me?.partner?.name ?? (myName === 'Таня' ? 'Ваня' : 'Таня');
-  const wsStatus = useRealtimeStore((s) => s.status);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [answersMap, setAnswersMap] = useState<Record<string, (number | null)[]>>({});
   const [errorText, setErrorText] = useState<string | null>(null);
@@ -127,20 +128,17 @@ export default function QuizGame() {
     });
   };
 
+  const listPolling = useGamePolling({
+    hasActive: hasActiveQuizList,
+    isWaitingForPartner: isWaitingQuizList,
+    connectedIntervalMs: 10_000,
+    disconnectedIntervalMs: 4_000,
+  });
   const listQuery = useQuery({
     queryKey: QUIZ_LIST_KEY,
     queryFn: () => apiFetch<QuizListResponse>('/api/games/quiz/matches'),
     staleTime: 10_000,
-    refetchInterval: (query) => {
-      const data = query.state.data;
-      if (!data) return false;
-      const hasWaitingPvp = data.activeMatches.some((m) => !m.canSubmit);
-      if (hasWaitingPvp || (data.activeMatches.length > 0 && wsStatus !== 'connected')) {
-        return 4_000;
-      }
-      return false;
-    },
-    refetchIntervalInBackground: false,
+    ...listPolling,
   });
 
   const activeMatches = useMemo(
@@ -199,6 +197,7 @@ export default function QuizGame() {
       void qc.invalidateQueries({ queryKey: ['games', 'attention'] });
       void qc.invalidateQueries({ queryKey: QUIZ_LIST_KEY });
       void qc.invalidateQueries({ queryKey: ['games', 'overview'] });
+      void qc.invalidateQueries({ queryKey: ['analytics'] });
       setErrorText(null);
       const won = (res.match.percent ?? 0) >= 60;
       playGameSound(won ? 'win' : 'lose', soundEnabled);

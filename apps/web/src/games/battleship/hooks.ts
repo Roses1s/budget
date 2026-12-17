@@ -8,50 +8,47 @@ import {
 } from '@budget/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { apiFetch } from '../../lib/api';
-import { useRealtimeStore } from '../../store/realtime';
+import { useGamePolling } from '../shared/useGamePolling';
+
+const hasActiveBattleshipList = (data: BattleshipListResponse) => data.activeMatches.length > 0;
+const isWaitingBattleshipList = (data: BattleshipListResponse) =>
+  data.activeMatches.some((m) => m.mode === 'pvp' && (!m.isMyTurn || m.status === 'setup'));
+
+const hasActiveBattleshipMatch = (data: { match: BattleshipMatchStateDto }) =>
+  data.match.status !== 'finished' && data.match.status !== 'abandoned';
+const isWaitingBattleshipMatch = (data: { match: BattleshipMatchStateDto }) =>
+  data.match.mode === 'pvp' &&
+  ((data.match.status === 'setup' && data.match.myBoard.ready) ||
+    (data.match.status === 'playing' && !data.match.isMyTurn));
 
 export function useBattleshipMatchesQuery() {
-  const wsStatus = useRealtimeStore((s) => s.status);
+  const polling = useGamePolling({
+    hasActive: hasActiveBattleshipList,
+    isWaitingForPartner: isWaitingBattleshipList,
+    connectedIntervalMs: 10_000,
+    disconnectedIntervalMs: 5_000,
+  });
   return useQuery({
     queryKey: ['games', 'battleship', 'matches'],
     queryFn: () => apiFetch<BattleshipListResponse>('/api/games/battleship/matches'),
-    refetchInterval: (query) => {
-      const data = query.state.data;
-      if (!data) return false;
-      const hasWaitingPvp = data.activeMatches.some(
-        (m) => m.mode === 'pvp' && (!m.isMyTurn || m.status === 'setup'),
-      );
-      if (hasWaitingPvp || (data.activeMatches.length > 0 && wsStatus !== 'connected')) {
-        return 5_000;
-      }
-      return false;
-    },
-    refetchIntervalInBackground: false,
+    ...polling,
   });
 }
 
 export function useBattleshipMatchQuery(matchId: string | null) {
-  const wsStatus = useRealtimeStore((s) => s.status);
+  const polling = useGamePolling({
+    hasActive: hasActiveBattleshipMatch,
+    isWaitingForPartner: isWaitingBattleshipMatch,
+    connectedIntervalMs: 8_000,
+    disconnectedIntervalMs: 3_500,
+  });
   return useQuery({
     queryKey: ['games', 'battleship', 'match', matchId],
     queryFn: () =>
       apiFetch<{ match: BattleshipMatchStateDto }>(`/api/games/battleship/matches/${matchId}`),
     select: (res) => res.match,
     enabled: Boolean(matchId),
-    refetchInterval: (query) => {
-      const match = query.state.data?.match;
-      if (!match) return false;
-      if (match.status === 'finished' || match.status === 'abandoned') return false;
-      const waitingForPartner =
-        match.mode === 'pvp' &&
-        ((match.status === 'setup' && match.myBoard.ready) ||
-          (match.status === 'playing' && !match.isMyTurn));
-      if (waitingForPartner || wsStatus !== 'connected') {
-        return 3_500;
-      }
-      return false;
-    },
-    refetchIntervalInBackground: false,
+    ...polling,
   });
 }
 
@@ -119,6 +116,10 @@ export function useFireShotMutation() {
       qc.setQueryData(['games', 'battleship', 'match', res.match.id], { match: res.match });
       void qc.invalidateQueries({ queryKey: ['games', 'battleship', 'matches'] });
       void qc.invalidateQueries({ queryKey: ['games', 'attention'] });
+      if (res.match.status === 'finished') {
+        void qc.invalidateQueries({ queryKey: ['games', 'overview'] });
+        void qc.invalidateQueries({ queryKey: ['analytics'] });
+      }
     },
     onError: (_err, vars) => {
       // Re-sync match state in case the shot succeeded server-side before a network timeout/drop
@@ -155,8 +156,9 @@ export function useRematchBattleshipMutation() {
           method: 'POST',
         },
       ),
-    onSuccess: (res) => {
+    onSuccess: (res, prevMatchId) => {
       qc.setQueryData(['games', 'battleship', 'match', res.match.id], res);
+      void qc.invalidateQueries({ queryKey: ['games', 'battleship', 'match', prevMatchId] });
       void qc.invalidateQueries({ queryKey: ['games', 'battleship', 'matches'] });
       void qc.invalidateQueries({ queryKey: ['games', 'attention'] });
     },
@@ -177,6 +179,10 @@ export function useSurrenderBattleshipMutation() {
       qc.setQueryData(['games', 'battleship', 'match', res.match.id], res);
       void qc.invalidateQueries({ queryKey: ['games', 'battleship', 'matches'] });
       void qc.invalidateQueries({ queryKey: ['games', 'attention'] });
+      if (res.match.status === 'finished') {
+        void qc.invalidateQueries({ queryKey: ['games', 'overview'] });
+        void qc.invalidateQueries({ queryKey: ['analytics'] });
+      }
     },
   });
 }

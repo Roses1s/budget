@@ -9,25 +9,49 @@ import {
 } from '@budget/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { apiFetch } from '../../lib/api';
+import { useGamePolling } from '../shared/useGamePolling';
 
 const API_BASE = '/api/games/uno-deluxe';
 const QK_MATCHES = ['games', 'uno-deluxe', 'matches'] as const;
 const qkMatch = (matchId: string) => ['games', 'uno-deluxe', 'match', matchId] as const;
 
+const hasActiveUnoList = (data: UnoListResponse) => data.activeMatches.length > 0;
+const isWaitingUnoList = (data: UnoListResponse) =>
+  data.activeMatches.some((m) => m.mode === 'pvp' && !m.isMyTurn);
+
+const hasActiveUnoMatch = (data: { match: UnoMatchStateDto }) =>
+  data.match.status !== 'finished' && data.match.status !== 'abandoned';
+const isWaitingUnoMatch = (data: { match: UnoMatchStateDto }) =>
+  data.match.mode === 'pvp' && (!data.match.isMyTurn || data.match.canCatchOpponentUno);
+
 export function useUnoDeluxeMatchesQuery() {
+  const polling = useGamePolling({
+    hasActive: hasActiveUnoList,
+    isWaitingForPartner: isWaitingUnoList,
+    connectedIntervalMs: 10_000,
+    disconnectedIntervalMs: 5_000,
+  });
   return useQuery({
     queryKey: QK_MATCHES,
     queryFn: () => apiFetch<UnoListResponse>(`${API_BASE}/matches`),
     staleTime: 10_000,
+    ...polling,
   });
 }
 
 export function useUnoDeluxeMatchQuery(matchId: string | null) {
+  const polling = useGamePolling({
+    hasActive: hasActiveUnoMatch,
+    isWaitingForPartner: isWaitingUnoMatch,
+    connectedIntervalMs: 8_000,
+    disconnectedIntervalMs: 3_500,
+  });
   return useQuery({
     queryKey: matchId ? qkMatch(matchId) : ['games', 'uno-deluxe', 'match', 'none'],
     queryFn: () => apiFetch<{ match: UnoMatchStateDto }>(`${API_BASE}/matches/${matchId}`),
     enabled: Boolean(matchId),
     staleTime: 4_000,
+    ...polling,
   });
 }
 
@@ -72,7 +96,10 @@ export function usePlayUnoDeluxeCardsMutation() {
       qc.setQueryData(qkMatch(res.match.id), { match: res.match });
       void qc.invalidateQueries({ queryKey: QK_MATCHES });
       void qc.invalidateQueries({ queryKey: ['games', 'attention'] });
-      void qc.invalidateQueries({ queryKey: ['games', 'overview'] });
+      if (res.match.status === 'finished') {
+        void qc.invalidateQueries({ queryKey: ['games', 'overview'] });
+        void qc.invalidateQueries({ queryKey: ['analytics'] });
+      }
     },
     onError: (_err, vars) => {
       void qc.invalidateQueries({ queryKey: qkMatch(vars.matchId) });
@@ -97,6 +124,10 @@ export function useDrawUnoDeluxeCardMutation() {
       qc.setQueryData(qkMatch(res.match.id), { match: res.match });
       void qc.invalidateQueries({ queryKey: QK_MATCHES });
       void qc.invalidateQueries({ queryKey: ['games', 'attention'] });
+      if (res.match.status === 'finished') {
+        void qc.invalidateQueries({ queryKey: ['games', 'overview'] });
+        void qc.invalidateQueries({ queryKey: ['analytics'] });
+      }
     },
     onError: (_err, matchId) => {
       void qc.invalidateQueries({ queryKey: qkMatch(matchId) });
@@ -119,6 +150,14 @@ export function usePassUnoDeluxeTurnMutation() {
       qc.setQueryData(qkMatch(res.match.id), { match: res.match });
       void qc.invalidateQueries({ queryKey: QK_MATCHES });
       void qc.invalidateQueries({ queryKey: ['games', 'attention'] });
+      if (res.match.status === 'finished') {
+        void qc.invalidateQueries({ queryKey: ['games', 'overview'] });
+        void qc.invalidateQueries({ queryKey: ['analytics'] });
+      }
+    },
+    onError: (_err, matchId) => {
+      void qc.invalidateQueries({ queryKey: qkMatch(matchId) });
+      void qc.invalidateQueries({ queryKey: QK_MATCHES });
     },
   });
 }
@@ -164,7 +203,10 @@ export function useSurrenderUnoDeluxeMutation() {
       qc.setQueryData(qkMatch(res.match.id), res);
       void qc.invalidateQueries({ queryKey: QK_MATCHES });
       void qc.invalidateQueries({ queryKey: ['games', 'attention'] });
-      void qc.invalidateQueries({ queryKey: ['games', 'overview'] });
+      if (res.match.status === 'finished') {
+        void qc.invalidateQueries({ queryKey: ['games', 'overview'] });
+        void qc.invalidateQueries({ queryKey: ['analytics'] });
+      }
     },
   });
 }
@@ -176,8 +218,9 @@ export function useRematchUnoDeluxeMutation() {
       apiFetch<{ match: UnoMatchStateDto }>(`${API_BASE}/matches/${matchId}/rematch`, {
         method: 'POST',
       }),
-    onSuccess: (res) => {
+    onSuccess: (res, prevMatchId) => {
       qc.setQueryData(qkMatch(res.match.id), res);
+      void qc.invalidateQueries({ queryKey: qkMatch(prevMatchId) });
       void qc.invalidateQueries({ queryKey: QK_MATCHES });
       void qc.invalidateQueries({ queryKey: ['games', 'attention'] });
     },
