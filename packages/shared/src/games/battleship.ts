@@ -1,7 +1,7 @@
 import { z } from 'zod';
+import { gameReactionInputSchema } from './overview.js';
 import {
   BATTLESHIP_MODES,
-  BATTLESHIP_QUICK_PHRASES,
   BATTLESHIP_RULE_SETS,
   BATTLESHIP_STATUSES,
   BOARD_SIZE,
@@ -66,9 +66,7 @@ export const createBattleshipMatchSchema = z.object({
 
 export const fireShotSchema = coordSchema;
 
-export const sendReactionSchema = z.object({
-  text: z.enum(BATTLESHIP_QUICK_PHRASES),
-});
+export const sendReactionSchema = gameReactionInputSchema;
 
 export interface ShotLogEntry {
   seq: number;

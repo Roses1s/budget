@@ -1,8 +1,8 @@
 import { z } from 'zod';
+import { gameReactionInputSchema } from './overview.js';
 import {
   UNO_COLORS,
   UNO_MODES,
-  UNO_QUICK_PHRASES,
   UNO_RULE_SETS,
   type UnoCard,
   type UnoColor,
@@ -48,9 +48,7 @@ export const unoCallSchema = z.object({
   action: z.enum(['declare', 'catch']),
 });
 
-export const unoReactionSchema = z.object({
-  text: z.enum(UNO_QUICK_PHRASES),
-});
+export const unoReactionSchema = gameReactionInputSchema;
 
 export interface UnoReaction {
   by: 'me' | 'opponent';

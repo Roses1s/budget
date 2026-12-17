@@ -458,4 +458,140 @@ describe('Games lobby v1.24.0: waiting list, nudge, unclaimed prizes & history/a
     expect(quizOnly.recent.map((r) => r.matchId)).toEqual(['m5', 'm4']);
     expect(quizOnly.totalFiltered).toBe(2);
   });
+
+  it('accepts custom reaction phrases up to 80 chars in UNO and Battleship and rejects longer ones', async () => {
+    const h = await setupLobbyHarness(false);
+    closers.push(h.close);
+    const vanya = await h.loginAs('vanya@tanyavanya.ru', 'Password123!');
+
+    // Create UNO PvP match
+    const unoRes = await h.app.inject({
+      method: 'POST',
+      url: '/api/games/uno-deluxe/matches',
+      headers: { cookie: vanya },
+      payload: { mode: 'pvp', rules: 'classic' },
+    });
+    expect(unoRes.statusCode).toBe(201);
+    const unoId = (unoRes.json() as { match: { id: string } }).match.id;
+
+    const custom80 = 'А'.repeat(80);
+    const unoOk = await h.app.inject({
+      method: 'POST',
+      url: `/api/games/uno-deluxe/matches/${unoId}/reaction`,
+      headers: { cookie: vanya },
+      payload: { text: `  ${custom80}  ` },
+    });
+    expect(unoOk.statusCode).toBe(200);
+
+    const unoTooLong = await h.app.inject({
+      method: 'POST',
+      url: `/api/games/uno-deluxe/matches/${unoId}/reaction`,
+      headers: { cookie: vanya },
+      payload: { text: 'А'.repeat(81) },
+    });
+    expect(unoTooLong.statusCode).toBe(400);
+
+    // Create Battleship PvP match
+    const bsRes = await h.app.inject({
+      method: 'POST',
+      url: '/api/games/battleship/matches',
+      headers: { cookie: vanya },
+      payload: { mode: 'pvp', rules: 'classic' },
+    });
+    expect(bsRes.statusCode).toBe(201);
+    const bsId = (bsRes.json() as { match: { id: string } }).match.id;
+
+    const bsOk = await h.app.inject({
+      method: 'POST',
+      url: `/api/games/battleship/matches/${bsId}/reaction`,
+      headers: { cookie: vanya },
+      payload: { text: 'Держись, сейчас прилетит в угол!' },
+    });
+    expect(bsOk.statusCode).toBe(200);
+
+    const bsTooLong = await h.app.inject({
+      method: 'POST',
+      url: `/api/games/battleship/matches/${bsId}/reaction`,
+      headers: { cookie: vanya },
+      payload: { text: 'Б'.repeat(81) },
+    });
+    expect(bsTooLong.statusCode).toBe(400);
+  });
+
+  it('cleans up only caller unfinished bot matches without touching PvP, finished, or partner bot matches', async () => {
+    const h = await setupLobbyHarness(false);
+    closers.push(h.close);
+    const vanya = await h.loginAs('vanya@tanyavanya.ru', 'Password123!');
+    const tanya = await h.loginAs('tanya@tanyavanya.ru', 'Password456!');
+
+    // Vanya: 2 unfinished bot matches + 1 finished bot match + 1 active PvP match
+    const b1 = await h.app.inject({
+      method: 'POST',
+      url: '/api/games/uno-deluxe/matches',
+      headers: { cookie: vanya },
+      payload: { mode: 'bot_easy', rules: 'classic' },
+    });
+    const b2 = await h.app.inject({
+      method: 'POST',
+      url: '/api/games/uno-deluxe/matches',
+      headers: { cookie: vanya },
+      payload: { mode: 'bot_hard', rules: 'stack' },
+    });
+    const bFin = await h.app.inject({
+      method: 'POST',
+      url: '/api/games/uno-deluxe/matches',
+      headers: { cookie: vanya },
+      payload: { mode: 'bot_easy', rules: 'classic' },
+    });
+    const bFinId = (bFin.json() as { match: { id: string } }).match.id;
+    h.db.update(gameMatches).set({ status: 'finished' }).where(eq(gameMatches.id, bFinId)).run();
+
+    const pvp = await h.app.inject({
+      method: 'POST',
+      url: '/api/games/uno-deluxe/matches',
+      headers: { cookie: vanya },
+      payload: { mode: 'pvp', rules: 'classic' },
+    });
+    const pvpId = (pvp.json() as { match: { id: string } }).match.id;
+
+    // Tanya: 1 unfinished bot match (must remain untouched)
+    const tanyaBot = await h.app.inject({
+      method: 'POST',
+      url: '/api/games/uno-deluxe/matches',
+      headers: { cookie: tanya },
+      payload: { mode: 'bot_easy', rules: 'classic' },
+    });
+    const tanyaBotId = (tanyaBot.json() as { match: { id: string } }).match.id;
+
+    const cleanupRes = await h.app.inject({
+      method: 'POST',
+      url: '/api/games/uno-deluxe/bot-matches/cleanup',
+      headers: { cookie: vanya },
+    });
+    expect(cleanupRes.statusCode).toBe(200);
+    expect(cleanupRes.json()).toEqual({ ok: true, removedCount: 2 });
+
+    const b1Id = (b1.json() as { match: { id: string } }).match.id;
+    const b2Id = (b2.json() as { match: { id: string } }).match.id;
+    const statuses = new Map(
+      h.db
+        .select({ id: gameMatches.id, status: gameMatches.status })
+        .from(gameMatches)
+        .all()
+        .map((r) => [r.id, r.status]),
+    );
+    expect(statuses.get(b1Id)).toBe('abandoned');
+    expect(statuses.get(b2Id)).toBe('abandoned');
+    expect(statuses.get(bFinId)).toBe('finished');
+    expect(statuses.get(pvpId)).toBe('playing');
+    expect(statuses.get(tanyaBotId)).toBe('playing');
+
+    // Second cleanup is a no-op
+    const again = await h.app.inject({
+      method: 'POST',
+      url: '/api/games/uno-deluxe/bot-matches/cleanup',
+      headers: { cookie: vanya },
+    });
+    expect(again.json()).toEqual({ ok: true, removedCount: 0 });
+  });
 });

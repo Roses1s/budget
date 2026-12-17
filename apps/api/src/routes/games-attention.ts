@@ -8,6 +8,7 @@
 import {
   GAMES_NUDGE_COOLDOWN_MS,
   gamesHistoryQuerySchema,
+  type GameBotCleanupResponse,
   type GameNudgeResponse,
   type GameOverviewPerGameDto,
   type GamesAttentionItem,
@@ -17,7 +18,7 @@ import {
   type GamesUnclaimedPrizeItem,
   type GamesWaitingItem,
 } from '@budget/shared';
-import { and, desc, eq, inArray, or } from 'drizzle-orm';
+import { and, desc, eq, inArray, ne, or } from 'drizzle-orm';
 import { type FastifyInstance } from 'fastify';
 import { gameMatches } from '../db/schema.js';
 import { currentMoscowDate } from '../lib/date.js';
@@ -431,4 +432,44 @@ export function registerGamesAttentionRoutes(app: FastifyInstance, deps: GameRou
     };
     return payload;
   });
+
+  app.post(
+    '/api/games/:slug/bot-matches/cleanup',
+    { preHandler: [requireAuth] },
+    async (request) => {
+      const params = request.params as { slug?: string };
+      const slug = params.slug ?? '';
+      if (!isKnownGameSlug(slug)) {
+        throw new HttpError(404, 'Игра не найдена');
+      }
+
+      const userId = request.currentUser.id;
+      const ts = now();
+
+      const info = db
+        .update(gameMatches)
+        .set({ status: 'abandoned', updatedAt: ts })
+        .where(
+          and(
+            eq(gameMatches.gameId, slug),
+            eq(gameMatches.player1Id, userId),
+            ne(gameMatches.mode, 'pvp'),
+            inArray(gameMatches.status, ['setup', 'playing']),
+          ),
+        )
+        .run();
+
+      const removedCount = Number(info.changes ?? 0);
+      if (removedCount > 0) {
+        hub?.broadcastSync({
+          entities: ['games'],
+          actorId: userId,
+          onlyUserId: userId,
+        });
+      }
+
+      const payload: GameBotCleanupResponse = { ok: true, removedCount };
+      return payload;
+    },
+  );
 }

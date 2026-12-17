@@ -15,6 +15,15 @@ interface TrackedSocket {
   connectedSeq: number;
   isAlive: boolean;
   visible: boolean;
+  matchKey: string | null;
+}
+
+const VALID_MATCH_KEY_RE = /^(battleship|gomoku|quiz|uno-deluxe):[a-zA-Z0-9_-]{1,64}$/;
+
+function sanitizeMatchKey(value: unknown): string | null | undefined {
+  if (value === null) return null;
+  if (typeof value === 'string' && VALID_MATCH_KEY_RE.test(value)) return value;
+  return undefined;
 }
 
 export interface RealtimeHubLimits {
@@ -214,13 +223,21 @@ export class RealtimeHub {
     });
   }
 
-  private isOtherUserOnline(userId: string): boolean {
+  private getPartnerPresence(userId: string): {
+    partnerOnline: boolean;
+    partnerMatchKey: string | null;
+  } {
+    let online = false;
+    let matchKey: string | null = null;
     for (const c of this.clients) {
       if (c.userId !== userId && c.ws.readyState === WebSocket.OPEN && c.visible) {
-        return true;
+        online = true;
+        if (c.matchKey) {
+          matchKey = c.matchKey;
+        }
       }
     }
-    return false;
+    return { partnerOnline: online, partnerMatchKey: matchKey };
   }
 
   private safeSendRaw(ws: WebSocket, serialized: string): void {
@@ -246,9 +263,11 @@ export class RealtimeHub {
 
   private broadcastPresence(): void {
     for (const client of this.clients) {
+      const presence = this.getPartnerPresence(client.userId);
       this.send(client.ws, {
         type: 'presence',
-        partnerOnline: this.isOtherUserOnline(client.userId),
+        partnerOnline: presence.partnerOnline,
+        partnerMatchKey: presence.partnerMatchKey,
       });
     }
   }
@@ -261,13 +280,16 @@ export class RealtimeHub {
       connectedSeq: this.nextSeq++,
       isAlive: true,
       visible: true,
+      matchKey: null,
     };
     this.clients.add(tracked);
 
+    const initialPresence = this.getPartnerPresence(userId);
     this.send(ws, {
       type: 'connected',
       userId,
-      partnerOnline: this.isOtherUserOnline(userId),
+      partnerOnline: initialPresence.partnerOnline,
+      partnerMatchKey: initialPresence.partnerMatchKey,
       serverTime: this.now(),
     });
     this.broadcastPresence();
@@ -286,6 +308,12 @@ export class RealtimeHub {
         } else if (parsed.type === 'visibility' && typeof parsed.visible === 'boolean') {
           if (tracked.visible !== parsed.visible) {
             tracked.visible = parsed.visible;
+            this.broadcastPresence();
+          }
+        } else if (parsed.type === 'view') {
+          const nextKey = sanitizeMatchKey((parsed as { matchKey?: unknown }).matchKey);
+          if (nextKey !== undefined && tracked.matchKey !== nextKey) {
+            tracked.matchKey = nextKey;
             this.broadcastPresence();
           }
         }

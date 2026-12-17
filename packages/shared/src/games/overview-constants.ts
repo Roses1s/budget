@@ -1,4 +1,5 @@
 export const GAMES_NUDGE_COOLDOWN_MS = 3 * 60 * 60 * 1000;
+export const GAME_REACTION_MAX_LENGTH = 80;
 
 export const GAME_ACHIEVEMENT_IDS = [
   'first_match',

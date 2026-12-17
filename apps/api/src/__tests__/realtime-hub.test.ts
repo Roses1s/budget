@@ -223,4 +223,53 @@ describe('RealtimeHub hardening', () => {
     await tanyaBackPromise;
     expect(hub.isUserActivelyViewing('u_tanya')).toBe(true);
   });
+
+  it('broadcasts partnerMatchKey when a client switches active table and clears it when hidden', async () => {
+    const { wsUrl, vanyaCookie, tanyaCookie } = await setupHub();
+
+    const vanya = await openWs(wsUrl, vanyaCookie);
+    cleanups.push(() => vanya.terminate());
+
+    const tanyaOnline = waitForMessage<'presence'>(
+      vanya,
+      (m) => m.type === 'presence' && m.partnerOnline === true,
+    );
+    const tanya = await openWs(wsUrl, tanyaCookie);
+    cleanups.push(() => tanya.terminate());
+    await tanyaOnline;
+
+    // Invalid match key is ignored, then valid key is broadcast
+    const atTable = waitForMessage<'presence'>(
+      vanya,
+      (m) => m.type === 'presence' && m.partnerMatchKey === 'uno-deluxe:match_42',
+    );
+    tanya.send(JSON.stringify({ type: 'view', matchKey: 'unknown:drop table' }));
+    tanya.send(JSON.stringify({ type: 'view', matchKey: 'uno-deluxe:match_42' }));
+    const atTableMsg = await atTable;
+    expect(atTableMsg.partnerOnline).toBe(true);
+    expect(atTableMsg.partnerMatchKey).toBe('uno-deluxe:match_42');
+
+    // Hiding tab clears partnerMatchKey alongside partnerOnline
+    const hidden = waitForMessage<'presence'>(
+      vanya,
+      (m) => m.type === 'presence' && m.partnerOnline === false && m.partnerMatchKey === null,
+    );
+    tanya.send(JSON.stringify({ type: 'visibility', visible: false }));
+    await hidden;
+
+    // Returning restores matchKey, and view: null clears it while staying online
+    const backAtTable = waitForMessage<'presence'>(
+      vanya,
+      (m) => m.type === 'presence' && m.partnerMatchKey === 'uno-deluxe:match_42',
+    );
+    tanya.send(JSON.stringify({ type: 'visibility', visible: true }));
+    await backAtTable;
+
+    const leftTable = waitForMessage<'presence'>(
+      vanya,
+      (m) => m.type === 'presence' && m.partnerOnline === true && m.partnerMatchKey === null,
+    );
+    tanya.send(JSON.stringify({ type: 'view', matchKey: null }));
+    await leftTable;
+  });
 });

@@ -4,7 +4,7 @@
  */
 import { z } from 'zod';
 import { type GameSlug } from './attention.js';
-import { type GameAchievementId } from './overview-constants.js';
+import { GAME_REACTION_MAX_LENGTH, type GameAchievementId } from './overview-constants.js';
 
 export * from './overview-constants.js';
 
@@ -16,7 +16,11 @@ export const gameWagerFieldSchema = z
   .default('');
 
 export const gameReactionInputSchema = z.object({
-  text: z.string().trim().min(1, 'Введите реакцию').max(60, 'До 60 символов'),
+  text: z
+    .string()
+    .trim()
+    .min(1, 'Введите реакцию')
+    .max(GAME_REACTION_MAX_LENGTH, `До ${GAME_REACTION_MAX_LENGTH} символов`),
 });
 
 export type GameReactionInput = z.infer<typeof gameReactionInputSchema>;
@@ -62,6 +66,11 @@ export interface GameNudgeResponse {
   reason?: 'quiet_hours' | 'push_disabled';
   lastNudgeAt: number | null;
   nextNudgeAt: number | null;
+}
+
+export interface GameBotCleanupResponse {
+  ok: true;
+  removedCount: number;
 }
 
 export interface GameHistoryItemDto {
