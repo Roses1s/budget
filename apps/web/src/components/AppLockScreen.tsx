@@ -6,13 +6,12 @@ import { type UserDto } from '@budget/shared';
 import { useQueryClient } from '@tanstack/react-query';
 import { Delete, Fingerprint, Loader2, Lock, LogOut } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { AUTH_ME_KEY, useLogoutMutation } from '../hooks/useAuth';
+import { clearSessionLocalState, useLogoutMutation } from '../hooks/useAuth';
 import { usePasskeyUnlockMutation, useVerifyPinMutation } from '../hooks/useSecurity';
 import { ApiError } from '../lib/api';
 import { triggerHaptic } from '../lib/haptics';
 import { isMobileBiometricSupported, WebAuthnCancelledError } from '../lib/webauthn';
 import { useAppLockStore } from '../store/appLock';
-import { usePreferencesStore } from '../store/preferences';
 
 interface AppLockScreenProps {
   user: UserDto;
@@ -43,10 +42,7 @@ export function AppLockScreen({ user, onUnlocked }: AppLockScreenProps) {
   const busy = verifyPinMut.isPending || biometricMut.isPending || logoutMut.isPending;
 
   const forceLogoutLocal = useCallback(() => {
-    useAppLockStore.getState().resetOnLogout();
-    usePreferencesStore.getState().setOverviewAccountId(null);
-    queryClient.clear();
-    queryClient.setQueryData(AUTH_ME_KEY, null);
+    clearSessionLocalState(queryClient);
   }, [queryClient]);
 
   const handleBiometricUnlock = useCallback(async () => {

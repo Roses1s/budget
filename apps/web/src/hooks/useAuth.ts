@@ -7,7 +7,7 @@ import {
   type UpdateProfileInput,
   type UserDto,
 } from '@budget/shared';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
 import { ApiError, apiFetch } from '../lib/api';
 import { shouldRetryQuery } from '../lib/queryRetry';
 import { useAppLockStore } from '../store/appLock';
@@ -15,6 +15,13 @@ import { usePreferencesStore } from '../store/preferences';
 
 export const AUTH_ME_KEY = ['auth', 'me'] as const;
 export const AUTH_SESSIONS_KEY = ['auth', 'sessions'] as const;
+
+export function clearSessionLocalState(queryClient: QueryClient): void {
+  useAppLockStore.getState().resetOnLogout();
+  usePreferencesStore.getState().setOverviewAccountId(null);
+  queryClient.clear();
+  queryClient.setQueryData(AUTH_ME_KEY, null);
+}
 
 export function useMeQuery() {
   return useQuery({
@@ -55,10 +62,7 @@ export function useLogoutMutation() {
   return useMutation({
     mutationFn: () => apiFetch<void>('/api/auth/logout', { method: 'POST' }),
     onSuccess: () => {
-      useAppLockStore.getState().resetOnLogout();
-      usePreferencesStore.getState().setOverviewAccountId(null);
-      queryClient.clear();
-      queryClient.setQueryData(AUTH_ME_KEY, null);
+      clearSessionLocalState(queryClient);
     },
   });
 }
@@ -68,10 +72,7 @@ export function useLogoutAllMutation() {
   return useMutation({
     mutationFn: () => apiFetch<void>('/api/auth/logout-all', { method: 'POST' }),
     onSuccess: () => {
-      useAppLockStore.getState().resetOnLogout();
-      usePreferencesStore.getState().setOverviewAccountId(null);
-      queryClient.clear();
-      queryClient.setQueryData(AUTH_ME_KEY, null);
+      clearSessionLocalState(queryClient);
     },
   });
 }

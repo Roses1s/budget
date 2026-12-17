@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
+import { isIosDevice } from '../lib/push';
 import {
   clearDeferredInstallPrompt,
   getDeferredInstallPrompt,
@@ -19,14 +20,9 @@ function detectStandalone(): boolean {
 }
 
 function detectIosSafari(): boolean {
-  if (typeof navigator === 'undefined') return false;
-  const ua = navigator.userAgent;
-  const isIos =
-    /iPad|iPhone|iPod/.test(ua) ||
-    (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
-  if (!isIos) return false;
-  const isOtherIosBrowser = /CriOS|FxiOS|EdgiOS|OPiOS/.test(ua);
-  return !isOtherIosBrowser;
+  if (!isIosDevice()) return false;
+  const ua = typeof navigator !== 'undefined' ? navigator.userAgent : '';
+  return !/CriOS|FxiOS|EdgiOS|OPiOS/.test(ua);
 }
 
 export function usePwaInstall() {

@@ -1,4 +1,9 @@
-import { getSharedAudioContext, readGameSoundEnabled, saveGameSoundEnabled } from '../shared/sound';
+import {
+  getSharedAudioContext,
+  playTone as playSharedTone,
+  readGameSoundEnabled,
+  saveGameSoundEnabled,
+} from '../shared/sound';
 
 export function readDeluxeSoundEnabled(): boolean {
   return readGameSoundEnabled();
@@ -80,20 +85,14 @@ export function playDeluxeSound(kind: DeluxeSoundKind, enabled: boolean): void {
       gainVal: number,
       type: OscillatorType = 'triangle',
     ) => {
-      const osc = ctx.createOscillator();
-      const gain = ctx.createGain();
-      osc.type = type;
-      osc.frequency.setValueAtTime(freq, start);
-      if (endFreq !== freq) {
-        osc.frequency.exponentialRampToValueAtTime(Math.max(40, endFreq), start + dur);
-      }
-      gain.gain.setValueAtTime(0.0001, start);
-      gain.gain.exponentialRampToValueAtTime(gainVal, start + 0.012);
-      gain.gain.exponentialRampToValueAtTime(0.0001, start + dur);
-      osc.connect(gain);
-      gain.connect(ctx.destination);
-      osc.start(start);
-      osc.stop(start + dur + 0.02);
+      playSharedTone(ctx, {
+        freq,
+        endFreq,
+        startTime: start,
+        duration: dur,
+        gainPeak: gainVal,
+        type,
+      });
     };
 
     if (kind === 'select') {
