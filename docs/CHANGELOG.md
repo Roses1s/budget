@@ -1,6 +1,24 @@
 # История версий
 
-## `v1.24.0` (актуальный релиз) — Мини-игры, Волна 1: живое лобби и мета-игра (без миграций БД)
+## `v1.25.0` (актуальный релиз) — Мини-игры, Волна 2А: живое общение и единый лоск (без миграций БД)
+
+- **Своя короткая фраза в реакциях во всех 4 играх (до 80 символов):**
+  - В `packages/shared/src/games/{overview-constants,overview}.ts` добавлена константа `GAME_REACTION_MAX_LENGTH = 80` и расширена `gameReactionInputSchema` (`60 → 80`). `unoReactionSchema` и `sendReactionSchema` переведены с жёсткого `z.enum` на единую `gameReactionInputSchema`.
+  - В `GameReactionBar` (используется в «5 в ряд», «Викторине» и теперь в «Морском бое») и в поповере быстрых фраз `UnoDeluxeGame` добавлена компактная строка ввода своей фразы (`maxLength={80}`, `text-base lg:text-xs` без автозума на iOS) с кнопкой отправки `Send`.
+- **Индикатор «Сейчас за этим столом» через `/api/ws`:**
+  - Расширен протокол `packages/shared/src/schemas/realtime.ts`: клиент шлёт `{ type: 'view', matchKey: string | null }`, сервер отдаёт `partnerMatchKey` в `connected` и `presence`.
+  - В `RealtimeHub` (`apps/api/src/realtime/hub.ts`) добавлена строгая валидация формата `gameId:matchId` (невалидные ключи игнорируются); при сворачивании вкладки (`visibility: false`) `partnerMatchKey` автоматически сбрасывается.
+  - В `useRealtimeSync` и `App.tsx` передаётся текущий открытый `activeMatchKey` (`/games/:slug?match=:id`); `PartnerOnlineBadge` («Морской бой», «5 в ряд», «Викторина») показывает акцентный бейдж **«… за этим столом»**, а в `UnoDeluxeGame` рядом с именем соперника появляется компактная метка **`за столом`** и пульсирующая золотая точка на аватаре.
+- **Умные live-тосты (`apps/web/src/hooks/useAppLiveToasts.ts`, `App.tsx`):**
+  - Переведён на отслеживание полного списка `pendingItems` (по ключу `gameId:matchId → updatedAt`). Тост о ходе партнёра подавляется только на `/games`, в лобби той же игры и внутри **конкретно этого** открытого матча — ход партнёра в другой партии теперь показывается поверх текущей игры (например, пока играете в УНО с ботом, придёт тост о ходе в «Морской бой»).
+- **Единые мелочи и визуал:**
+  - `FridgeNoteBanner` в `App.tsx` теперь скрывается во всех открытых партиях (`/games/:slug?match=...`), а не только в УНО.
+  - В `styles/base.css` добавлена лёгкая CSS-анимация `.animate-confetti-piece` (полностью скрывается при `prefers-reduced-motion: reduce`), а в `GameSummaryModal` и `BattleshipSummaryModal` — салют `VictoryConfetti` при победе и компактный бейдж личного счёта `HeadToHeadBadge` (**«Счёт: Вы X : Y Партнёр»** из кэша `['games', 'overview']`, только для PvP).
+  - Добавлены единые склонения (`apps/web/src/games/shared/format.ts`: `pluralizeRu`, `formatMovesCount`, `formatShotsCount`); исправлены несклоняемые `ходов` в `BattleshipGame` и `UnoDeluxeGame`. Проверены все диалоги и поповеры игр (`useHistoryDismiss` + `Escape`).
+  - Добавлен эндпоинт `POST /api/games/:slug/bot-matches/cleanup` (переводит в `abandoned` только незавершённые `setup`/`playing` партии с ботом текущего пользователя; PvP, завершённые и чужие бот-партии не затрагиваются) и переиспользуемая кнопка `CleanupBotMatchesButton` с подтверждением `ConfirmDialog` в лобби УНО, Морского боя и «5 в ряд» (в «5 в ряд» также очищается `?match=`, если была открыта удалённая партия с ботом).
+- **Тесты (`realtime-hub.test.ts`, `games-lobby.test.ts`, `format.test.ts`):** добавлены тесты на WS `view`/`partnerMatchKey` (валидация, скрытие вкладки, сброс), кастомные реакции до 80 символов и отклонение 81 символа в УНО и Морском бое, очистку бот-партий без затрагивания PvP/завершённых/чужих, русские склонения и `isGameTurnToastSuppressed`. Итого **169/169 Vitest**.
+
+## `v1.24.0` — Мини-игры, Волна 1: живое лобби и мета-игра (без миграций БД)
 
 - **API и типы (`packages/shared/src/games/{attention,overview,overview-constants}.ts`, `apps/api/src/services/games/lobby-stats.ts`, `apps/api/src/routes/games-attention.ts`, `apps/api/src/app.ts`):**
   - `GET /api/games/attention` дополнен: `wager` в `pendingItems`, список `waitingItems` (активные PvP-партии, где сейчас ход партнёра, с `lastNudgeAt` / `nextNudgeAt`) и список `unclaimedPrizes` (выигранные PvP-партии на желание с ещё незабранным купоном).
