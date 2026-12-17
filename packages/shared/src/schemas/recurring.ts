@@ -67,6 +67,8 @@ export const payRecurringPaymentSchema = z.object({
     .optional(),
   date: isoDateSchema.optional(),
   comment: z.string().trim().max(200).optional(),
+  /** Optional optimistic-lock guard against double-taps or stale UI across devices. */
+  expectedNextDueDate: isoDateSchema.optional(),
 });
 
 export type PayRecurringPaymentInput = z.infer<typeof payRecurringPaymentSchema>;

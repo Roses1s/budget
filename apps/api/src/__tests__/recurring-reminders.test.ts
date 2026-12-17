@@ -603,4 +603,197 @@ describe('Recurring payments, quick templates & reminder scheduler', () => {
     expect(calls).toBe(2);
     expect(thirdTick.recurringRemindersSent).toBe(0);
   });
+
+  it('guards archived account/category in PATCH & pay, rejects double-taps, and broadcasts challenges on shared pay', async () => {
+    const h = await createHarness();
+    cleanup = h.close;
+    const baseMs = Date.UTC(2026, 11, 15, 10, 0, 0);
+    h.setTime(baseMs);
+
+    const extraAcc = (
+      await h.app.inject({
+        method: 'POST',
+        url: '/api/accounts',
+        headers: { cookie: h.vanyaCookie },
+        payload: {
+          name: 'Временная карта',
+          type: 'card',
+          initialBalance: 500_000,
+          isPersonal: false,
+        },
+      })
+    ).json<{ account: { id: string } }>().account;
+
+    const extraCat = (
+      await h.app.inject({
+        method: 'POST',
+        url: '/api/categories',
+        headers: { cookie: h.vanyaCookie },
+        payload: { name: 'Подписки', type: 'expense', icon: 'Tag', color: '#6366f1' },
+      })
+    ).json<{ category: { id: string } }>().category;
+
+    const archivedCat = (
+      await h.app.inject({
+        method: 'POST',
+        url: '/api/categories',
+        headers: { cookie: h.vanyaCookie },
+        payload: { name: 'Архив', type: 'expense', icon: 'Tag', color: '#64748b' },
+      })
+    ).json<{ category: { id: string } }>().category;
+    await h.app.inject({
+      method: 'PATCH',
+      url: `/api/categories/${archivedCat.id}`,
+      headers: { cookie: h.vanyaCookie },
+      payload: { isArchived: true },
+    });
+
+    // POST with archived category -> 400
+    const badCreate = await h.app.inject({
+      method: 'POST',
+      url: '/api/recurring',
+      headers: { cookie: h.vanyaCookie },
+      payload: {
+        title: 'Нельзя',
+        type: 'expense',
+        amount: 10_000,
+        accountId: extraAcc.id,
+        categoryId: archivedCat.id,
+        dayOfMonth: 15,
+      },
+    });
+    expect(badCreate.statusCode).toBe(400);
+
+    // Create valid recurring payment on extraAcc + extraCat
+    const rec = (
+      await h.app.inject({
+        method: 'POST',
+        url: '/api/recurring',
+        headers: { cookie: h.vanyaCookie },
+        payload: {
+          title: 'Облако',
+          type: 'expense',
+          amount: 50_000,
+          accountId: extraAcc.id,
+          categoryId: extraCat.id,
+          dayOfMonth: 15,
+          nextDueDate: '2026-12-15',
+        },
+      })
+    ).json<{ item: { id: string; nextDueDate: string } }>().item;
+
+    // Archive the account & category AFTER creation
+    await h.app.inject({
+      method: 'PATCH',
+      url: `/api/accounts/${extraAcc.id}`,
+      headers: { cookie: h.vanyaCookie },
+      payload: { isArchived: true },
+    });
+    await h.app.inject({
+      method: 'PATCH',
+      url: `/api/categories/${extraCat.id}`,
+      headers: { cookie: h.vanyaCookie },
+      payload: { isArchived: true },
+    });
+
+    // Pausing & renaming while keeping archived account/category succeeds
+    const pauseRes = await h.app.inject({
+      method: 'PATCH',
+      url: `/api/recurring/${rec.id}`,
+      headers: { cookie: h.vanyaCookie },
+      payload: { title: 'Облако (пауза)', isActive: false },
+    });
+    expect(pauseRes.statusCode).toBe(200);
+
+    // Reactivating with archived account/category is blocked
+    const reactivateBlocked = await h.app.inject({
+      method: 'PATCH',
+      url: `/api/recurring/${rec.id}`,
+      headers: { cookie: h.vanyaCookie },
+      payload: { isActive: true },
+    });
+    expect(reactivateBlocked.statusCode).toBe(400);
+
+    // Switching to another archived category is blocked
+    const switchArchivedCat = await h.app.inject({
+      method: 'PATCH',
+      url: `/api/recurring/${rec.id}`,
+      headers: { cookie: h.vanyaCookie },
+      payload: { categoryId: archivedCat.id },
+    });
+    expect(switchArchivedCat.statusCode).toBe(400);
+
+    // Switch account to active shared, keep category archived -> /pay blocked with 400
+    await h.app.inject({
+      method: 'PATCH',
+      url: `/api/recurring/${rec.id}`,
+      headers: { cookie: h.vanyaCookie },
+      payload: { accountId: h.sharedAccountId },
+    });
+    const payArchivedCat = await h.app.inject({
+      method: 'POST',
+      url: `/api/recurring/${rec.id}/pay`,
+      headers: { cookie: h.vanyaCookie },
+      payload: {},
+    });
+    expect(payArchivedCat.statusCode).toBe(400);
+
+    // Switch category to active & reactivate -> succeeds
+    const fixRes = await h.app.inject({
+      method: 'PATCH',
+      url: `/api/recurring/${rec.id}`,
+      headers: { cookie: h.vanyaCookie },
+      payload: { categoryId: h.expenseCatId, isActive: true },
+    });
+    expect(fixRes.statusCode).toBe(200);
+
+    // Wrong expectedNextDueDate -> 409
+    const stalePay = await h.app.inject({
+      method: 'POST',
+      url: `/api/recurring/${rec.id}/pay`,
+      headers: { cookie: h.vanyaCookie },
+      payload: { expectedNextDueDate: '2026-11-15' },
+    });
+    expect(stalePay.statusCode).toBe(409);
+
+    const broadcastSpy = vi.spyOn(RealtimeHub.prototype, 'broadcastSync');
+    try {
+      // Valid first pay -> 200 and includes 'challenges' for shared account
+      const pay1 = await h.app.inject({
+        method: 'POST',
+        url: `/api/recurring/${rec.id}/pay`,
+        headers: { cookie: h.vanyaCookie },
+        payload: { expectedNextDueDate: '2026-12-15' },
+      });
+      expect(pay1.statusCode).toBe(200);
+      expect(broadcastSpy).toHaveBeenCalledWith(
+        expect.objectContaining({
+          entities: expect.arrayContaining(['recurring', 'transactions', 'challenges']),
+          onlyUserId: undefined,
+        }),
+      );
+
+      // Immediate double-tap (3s later) -> 409 even with empty body
+      h.setTime(baseMs + 3_000);
+      const doubleTap = await h.app.inject({
+        method: 'POST',
+        url: `/api/recurring/${rec.id}/pay`,
+        headers: { cookie: h.vanyaCookie },
+        payload: {},
+      });
+      expect(doubleTap.statusCode).toBe(409);
+
+      // After 10s window with updated expectedNextDueDate -> 200
+      h.setTime(baseMs + 11_000);
+      const pay2 = await h.app.inject({
+        method: 'POST',
+        url: `/api/recurring/${rec.id}/pay`,
+        headers: { cookie: h.vanyaCookie },
+        payload: { expectedNextDueDate: '2027-01-15' },
+      });
+      expect(pay2.statusCode).toBe(200);
+    } finally {
+      broadcastSpy.mockRestore();
+    }
+  });
 });
