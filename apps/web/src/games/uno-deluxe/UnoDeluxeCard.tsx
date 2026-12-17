@@ -94,7 +94,7 @@ interface UnoDeluxeCardProps {
 }
 
 /**
- * Прорисованная глянцевая SVG-карта «УНО Deluxe» (viewBox 100×148):
+ * Прорисованная глянцевая SVG-карта «УНО» (viewBox 100×148):
  * объёмный градиент, белая рамка, диагональный овал, верхний стеклянный блик и сочные символы.
  */
 export const UnoDeluxeCard = memo(function UnoDeluxeCard({

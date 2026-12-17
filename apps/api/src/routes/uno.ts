@@ -711,7 +711,7 @@ function executeBotTurns(
 }
 
 export interface UnoRouteVariantOptions {
-  gameId?: 'uno' | 'uno-deluxe';
+  gameId?: 'uno-deluxe';
   routePrefix?: string;
   gameTitle?: string;
   urlBase?: string;
@@ -726,11 +726,11 @@ export function registerUnoRoutes(
   const { db, env, hub, push } = deps;
   const now = deps.now ?? (() => Date.now());
   const requireAuth = createRequireAuth(db, env, now);
-  const gameId = variant.gameId ?? 'uno';
-  const routePrefix = variant.routePrefix ?? '/api/games/uno';
+  const gameId = variant.gameId ?? 'uno-deluxe';
+  const routePrefix = variant.routePrefix ?? '/api/games/uno-deluxe';
   const gameTitle = variant.gameTitle ?? 'УНО';
-  const urlBase = variant.urlBase ?? '/games/uno';
-  const previousTopLimit = variant.previousTopLimit ?? (gameId === 'uno-deluxe' ? 4 : 2);
+  const urlBase = variant.urlBase ?? '/games/uno-deluxe';
+  const previousTopLimit = variant.previousTopLimit ?? 4;
   const sanitizeForUser = (row: GameMatchRow, uid: string, map: Map<string, UserRow>) =>
     sanitizeUnoStateForUser(row, uid, map, previousTopLimit);
 

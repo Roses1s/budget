@@ -1,44 +1,28 @@
 import * as Switch from '@radix-ui/react-switch';
 import {
   BarChart3,
-  CheckCircle2,
+  Bell,
+  BellRing,
+  ChevronDown,
   ChevronRight,
   HelpCircle,
-  KeyRound,
-  LogOut,
-  Mail,
-  Monitor,
-  Pencil,
   RefreshCw,
-  Server,
-  ShieldAlert,
-  Smartphone,
+  ShieldCheck,
   Tag,
   Target,
   Vibrate,
   Wallet,
-  X,
 } from 'lucide-react';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { AdaptiveOverlay } from '../components/AdaptiveOverlay';
-import { ConfirmDialog } from '../components/ConfirmDialog';
 import { InstallPwaCard } from '../components/InstallPwaCard';
 import { PushSettingsCard } from '../components/PushSettingsCard';
-import { SecurityAccessCard } from '../components/SecurityAccessCard';
 import { ThemeSelector } from '../components/ThemeSelector';
-import {
-  useChangeEmailMutation,
-  useChangePasswordMutation,
-  useLogoutAllMutation,
-  useLogoutMutation,
-  useMeQuery,
-  useRevokeSessionMutation,
-  useSessionsQuery,
-  useUpdateProfileMutation,
-} from '../hooks/useAuth';
+import { useMeQuery, useSessionsQuery, useUpdateProfileMutation } from '../hooks/useAuth';
 import { useHealthQuery } from '../hooks/useHealth';
 import { useLayoutMode } from '../hooks/useLayoutMode';
+import { usePushStateQuery } from '../hooks/usePush';
 import { usePwaInstall } from '../hooks/usePwaInstall';
 import {
   applyAppUpdate,
@@ -47,240 +31,113 @@ import {
   useAppUpdateStore,
 } from '../lib/appUpdate';
 import { supportsHaptics, triggerHaptic } from '../lib/haptics';
-import { COLOR_PALETTE } from '../lib/icons';
+import {
+  getCurrentBrowserSubscription,
+  getNotificationPermission,
+  isIosDevice,
+  isWebPushSupported,
+} from '../lib/push';
 import { usePreferencesStore } from '../store/preferences';
 import { useRealtimeStore } from '../store/realtime';
 
-function parseDeviceLabel(ua: string): { label: string; isMobile: boolean } {
-  const raw = ua || '';
-  const isIphone = /iPhone/i.test(raw);
-  const isIpad = /iPad/i.test(raw);
-  const isAndroid = /Android/i.test(raw);
-  const isWindows = /Windows/i.test(raw);
-  const isMac = /Macintosh|Mac OS X/i.test(raw) && !isIphone && !isIpad;
-  const isLinux = /Linux/i.test(raw) && !isAndroid;
-
-  const os = isIphone
-    ? 'iPhone'
-    : isIpad
-      ? 'iPad'
-      : isAndroid
-        ? 'Android'
-        : isWindows
-          ? 'Windows'
-          : isMac
-            ? 'macOS'
-            : isLinux
-              ? 'Linux'
-              : 'Устройство';
-
-  const browser = /SamsungBrowser/i.test(raw)
-    ? 'Samsung Internet'
-    : /YaBrowser/i.test(raw)
-      ? 'Яндекс Браузер'
-      : /Edg\//i.test(raw)
-        ? 'Edge'
-        : /OPR\/|Opera/i.test(raw)
-          ? 'Opera'
-          : /Firefox|FxiOS/i.test(raw)
-            ? 'Firefox'
-            : /Chrome|CriOS/i.test(raw)
-              ? 'Chrome'
-              : /Safari/i.test(raw)
-                ? 'Safari'
-                : '';
-
-  return {
-    label: browser ? `${os} · ${browser}` : os,
-    isMobile: isIphone || isAndroid || /Mobile/i.test(raw),
-  };
-}
-
-function formatSessionTime(ts: number): string {
-  const date = new Date(ts);
-  const now = new Date();
-  const isSameDay =
-    date.getFullYear() === now.getFullYear() &&
-    date.getMonth() === now.getMonth() &&
-    date.getDate() === now.getDate();
-
-  const time = date.toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' });
-  if (isSameDay) return `сегодня, ${time}`;
-
-  const yesterday = new Date(now);
-  yesterday.setDate(now.getDate() - 1);
-  const isYesterday =
-    date.getFullYear() === yesterday.getFullYear() &&
-    date.getMonth() === yesterday.getMonth() &&
-    date.getDate() === yesterday.getDate();
-  if (isYesterday) return `вчера, ${time}`;
-
-  const dayMonth = date.toLocaleDateString('ru-RU', { day: 'numeric', month: 'short' });
-  return `${dayMonth}, ${time}`;
-}
+const MOBILE_FINANCE_TILES = [
+  { to: '/accounts', label: 'Счета', icon: Wallet, tint: 'bg-accent-soft text-accent' },
+  { to: '/categories', label: 'Категории', icon: Tag, tint: 'bg-warning-soft text-warning' },
+  { to: '/goals', label: 'Цели', icon: Target, tint: 'bg-income-soft text-income' },
+  { to: '/analytics', label: 'Аналитика', icon: BarChart3, tint: 'bg-surface-subtle text-text' },
+] as const;
 
 export function MorePage() {
   const mode = useLayoutMode();
   const { data: me } = useMeQuery();
   const health = useHealthQuery();
   const { isStandalone } = usePwaInstall();
+  const sessionsQuery = useSessionsQuery();
+  const pushQuery = usePushStateQuery(true);
 
   const hapticsEnabled = usePreferencesStore((s) => s.hapticsEnabled);
   const setHapticsEnabled = usePreferencesStore((s) => s.setHapticsEnabled);
+  const updateProfile = useUpdateProfileMutation();
   const realtimeStatus = useRealtimeStore((s) => s.status);
   const partnerOnline = useRealtimeStore((s) => s.partnerOnline);
   const hasVibration = supportsHaptics();
+
   const updateAvailable = useAppUpdateStore((s) => s.updateKey !== null);
   const isApplyingUpdate = useAppUpdateStore((s) => s.isApplying);
   const isCheckingUpdate = useAppUpdateStore((s) => s.isChecking);
   const [manualCheckHint, setManualCheckHint] = useState<string | null>(null);
+  const [pushSheetOpen, setPushSheetOpen] = useState(false);
+  const [techOpen, setTechOpen] = useState(false);
 
-  const updateProfile = useUpdateProfileMutation();
-  const changeEmail = useChangeEmailMutation();
-  const changePassword = useChangePasswordMutation();
-  const logoutMut = useLogoutMutation();
-  const logoutAllMut = useLogoutAllMutation();
-  const sessionsQuery = useSessionsQuery();
-  const revokeSession = useRevokeSessionMutation();
+  const [localPushEndpoint, setLocalPushEndpoint] = useState<string | null>(null);
+  const [pushPermission, setPushPermission] = useState<NotificationPermission | 'unsupported'>(() =>
+    getNotificationPermission(),
+  );
 
-  // Profile edit overlay
-  const [profileOpen, setProfileOpen] = useState(false);
-  const [nameInput, setNameInput] = useState('');
-  const [avatarColorInput, setAvatarColorInput] = useState('#2563eb');
-  const [profileError, setProfileError] = useState<string | null>(null);
+  const pushSupported = isWebPushSupported();
+  const iosNeedsHomeScreen = isIosDevice() && !isStandalone;
 
-  // Email change overlay
-  const [emailOpen, setEmailOpen] = useState(false);
-  const [newEmailInput, setNewEmailInput] = useState('');
-  const [emailPasswordInput, setEmailPasswordInput] = useState('');
-  const [emailError, setEmailError] = useState<string | null>(null);
-  const [emailSuccess, setEmailSuccess] = useState(false);
+  useEffect(() => {
+    if (!pushSupported) return;
+    let active = true;
+    void getCurrentBrowserSubscription().then((sub) => {
+      if (!active) return;
+      setLocalPushEndpoint(sub?.endpoint ?? null);
+      setPushPermission(getNotificationPermission());
+    });
+    return () => {
+      active = false;
+    };
+  }, [pushSupported, pushSheetOpen, pushQuery.data?.subscriptions.length]);
 
-  // Password change overlay
-  const [passwordOpen, setPasswordOpen] = useState(false);
-  const [currentPassword, setCurrentPassword] = useState('');
-  const [newPassword, setNewPassword] = useState('');
-  const [confirmPassword, setConfirmPassword] = useState('');
-  const [passwordError, setPasswordError] = useState<string | null>(null);
-  const [passwordSuccess, setPasswordSuccess] = useState(false);
+  const pushData = pushQuery.data;
+  const isThisDevicePushRegistered = Boolean(
+    localPushEndpoint && pushData?.subscriptions.some((s) => s.endpoint === localPushEndpoint),
+  );
+  const pushDeviceCount = pushData?.subscriptions.length ?? 0;
 
-  // Logout all confirm
-  const [logoutAllOpen, setLogoutAllOpen] = useState(false);
+  const pushBadge = (() => {
+    if (pushQuery.isLoading) return { label: '...', active: false };
+    if (!pushData?.configured) return { label: 'Не настроены', active: false };
+    if (iosNeedsHomeScreen) return { label: 'На экран «Домой»', active: false };
+    if (!pushSupported) return { label: 'Не подд.', active: false };
+    if (pushPermission === 'denied') return { label: 'Заблокированы', active: false };
+    if (isThisDevicePushRegistered) return { label: 'Включены', active: true };
+    if (pushDeviceCount > 0) return { label: `Другое устр. (${pushDeviceCount})`, active: false };
+    return { label: 'Выключены', active: false };
+  })();
 
-  const openProfileEdit = () => {
-    if (!me) return;
-    setNameInput(me.user.name);
-    setAvatarColorInput(me.user.avatarColor);
-    setProfileError(null);
-    setProfileOpen(true);
-  };
-
-  const handleSaveProfile = async (e: React.FormEvent) => {
-    e.preventDefault();
-    const trimmed = nameInput.trim();
-    if (!trimmed) {
-      setProfileError('Введите имя');
-      return;
-    }
-    setProfileError(null);
-    try {
-      await updateProfile.mutateAsync({ name: trimmed, avatarColor: avatarColorInput });
-      triggerHaptic(12);
-      setProfileOpen(false);
-    } catch (err) {
-      setProfileError(err instanceof Error ? err.message : 'Не удалось обновить профиль');
-    }
-  };
-
-  const openEmailOverlay = () => {
-    setNewEmailInput(me?.user.email ?? '');
-    setEmailPasswordInput('');
-    setEmailError(null);
-    setEmailSuccess(false);
-    setEmailOpen(true);
-  };
-
-  const handleSaveEmail = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setEmailError(null);
-    setEmailSuccess(false);
-
-    const trimmed = newEmailInput.trim();
-    if (!trimmed) {
-      setEmailError('Введите новую почту');
-      return;
-    }
-    if (!emailPasswordInput) {
-      setEmailError('Введите текущий пароль для подтверждения');
-      return;
-    }
-
-    try {
-      await changeEmail.mutateAsync({ newEmail: trimmed, currentPassword: emailPasswordInput });
-      triggerHaptic(12);
-      setEmailPasswordInput('');
-      setEmailSuccess(true);
-    } catch (err) {
-      setEmailError(err instanceof Error ? err.message : 'Не удалось изменить почту');
-    }
-  };
-
-  const openPasswordOverlay = () => {
-    setCurrentPassword('');
-    setNewPassword('');
-    setConfirmPassword('');
-    setPasswordError(null);
-    setPasswordSuccess(false);
-    setPasswordOpen(true);
-  };
-
-  const handleSavePassword = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setPasswordError(null);
-    setPasswordSuccess(false);
-
-    if (newPassword.length < 8) {
-      setPasswordError('Новый пароль должен содержать минимум 8 символов');
-      return;
-    }
-    if (newPassword !== confirmPassword) {
-      setPasswordError('Новые пароли не совпадают');
-      return;
-    }
-
-    try {
-      await changePassword.mutateAsync({ currentPassword, newPassword });
-      triggerHaptic(12);
-      setCurrentPassword('');
-      setNewPassword('');
-      setConfirmPassword('');
-      setPasswordSuccess(true);
-    } catch (err) {
-      setPasswordError(err instanceof Error ? err.message : 'Не удалось сменить пароль');
-    }
-  };
+  const securityBadges: string[] = [];
+  if (me?.user.passkeyCount) securityBadges.push('Биометрия');
+  if (me?.user.hasPin) securityBadges.push('PIN');
+  if (sessionsQuery.data) securityBadges.push(`${sessionsQuery.data.sessions.length} устр.`);
 
   return (
     <>
-      <div className="space-y-4">
-        {/* Profile card */}
+      <div className="space-y-3.5">
+        {/* Clickable Profile & Security entry card */}
         {me ? (
-          <section className="rounded-card border border-border bg-surface p-4">
-            <div className="flex items-center justify-between gap-3">
-              <div className="flex min-w-0 items-center gap-3">
-                <div
-                  className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full text-lg font-semibold text-white"
-                  style={{ backgroundColor: me.user.avatarColor }}
-                >
-                  {me.user.name.slice(0, 1).toUpperCase()}
-                </div>
-                <div className="min-w-0">
-                  <div className="truncate text-base font-semibold text-text">{me.user.name}</div>
-                  <div className="truncate text-xs text-text-muted">{me.user.email}</div>
+          <Link
+            to="/more/profile"
+            onClick={() => triggerHaptic(8)}
+            className="no-select group flex items-center justify-between gap-3 rounded-card border border-border bg-surface p-3.5 transition-colors hover:border-accent/50 active:bg-surface-subtle"
+          >
+            <div className="flex min-w-0 items-center gap-3">
+              <div
+                className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full text-lg font-semibold text-white"
+                style={{ backgroundColor: me.user.avatarColor }}
+              >
+                {me.user.name.slice(0, 1).toUpperCase()}
+              </div>
+              <div className="min-w-0">
+                <div className="flex items-center gap-2">
+                  <span className="truncate text-[15px] font-semibold text-text">
+                    {me.user.name}
+                  </span>
                   {me.partner ? (
-                    <div className="mt-0.5 flex items-center gap-1.5 truncate text-[11px] text-text-secondary">
+                    <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-surface-subtle px-2 py-0.5 text-[10px] font-medium text-text-secondary">
                       <span
-                        className={`inline-block h-1.5 w-1.5 shrink-0 rounded-full ${
+                        className={`h-1.5 w-1.5 rounded-full ${
                           partnerOnline
                             ? 'bg-income'
                             : realtimeStatus === 'connected'
@@ -288,291 +145,162 @@ export function MorePage() {
                               : 'bg-warning'
                         }`}
                       />
-                      <span className="truncate">
+                      <span>
                         {me.partner.name}
-                        {partnerOnline ? ' · в сети' : ''}
+                        {partnerOnline ? ' в сети' : ''}
                       </span>
-                    </div>
+                    </span>
                   ) : null}
                 </div>
+                <div className="truncate text-xs text-text-muted">{me.user.email}</div>
+                <div className="mt-1 flex items-center gap-1.5 text-[11px] font-medium text-text-secondary">
+                  <ShieldCheck className="h-3.5 w-3.5 shrink-0 text-accent" />
+                  <span className="truncate">
+                    {securityBadges.length > 0
+                      ? `Профиль · ${securityBadges.join(' · ')}`
+                      : 'Профиль и безопасность'}
+                  </span>
+                </div>
               </div>
-              <button
-                type="button"
-                onClick={() => {
-                  triggerHaptic(8);
-                  openProfileEdit();
-                }}
-                aria-label="Редактировать профиль"
-                className="no-select flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-border bg-bg text-text-secondary active:bg-surface-subtle"
-              >
-                <Pencil className="h-4 w-4" />
-              </button>
             </div>
-          </section>
+            <ChevronRight className="h-4 w-4 shrink-0 text-text-muted transition-transform group-hover:translate-x-0.5" />
+          </Link>
         ) : null}
 
-        {/* Mobile-only navigation links to Accounts / Categories / Goals / Analytics */}
+        {/* Mobile-only compact 2x2 finance navigation grid */}
         {mode === 'mobile' ? (
-          <section className="overflow-hidden rounded-card border border-border bg-surface">
-            {[
-              { to: '/accounts', label: 'Счета', icon: Wallet },
-              { to: '/categories', label: 'Категории', icon: Tag },
-              { to: '/goals', label: 'Цели (накопления)', icon: Target },
-              { to: '/analytics', label: 'Аналитика', icon: BarChart3 },
-            ].map((item, idx) => {
+          <section aria-label="Разделы финансов" className="grid grid-cols-2 gap-2.5">
+            {MOBILE_FINANCE_TILES.map((item) => {
               const Icon = item.icon;
               return (
                 <Link
                   key={item.to}
                   to={item.to}
                   onClick={() => triggerHaptic(8)}
-                  className={`no-select flex min-h-[52px] items-center justify-between px-4 active:bg-surface-subtle ${
-                    idx > 0 ? 'border-t border-border' : ''
-                  }`}
+                  className="no-select flex items-center gap-2.5 rounded-card border border-border bg-surface px-3.5 py-3 transition-colors active:bg-surface-subtle"
                 >
-                  <span className="flex items-center gap-3 text-sm font-medium text-text">
-                    <Icon className="h-4 w-4 text-accent" />
-                    {item.label}
+                  <span
+                    className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl ${item.tint}`}
+                  >
+                    <Icon className="h-4 w-4" />
                   </span>
-                  <ChevronRight className="h-4 w-4 text-text-muted" />
+                  <span className="truncate text-sm font-medium text-text">{item.label}</span>
                 </Link>
               );
             })}
           </section>
         ) : null}
 
-        {/* PWA Install card (Android button or iOS Safari guide; hidden in standalone) */}
+        {/* PWA installation banner (auto-hidden when already installed) */}
         <InstallPwaCard />
 
-        {/* Native Web Push notifications (VAPID) */}
-        <PushSettingsCard />
-
-        {/* Theme selector */}
-        <section className="rounded-card border border-border bg-surface p-4">
-          <h2 className="text-sm font-semibold text-text">Оформление</h2>
-          <p className="mt-0.5 text-xs text-text-muted">
-            Сохраняется в профиле и применяется без мигания при запуске.
-          </p>
-          <div className="mt-3">
+        {/* Unified compact Settings card */}
+        <section className="overflow-hidden rounded-card border border-border bg-surface">
+          {/* Theme */}
+          <div className="border-b border-border p-3.5">
+            <h2 className="mb-2.5 text-xs font-semibold uppercase tracking-wide text-text-muted">
+              Оформление
+            </h2>
             <ThemeSelector />
           </div>
-        </section>
 
-        {/* Haptics switch */}
-        <section className="rounded-card border border-border bg-surface p-4">
-          <div className="flex items-center justify-between gap-4">
-            <div className="flex min-w-0 items-center gap-3">
-              <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-surface-subtle text-text-secondary">
-                <Vibrate className="h-4 w-4" />
-              </div>
-              <div className="min-w-0">
-                <div className="text-sm font-medium text-text">Тактильный отклик</div>
-                <div className="text-xs text-text-muted">
-                  {hasVibration
-                    ? 'Короткая вибрация при ключевых действиях (Android)'
-                    : 'Не поддерживается этим браузером (например, iOS Safari)'}
+          {/* Haptics (hidden on iOS / devices without vibration) */}
+          {hasVibration ? (
+            <div className="flex min-h-[52px] items-center justify-between gap-3 border-b border-border px-3.5 py-2.5">
+              <div className="flex min-w-0 items-center gap-2.5">
+                <Vibrate className="h-4 w-4 shrink-0 text-text-secondary" />
+                <div className="min-w-0">
+                  <div className="text-sm font-medium text-text">Тактильный отклик</div>
+                  <div className="text-[11px] text-text-muted">Лёгкая вибрация при нажатиях</div>
                 </div>
               </div>
+              <Switch.Root
+                aria-label="Тактильный отклик"
+                checked={hapticsEnabled}
+                onCheckedChange={(checked) => {
+                  setHapticsEnabled(checked);
+                  if (checked) triggerHaptic(12);
+                  updateProfile.mutate({ hapticsEnabled: checked });
+                }}
+                className="no-select relative h-7 w-12 shrink-0 cursor-pointer rounded-full bg-border-strong transition-colors data-[state=checked]:bg-accent"
+              >
+                <Switch.Thumb className="block h-5 w-5 translate-x-1 rounded-full bg-white shadow transition-transform data-[state=checked]:translate-x-6" />
+              </Switch.Root>
             </div>
+          ) : null}
 
-            <Switch.Root
-              checked={hapticsEnabled && hasVibration}
-              disabled={!hasVibration}
-              onCheckedChange={(checked) => {
-                setHapticsEnabled(checked);
-                updateProfile.mutate({ hapticsEnabled: checked });
-                if (checked) triggerHaptic(12);
-              }}
-              aria-label="Тактильный отклик"
-              className="no-select relative h-7 w-12 shrink-0 rounded-full border border-border bg-surface-subtle transition-colors data-[state=checked]:border-accent data-[state=checked]:bg-accent disabled:opacity-40"
-            >
-              <Switch.Thumb className="block h-5 w-5 translate-x-1 rounded-full bg-white shadow transition-transform data-[state=checked]:translate-x-6" />
-            </Switch.Root>
-          </div>
-        </section>
-
-        {/* FAQ link (visible on both mobile and desktop) */}
-        <section className="overflow-hidden rounded-card border border-border bg-surface">
-          <Link
-            to="/faq"
-            onClick={() => triggerHaptic(8)}
-            className="no-select flex min-h-[52px] items-center justify-between px-4 active:bg-surface-subtle"
-          >
-            <span className="flex items-center gap-3 text-sm font-medium text-text">
-              <HelpCircle className="h-4 w-4 text-accent" />
-              FAQ — Частые вопросы
-            </span>
-            <ChevronRight className="h-4 w-4 text-text-muted" />
-          </Link>
-        </section>
-
-        {/* Security & Sessions */}
-        <section className="overflow-hidden rounded-card border border-border bg-surface">
+          {/* Push notifications row -> opens AdaptiveOverlay */}
           <button
             type="button"
             onClick={() => {
               triggerHaptic(8);
-              openEmailOverlay();
+              setPushSheetOpen(true);
             }}
-            className="no-select flex min-h-[52px] w-full items-center justify-between gap-2 border-b border-border px-4 text-left active:bg-surface-subtle"
+            className={`no-select flex min-h-[52px] w-full items-center justify-between gap-3 px-3.5 py-2.5 text-left active:bg-surface-subtle ${
+              mode === 'mobile' ? 'border-b border-border' : ''
+            }`}
           >
-            <span className="flex shrink-0 items-center gap-3 text-sm font-medium text-text">
-              <Mail className="h-4 w-4 text-text-secondary" />
-              Сменить почту
+            <span className="flex min-w-0 items-center gap-2.5">
+              {isThisDevicePushRegistered ? (
+                <BellRing className="h-4 w-4 shrink-0 text-accent" />
+              ) : (
+                <Bell className="h-4 w-4 shrink-0 text-text-secondary" />
+              )}
+              <span className="truncate text-sm font-medium text-text">Push-уведомления</span>
             </span>
-            <span className="flex min-w-0 items-center gap-1.5">
-              {me ? (
-                <span className="truncate text-xs text-text-muted">{me.user.email}</span>
-              ) : null}
-              <ChevronRight className="h-4 w-4 shrink-0 text-text-muted" />
-            </span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => {
-              triggerHaptic(8);
-              openPasswordOverlay();
-            }}
-            className="no-select flex min-h-[52px] w-full items-center justify-between border-b border-border px-4 text-left active:bg-surface-subtle"
-          >
-            <span className="flex items-center gap-3 text-sm font-medium text-text">
-              <KeyRound className="h-4 w-4 text-text-secondary" />
-              Сменить пароль
-            </span>
-            <ChevronRight className="h-4 w-4 text-text-muted" />
-          </button>
-
-          <button
-            type="button"
-            disabled={logoutMut.isPending}
-            onClick={() => {
-              triggerHaptic(10);
-              logoutMut.mutate();
-            }}
-            className="no-select flex min-h-[52px] w-full items-center justify-between border-b border-border px-4 text-left active:bg-surface-subtle"
-          >
-            <span className="flex items-center gap-3 text-sm font-medium text-text">
-              <LogOut className="h-4 w-4 text-text-secondary" />
-              {logoutMut.isPending ? 'Выход...' : 'Выйти на этом устройстве'}
-            </span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => {
-              triggerHaptic(10);
-              setLogoutAllOpen(true);
-            }}
-            className="no-select flex min-h-[52px] w-full items-center justify-between px-4 text-left active:bg-expense-soft"
-          >
-            <span className="flex items-center gap-3 text-sm font-medium text-expense">
-              <ShieldAlert className="h-4 w-4" />
-              Выйти со всех устройств
-            </span>
-          </button>
-        </section>
-
-        {/* Biometrics (Face ID / Fingerprint) & 4-digit PIN App Lock */}
-        {me?.user ? <SecurityAccessCard user={me.user} /> : null}
-
-        {/* Active devices / sessions */}
-        <section className="rounded-card border border-border bg-surface p-4">
-          <div className="flex items-center justify-between gap-2">
-            <h2 className="text-sm font-semibold text-text">Активные устройства</h2>
-            {sessionsQuery.data ? (
-              <span className="tabular-nums text-xs text-text-muted">
-                {sessionsQuery.data.sessions.length}
+            <span className="flex shrink-0 items-center gap-1.5">
+              <span
+                className={`rounded-full px-2 py-0.5 text-[11px] font-medium ${
+                  pushBadge.active
+                    ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                    : 'bg-surface-subtle text-text-muted'
+                }`}
+              >
+                {pushBadge.label}
               </span>
-            ) : null}
-          </div>
-          <p className="mt-0.5 text-xs text-text-muted">
-            Все браузеры и телефоны, где сейчас открыт ваш аккаунт.
-          </p>
+              <ChevronRight className="h-4 w-4 text-text-muted" />
+            </span>
+          </button>
 
-          <div className="mt-3 divide-y divide-border">
-            {sessionsQuery.isLoading ? (
-              <div className="py-2 text-xs text-text-muted">Загрузка устройств...</div>
-            ) : sessionsQuery.data && sessionsQuery.data.sessions.length > 0 ? (
-              sessionsQuery.data.sessions.map((session) => {
-                const { label, isMobile } = parseDeviceLabel(session.userAgent);
-                const DeviceIcon = isMobile ? Smartphone : Monitor;
-                return (
-                  <div
-                    key={session.id}
-                    className="flex items-center justify-between gap-3 py-2.5 first:pt-0 last:pb-0"
-                  >
-                    <div className="flex min-w-0 items-center gap-3">
-                      <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-surface-subtle text-text-secondary">
-                        <DeviceIcon className="h-4 w-4" />
-                      </span>
-                      <div className="min-w-0">
-                        <div className="flex items-center gap-1.5">
-                          <span className="truncate text-sm font-medium text-text">{label}</span>
-                          {session.isCurrent ? (
-                            <span className="shrink-0 rounded-full bg-income-soft px-2 py-0.5 text-[10px] font-semibold text-income">
-                              Это устройство
-                            </span>
-                          ) : null}
-                        </div>
-                        <div className="truncate text-xs text-text-muted">
-                          Активность: {formatSessionTime(session.lastSeenAt)}
-                        </div>
-                      </div>
-                    </div>
-
-                    {!session.isCurrent ? (
-                      <button
-                        type="button"
-                        disabled={revokeSession.isPending}
-                        onClick={() => {
-                          triggerHaptic(8);
-                          revokeSession.mutate(session.id);
-                        }}
-                        aria-label={`Завершить сессию ${label}`}
-                        className="no-select inline-flex min-h-[34px] shrink-0 items-center gap-1 rounded-lg border border-border px-2.5 text-xs font-medium text-expense active:bg-expense-soft disabled:opacity-45"
-                      >
-                        <X className="h-3.5 w-3.5" />
-                        <span>Выйти</span>
-                      </button>
-                    ) : null}
-                  </div>
-                );
-              })
-            ) : (
-              <div className="py-2 text-xs text-text-muted">Нет активных сессий.</div>
-            )}
-          </div>
+          {/* FAQ link (on desktop FAQ is already in sidebar) */}
+          {mode === 'mobile' ? (
+            <Link
+              to="/faq"
+              onClick={() => triggerHaptic(8)}
+              className="no-select flex min-h-[52px] items-center justify-between gap-3 px-3.5 py-2.5 active:bg-surface-subtle"
+            >
+              <span className="flex items-center gap-2.5">
+                <HelpCircle className="h-4 w-4 shrink-0 text-text-secondary" />
+                <span className="text-sm font-medium text-text">Частые вопросы (FAQ)</span>
+              </span>
+              <ChevronRight className="h-4 w-4 text-text-muted" />
+            </Link>
+          ) : null}
         </section>
 
-        {/* System / API diagnostics */}
-        <section className="rounded-card border border-border bg-surface p-4">
-          <div className="flex items-center gap-2 text-sm font-semibold text-text">
-            <Server className="h-4 w-4 text-text-secondary" />
-            <span>Статус системы</span>
-          </div>
-          <dl className="mt-3 grid grid-cols-2 gap-x-4 gap-y-2 text-xs">
-            <dt className="text-text-muted">API (/api/health)</dt>
-            <dd className="text-right font-medium text-text">
-              {health.isSuccess
-                ? `OK · v${health.data.version}`
-                : health.isError
-                  ? 'Недоступен'
-                  : 'Проверка...'}
-            </dd>
-            <dt className="text-text-muted">Режим запуска</dt>
-            <dd className="text-right font-medium text-text">
-              {isStandalone ? 'Установленная PWA' : 'Браузер'}
-            </dd>
-            <dt className="text-text-muted">Интерфейс</dt>
-            <dd className="text-right font-medium text-text">
-              {mode === 'mobile' ? 'Мобильный' : mode === 'tablet' ? 'Планшет' : 'Десктоп'}
-            </dd>
-            <dt className="text-text-muted">Версия приложения</dt>
-            <dd className="text-right font-medium text-text">v{CLIENT_APP_VERSION}</dd>
-          </dl>
+        {/* Compact system & update footer */}
+        <section className="rounded-card border border-border bg-surface px-3.5 py-2.5">
+          <div className="flex items-center justify-between gap-2">
+            <button
+              type="button"
+              onClick={() => setTechOpen((v) => !v)}
+              aria-expanded={techOpen}
+              className="no-select flex min-w-0 items-center gap-1.5 text-left text-xs text-text-muted hover:text-text"
+            >
+              <span
+                className={`h-2 w-2 shrink-0 rounded-full ${
+                  health.isSuccess ? 'bg-income' : health.isError ? 'bg-expense' : 'bg-warning'
+                }`}
+              />
+              <span className="truncate font-medium">
+                v{CLIENT_APP_VERSION} ·{' '}
+                {health.isSuccess ? 'API OK' : health.isError ? 'Нет связи' : 'Проверка…'}
+              </span>
+              <ChevronDown
+                className={`h-3.5 w-3.5 shrink-0 transition-transform ${techOpen ? 'rotate-180' : ''}`}
+              />
+            </button>
 
-          <div className="mt-3 border-t border-border pt-3">
             {updateAvailable ? (
               <button
                 type="button"
@@ -581,10 +309,10 @@ export function MorePage() {
                   triggerHaptic(10);
                   void applyAppUpdate();
                 }}
-                className="no-select flex min-h-[40px] w-full items-center justify-center gap-2 rounded-xl bg-accent px-3.5 text-xs font-semibold text-accent-fg active:scale-[0.98] disabled:opacity-60"
+                className="no-select inline-flex min-h-[34px] shrink-0 items-center gap-1.5 rounded-lg bg-accent px-3 text-xs font-semibold text-accent-fg active:scale-[0.98] disabled:opacity-60"
               >
                 <RefreshCw className={`h-3.5 w-3.5 ${isApplyingUpdate ? 'animate-spin' : ''}`} />
-                <span>{isApplyingUpdate ? 'Обновляем…' : 'Обновить приложение'}</span>
+                <span>{isApplyingUpdate ? 'Обновляем…' : 'Обновить'}</span>
               </button>
             ) : (
               <button
@@ -595,258 +323,56 @@ export function MorePage() {
                   setManualCheckHint(null);
                   void checkForAppUpdate({ force: true }).then((result) => {
                     if (result === 'up-to-date') {
-                      setManualCheckHint('У вас актуальная версия');
+                      setManualCheckHint('Актуально');
                       setTimeout(() => setManualCheckHint(null), 4000);
                     } else if (result === 'error') {
-                      setManualCheckHint('Не удалось проверить обновления');
+                      setManualCheckHint('Ошибка');
                       setTimeout(() => setManualCheckHint(null), 4000);
                     }
                   });
                 }}
-                className="no-select flex min-h-[40px] w-full items-center justify-center gap-2 rounded-xl border border-border bg-bg px-3.5 text-xs font-medium text-text-secondary hover:text-text active:scale-[0.98] disabled:opacity-60"
+                className="no-select inline-flex min-h-[34px] shrink-0 items-center gap-1.5 rounded-lg border border-border bg-bg px-2.5 text-xs font-medium text-text-secondary hover:text-text active:scale-[0.98] disabled:opacity-60"
               >
-                <RefreshCw className={`h-3.5 w-3.5 ${isCheckingUpdate ? 'animate-spin' : ''}`} />
-                <span>
-                  {isCheckingUpdate ? 'Проверяем…' : (manualCheckHint ?? 'Проверить обновления')}
-                </span>
+                <RefreshCw className={`h-3 w-3 ${isCheckingUpdate ? 'animate-spin' : ''}`} />
+                <span>{isCheckingUpdate ? 'Проверка…' : (manualCheckHint ?? 'Обновления')}</span>
               </button>
             )}
           </div>
+
+          {techOpen ? (
+            <dl className="mt-2.5 grid grid-cols-2 gap-x-4 gap-y-1.5 border-t border-border pt-2.5 text-[11px]">
+              <dt className="text-text-muted">Сервер API</dt>
+              <dd className="text-right font-medium text-text">
+                {health.isSuccess ? `v${health.data.version}` : health.isError ? 'Недоступен' : '—'}
+              </dd>
+              <dt className="text-text-muted">Синхронизация</dt>
+              <dd className="text-right font-medium text-text">
+                {realtimeStatus === 'connected'
+                  ? 'WebSocket онлайн'
+                  : realtimeStatus === 'connecting'
+                    ? 'Подключение…'
+                    : 'Оффлайн'}
+              </dd>
+              <dt className="text-text-muted">Режим запуска</dt>
+              <dd className="text-right font-medium text-text">
+                {isStandalone ? 'Установленная PWA' : 'Браузер'}
+              </dd>
+            </dl>
+          ) : null}
         </section>
       </div>
 
-      {/* Edit profile overlay */}
+      {/* Push notifications sheet */}
       <AdaptiveOverlay
-        open={profileOpen}
-        onOpenChange={setProfileOpen}
-        title="Редактировать профиль"
-        footer={
-          <button
-            type="submit"
-            form="profile-edit-form"
-            disabled={updateProfile.isPending || !nameInput.trim()}
-            className="no-select flex min-h-[48px] w-full items-center justify-center rounded-xl bg-accent px-4 text-[15px] font-medium text-accent-fg active:opacity-90 disabled:opacity-45"
-          >
-            {updateProfile.isPending ? 'Сохранение...' : 'Сохранить'}
-          </button>
-        }
+        open={pushSheetOpen}
+        onOpenChange={setPushSheetOpen}
+        title="Push-уведомления"
+        description="События партнёра и мягкие напоминания на экране блокировки"
       >
-        <form
-          id="profile-edit-form"
-          onSubmit={(e) => void handleSaveProfile(e)}
-          className="space-y-4"
-        >
-          <div>
-            <label htmlFor="prof-name" className="block text-xs font-medium text-text-secondary">
-              Имя
-            </label>
-            <input
-              id="prof-name"
-              type="text"
-              maxLength={40}
-              value={nameInput}
-              onChange={(e) => setNameInput(e.target.value)}
-              className="mt-1.5 w-full rounded-xl border border-border bg-bg px-3.5 py-2.5 text-text outline-none focus:border-accent"
-            />
-          </div>
-
-          <div>
-            <span className="block text-xs font-medium text-text-secondary">Цвет аватара</span>
-            <div className="mt-2 flex flex-wrap gap-2">
-              {COLOR_PALETTE.map((c) => {
-                const active = avatarColorInput.toLowerCase() === c.toLowerCase();
-                return (
-                  <button
-                    key={c}
-                    type="button"
-                    aria-label={`Цвет ${c}`}
-                    onClick={() => {
-                      triggerHaptic(6);
-                      setAvatarColorInput(c);
-                    }}
-                    className={`no-select h-9 w-9 rounded-full transition-transform ${
-                      active ? 'scale-110 ring-2 ring-text ring-offset-2 ring-offset-surface' : ''
-                    }`}
-                    style={{ backgroundColor: c }}
-                  />
-                );
-              })}
-            </div>
-          </div>
-
-          {profileError ? (
-            <div className="rounded-xl bg-expense-soft p-3 text-xs font-medium text-expense">
-              {profileError}
-            </div>
-          ) : null}
-        </form>
+        <PushSettingsCard embedded />
       </AdaptiveOverlay>
-
-      {/* Change email overlay */}
-      <AdaptiveOverlay
-        open={emailOpen}
-        onOpenChange={setEmailOpen}
-        title="Смена почты"
-        description="Новая почта сразу начнёт использоваться для входа; остальные устройства будут разлогинены"
-        footer={
-          <button
-            type="submit"
-            form="email-change-form"
-            disabled={changeEmail.isPending || !newEmailInput.trim() || !emailPasswordInput}
-            className="no-select flex min-h-[48px] w-full items-center justify-center rounded-xl bg-accent px-4 text-[15px] font-medium text-accent-fg active:opacity-90 disabled:opacity-45"
-          >
-            {changeEmail.isPending ? 'Сохранение...' : 'Сохранить почту'}
-          </button>
-        }
-      >
-        <form
-          id="email-change-form"
-          onSubmit={(e) => void handleSaveEmail(e)}
-          className="space-y-4"
-        >
-          <div>
-            <label htmlFor="email-new" className="block text-xs font-medium text-text-secondary">
-              Новая почта (Email)
-            </label>
-            <input
-              id="email-new"
-              type="email"
-              inputMode="email"
-              autoComplete="email"
-              autoCapitalize="none"
-              autoCorrect="off"
-              spellCheck={false}
-              value={newEmailInput}
-              onChange={(e) => setNewEmailInput(e.target.value)}
-              className="mt-1.5 w-full rounded-xl border border-border bg-bg px-3.5 py-2.5 text-text outline-none focus:border-accent"
-            />
-          </div>
-
-          <div>
-            <label
-              htmlFor="email-password"
-              className="block text-xs font-medium text-text-secondary"
-            >
-              Текущий пароль
-            </label>
-            <input
-              id="email-password"
-              type="password"
-              autoComplete="current-password"
-              value={emailPasswordInput}
-              onChange={(e) => setEmailPasswordInput(e.target.value)}
-              className="mt-1.5 w-full rounded-xl border border-border bg-bg px-3.5 py-2.5 text-text outline-none focus:border-accent"
-            />
-          </div>
-
-          {emailError ? (
-            <div className="rounded-xl bg-expense-soft p-3 text-xs font-medium text-expense">
-              {emailError}
-            </div>
-          ) : null}
-
-          {emailSuccess ? (
-            <div className="flex items-center gap-2 rounded-xl bg-income-soft p-3 text-xs font-medium text-income">
-              <CheckCircle2 className="h-4 w-4 shrink-0" />
-              Почта успешно обновлена. Остальные устройства разлогинены.
-            </div>
-          ) : null}
-        </form>
-      </AdaptiveOverlay>
-
-      {/* Change password overlay */}
-      <AdaptiveOverlay
-        open={passwordOpen}
-        onOpenChange={setPasswordOpen}
-        title="Смена пароля"
-        description="Все остальные активные сессии будут завершены автоматически"
-        footer={
-          <button
-            type="submit"
-            form="password-change-form"
-            disabled={changePassword.isPending || !currentPassword || !newPassword}
-            className="no-select flex min-h-[48px] w-full items-center justify-center rounded-xl bg-accent px-4 text-[15px] font-medium text-accent-fg active:opacity-90 disabled:opacity-45"
-          >
-            {changePassword.isPending ? 'Обновление...' : 'Обновить пароль'}
-          </button>
-        }
-      >
-        <form
-          id="password-change-form"
-          onSubmit={(e) => void handleSavePassword(e)}
-          className="space-y-4"
-        >
-          <div>
-            <label htmlFor="pw-current" className="block text-xs font-medium text-text-secondary">
-              Текущий пароль
-            </label>
-            <input
-              id="pw-current"
-              type="password"
-              autoComplete="current-password"
-              value={currentPassword}
-              onChange={(e) => setCurrentPassword(e.target.value)}
-              className="mt-1.5 w-full rounded-xl border border-border bg-bg px-3.5 py-2.5 text-text outline-none focus:border-accent"
-            />
-          </div>
-
-          <div>
-            <label htmlFor="pw-new" className="block text-xs font-medium text-text-secondary">
-              Новый пароль (минимум 8 символов)
-            </label>
-            <input
-              id="pw-new"
-              type="password"
-              autoComplete="new-password"
-              value={newPassword}
-              onChange={(e) => setNewPassword(e.target.value)}
-              className="mt-1.5 w-full rounded-xl border border-border bg-bg px-3.5 py-2.5 text-text outline-none focus:border-accent"
-            />
-          </div>
-
-          <div>
-            <label htmlFor="pw-confirm" className="block text-xs font-medium text-text-secondary">
-              Повторите новый пароль
-            </label>
-            <input
-              id="pw-confirm"
-              type="password"
-              autoComplete="new-password"
-              value={confirmPassword}
-              onChange={(e) => setConfirmPassword(e.target.value)}
-              className="mt-1.5 w-full rounded-xl border border-border bg-bg px-3.5 py-2.5 text-text outline-none focus:border-accent"
-            />
-          </div>
-
-          {passwordError ? (
-            <div className="rounded-xl bg-expense-soft p-3 text-xs font-medium text-expense">
-              {passwordError}
-            </div>
-          ) : null}
-
-          {passwordSuccess ? (
-            <div className="flex items-center gap-2 rounded-xl bg-income-soft p-3 text-xs font-medium text-income">
-              <CheckCircle2 className="h-4 w-4 shrink-0" />
-              Пароль успешно обновлён. Остальные устройства разлогинены.
-            </div>
-          ) : null}
-        </form>
-      </AdaptiveOverlay>
-
-      {/* Logout all devices confirmation */}
-      <ConfirmDialog
-        open={logoutAllOpen}
-        onOpenChange={setLogoutAllOpen}
-        title="Выйти со всех устройств?"
-        description="Все ваши активные сессии (на телефоне и компьютере) будут завершены. Потребуется войти заново."
-        confirmLabel="Выйти везде"
-        pending={logoutAllMut.isPending}
-        onConfirm={() => {
-          logoutAllMut.mutate(undefined, {
-            onSettled: () => setLogoutAllOpen(false),
-          });
-        }}
-      />
     </>
   );
 }
+
+export default MorePage;

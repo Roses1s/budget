@@ -44,6 +44,7 @@ const FaqPage = lazy(() => import('./pages/FaqPage'));
 const GamesPage = lazy(() => import('./pages/GamesPage'));
 const GoalsPage = lazy(() => import('./pages/GoalsPage').then((m) => ({ default: m.GoalsPage })));
 const MorePage = lazy(() => import('./pages/MorePage').then((m) => ({ default: m.MorePage })));
+const ProfileSecurityPage = lazy(() => import('./pages/ProfileSecurityPage'));
 const TogetherPage = lazy(() => import('./pages/TogetherPage'));
 
 function LazyFallback() {
@@ -474,6 +475,14 @@ export function App() {
           </Suspense>
         }
       />
+      <Route
+        path="/more/profile"
+        element={
+          <Suspense fallback={<LazyFallback />}>
+            <ProfileSecurityPage />
+          </Suspense>
+        }
+      />
       <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>
   );
@@ -548,9 +557,7 @@ export function App() {
                 const targetMatchId = turnToast.matchId;
                 setTurnToast(null);
                 navigate(
-                  targetGameId === 'battleship' ||
-                    targetGameId === 'uno' ||
-                    targetGameId === 'uno-deluxe'
+                  targetGameId === 'battleship' || targetGameId === 'uno-deluxe'
                     ? `/games/${targetGameId}?match=${targetMatchId}`
                     : `/games/${targetGameId}`,
                 );

@@ -26,7 +26,6 @@ import { registerSecurityRoutes } from './routes/security.js';
 import { registerTogetherRoutes } from './routes/together.js';
 import { registerTransactionRoutes } from './routes/transactions.js';
 import { registerUnoRoutes } from './routes/uno.js';
-import { registerWordleRoutes } from './routes/wordle.js';
 
 export interface BuildAppOptions {
   env: AppEnv;
@@ -145,17 +144,15 @@ export function buildApp({
   registerAnalyticsRoutes(app, { db, env, now });
   registerGamesAttentionRoutes(app, { db, env, now });
   registerBattleshipRoutes(app, { db, env, hub, push, now });
-  registerWordleRoutes(app, { db, env, hub, push, now });
   registerGomokuRoutes(app, { db, env, hub, push, now });
   registerQuizRoutes(app, { db, env, hub, push, now });
-  registerUnoRoutes(app, { db, env, hub, push, now });
   registerUnoRoutes(
     app,
     { db, env, hub, push, now },
     {
       gameId: 'uno-deluxe',
       routePrefix: '/api/games/uno-deluxe',
-      gameTitle: 'УНО Deluxe',
+      gameTitle: 'УНО',
       urlBase: '/games/uno-deluxe',
       previousTopLimit: 4,
     },

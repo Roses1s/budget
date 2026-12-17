@@ -492,27 +492,26 @@ describe('Web Push notifications (v1.10.0)', () => {
     expect(h.delivered[6]!.target.endpoint).toBe(VALID_VANYA_SUB.endpoint);
     expect(h.delivered[6]!.payload.title).toBe('Купон активирован');
 
-    // Wordle PvP -> notifies partner WITHOUT leaking the secret word; daily mode -> 0 pushes
+    // Gomoku bot mode -> 0 pushes; PvP mode -> notifies partner
     await h.app.inject({
       method: 'POST',
-      url: '/api/games/wordle/matches',
+      url: '/api/games/gomoku/matches',
       headers: { cookie: vanya },
-      payload: { mode: 'daily' },
+      payload: { mode: 'bot', botDifficulty: 'medium' },
     });
     await flushMicrotasks();
     expect(h.delivered).toHaveLength(7);
 
     await h.app.inject({
       method: 'POST',
-      url: '/api/games/wordle/matches',
+      url: '/api/games/gomoku/matches',
       headers: { cookie: vanya },
-      payload: { mode: 'pvp', secretWord: 'ОКЕАН' },
+      payload: { mode: 'pvp' },
     });
     await flushMicrotasks();
     expect(h.delivered).toHaveLength(8);
     expect(h.delivered[7]!.target.endpoint).toBe(VALID_TANYA_SUB.endpoint);
-    expect(h.delivered[7]!.payload.title).toBe('5 букв');
-    expect(h.delivered[7]!.payload.body.toUpperCase()).not.toContain('ОКЕАН');
+    expect(h.delivered[7]!.payload.title).toBe('5 в ряд');
   });
 
   it('sends push for Battleship PvP quick reactions with anti-spam cooldown', async () => {

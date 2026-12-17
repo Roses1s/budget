@@ -1,4 +1,4 @@
-import { Grid3x3, HeartHandshake, Layers, Ship, Sparkles, WholeWord } from 'lucide-react';
+import { Grid3x3, HeartHandshake, Ship, Sparkles } from 'lucide-react';
 import { lazy } from 'react';
 import { type GameModule } from './types';
 
@@ -18,30 +18,12 @@ export const GAME_MODULES: readonly GameModule[] = [
   },
   {
     id: 'uno-deluxe',
-    title: 'УНО Deluxe',
+    title: 'УНО',
     subtitle: 'Полноэкранный графический стол, веер карт со свайпом, 3D-переворот и спецэффекты',
     playersLabel: '1–2 игрока',
     icon: Sparkles,
     accentColor: '#7c3aed',
     Component: lazy(() => import('./uno-deluxe/UnoDeluxeGame')),
-  },
-  {
-    id: 'uno',
-    title: 'УНО',
-    subtitle: '108 карт: классика или «Цепочка +2/+4», комбо, сортировка руки, с ботом или вдвоём',
-    playersLabel: '1–2 игрока',
-    icon: Layers,
-    accentColor: '#dc2626',
-    Component: lazy(() => import('./uno/UnoGame')),
-  },
-  {
-    id: 'wordle',
-    title: '5 букв',
-    subtitle: 'Дуэль «Слово дня» без спойлеров, серия дней, подсказка и загадывание партнёру',
-    playersLabel: '1–2 игрока',
-    icon: WholeWord,
-    accentColor: '#16a34a',
-    Component: lazy(() => import('./wordle/WordleGame')),
   },
   {
     id: 'gomoku',

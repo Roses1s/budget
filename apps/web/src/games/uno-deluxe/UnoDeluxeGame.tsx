@@ -41,6 +41,7 @@ import {
 } from 'lucide-react';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
+import { ConfirmDialog } from '../../components/ConfirmDialog';
 import { useMeQuery } from '../../hooks/useAuth';
 import { triggerHaptic } from '../../lib/haptics';
 import { useRealtimeStore } from '../../store/realtime';
@@ -238,7 +239,7 @@ function RulesModal({ open, onClose }: { open: boolean; onClose: () => void }) {
     <div
       role="dialog"
       aria-modal="true"
-      aria-label="Правила УНО Deluxe"
+      aria-label="Правила УНО"
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
@@ -246,7 +247,7 @@ function RulesModal({ open, onClose }: { open: boolean; onClose: () => void }) {
     >
       <div className="animate-modal-in max-h-[84dvh] w-full max-w-md overflow-y-auto rounded-3xl border border-border bg-surface p-5 text-text shadow-2xl">
         <div className="flex items-center justify-between gap-2">
-          <h3 className="text-base font-semibold">Правила «УНО Deluxe»</h3>
+          <h3 className="text-base font-semibold">Правила «УНО»</h3>
           <button
             type="button"
             onClick={onClose}
@@ -316,6 +317,7 @@ export function UnoDeluxeGame() {
   const [showMenu, setShowMenu] = useState(false);
   const [showRules, setShowRules] = useState(false);
   const [showSummary, setShowSummary] = useState(false);
+  const [surrenderConfirmOpen, setSurrenderConfirmOpen] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [isShaking, setIsShaking] = useState(false);
   const [isDeckShuffling, setIsDeckShuffling] = useState(false);
@@ -1982,7 +1984,10 @@ export function UnoDeluxeGame() {
                   {match && match.status === 'playing' ? (
                     <button
                       type="button"
-                      onClick={() => void handleSurrender()}
+                      onClick={() => {
+                        setShowMenu(false);
+                        setSurrenderConfirmOpen(true);
+                      }}
                       disabled={surrenderMut.isPending}
                       className="no-select flex w-full items-center gap-2 rounded-xl px-3 py-2 text-left text-red-400 hover:bg-red-500/15"
                     >
@@ -2087,7 +2092,24 @@ export function UnoDeluxeGame() {
         ) : null}
 
         {/* Loading or missing state */}
-        {matchQuery.isLoading || !match || !displayedTopCard ? (
+        {matchQuery.isError ? (
+          <div className="flex flex-1 flex-col items-center justify-center gap-3 px-6 text-center">
+            <AlertTriangle className="h-8 w-8 text-amber-300" />
+            <div className="space-y-1">
+              <div className="text-sm font-semibold text-white">Партия не найдена</div>
+              <p className="text-xs text-white/70">
+                Возможно, она была завершена или удалена. Вернитесь в лобби УНО.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={closeMatch}
+              className="no-select rounded-xl bg-white/15 px-4 py-2 text-xs font-semibold text-white ring-1 ring-white/25 hover:bg-white/25"
+            >
+              Вернуться в лобби
+            </button>
+          </div>
+        ) : matchQuery.isLoading || !match || !displayedTopCard ? (
           <div className="flex flex-1 flex-col items-center justify-center gap-3">
             <Loader2 className="h-7 w-7 animate-spin text-white/80" />
             <span className="text-xs text-white/75">Раскладываем колоду...</span>
@@ -2737,6 +2759,23 @@ export function UnoDeluxeGame() {
         {/* Rules Modal */}
         <RulesModal open={showRules} onClose={() => setShowRules(false)} />
 
+        {/* Surrender / cancel confirmation */}
+        <ConfirmDialog
+          open={surrenderConfirmOpen}
+          onOpenChange={setSurrenderConfirmOpen}
+          title={match?.moveCount === 0 ? 'Отменить партию?' : 'Сдаться в этой партии?'}
+          description={
+            match?.moveCount === 0
+              ? 'Партия ещё не началась — она будет отменена без зачёта в счёт.'
+              : 'Победа в партии будет засчитана сопернику.'
+          }
+          confirmLabel={match?.moveCount === 0 ? 'Отменить партию' : 'Сдаться'}
+          pending={surrenderMut.isPending}
+          onConfirm={() => {
+            void handleSurrender().finally(() => setSurrenderConfirmOpen(false));
+          }}
+        />
+
         {/* Summary Modal (z-50 over table) */}
         {match ? (
           <GameSummaryModal
@@ -2745,7 +2784,7 @@ export function UnoDeluxeGame() {
             outcome={match.didIWin === true ? 'win' : match.didIWin === false ? 'lose' : 'draw'}
             title={
               match.didIWin === true
-                ? 'Победа в УНО Deluxe!'
+                ? 'Победа в УНО!'
                 : match.didIWin === false
                   ? 'Соперник победил'
                   : 'Партия завершена'
@@ -2809,7 +2848,7 @@ export function UnoDeluxeGame() {
               <Sparkles className="h-3 w-3" />
               <span>Графический стол · Fullscreen</span>
             </div>
-            <h1 className="mt-2 text-lg font-bold tracking-tight">УНО Deluxe</h1>
+            <h1 className="mt-2 text-lg font-bold tracking-tight">УНО</h1>
             <p className="mt-1 text-xs leading-relaxed text-white/80">
               Полноэкранный стол, веер карт со свайпом вверх, 3D-переворот, 3 темы стола и живые
               спецэффекты 60 FPS.
@@ -2818,7 +2857,7 @@ export function UnoDeluxeGame() {
           <button
             type="button"
             onClick={() => setShowRules(true)}
-            aria-label="Правила УНО Deluxe"
+            aria-label="Правила УНО"
             className="no-select flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-white/12 text-white/90 hover:bg-white/20"
           >
             <HelpCircle className="h-4 w-4" />

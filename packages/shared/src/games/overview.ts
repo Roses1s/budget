@@ -1,5 +1,5 @@
 /**
- * Общие схемы, DTO и пресеты для всех 5 мини-игр:
+ * Общие схемы, DTO и пресеты для всех 4 мини-игр:
  * ставки на желание, быстрые PvP-реакции и агрегированный счёт пары (`/api/games/overview`).
  */
 import { z } from 'zod';
@@ -19,14 +19,6 @@ export const GOMOKU_QUICK_PHRASES: readonly string[] = [
   'Почти 5 в ряд!',
   'Не так быстро',
   'Красиво!',
-];
-
-export const WORDLE_QUICK_PHRASES: readonly string[] = [
-  'Ну и словечко!',
-  'Почти угадал(а)!',
-  'Слишком легко!',
-  'Думаю…',
-  'Гениально!',
 ];
 
 export const QUIZ_QUICK_PHRASES: readonly string[] = [

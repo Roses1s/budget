@@ -37,14 +37,6 @@ export const UNO_QUICK_PHRASES = [
 ] as const;
 export type UnoQuickPhrase = (typeof UNO_QUICK_PHRASES)[number];
 
-export const UNO_WAGER_PRESETS = [
-  'Кофе в постель',
-  'Массаж 20 минут',
-  'Выбор фильма на вечер',
-  'Ужин без готовки',
-  'Десерт на выбор',
-] as const;
-
 export const UNO_COLOR_LABELS: Record<UnoColor, string> = {
   red: 'красный',
   yellow: 'жёлтый',

@@ -1,13 +1,8 @@
-import {
-  type GamesAttentionResponse,
-  type GomokuMatchDto,
-  type QuizMatchDto,
-  type WordleMatchDto,
-} from '@budget/shared';
+import { type GomokuMatchDto, type QuizMatchDto } from '@budget/shared';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { createTestHarness, type TestHarness } from './test-helpers.js';
 
-describe('Wave 4 Mini-Games API (Wordle, Gomoku, Couple Quiz & Attention)', () => {
+describe('Wave 4 Mini-Games API (Gomoku, Couple Quiz & Overview)', () => {
   let harness: TestHarness;
   let vanyaCookie: string;
   let tanyaCookie: string;
@@ -34,67 +29,6 @@ describe('Wave 4 Mini-Games API (Wordle, Gomoku, Couple Quiz & Attention)', () =
 
   afterEach(async () => {
     await harness.close();
-  });
-
-  it('Wordle PvP never leaks secretWord to guesser while playing, and reveals it after finish', async () => {
-    const createRes = await harness.app.inject({
-      method: 'POST',
-      url: '/api/games/wordle/matches',
-      headers: { cookie: vanyaCookie },
-      payload: { mode: 'pvp', secretWord: 'котик', hint: 'Мяу' },
-    });
-    expect(createRes.statusCode).toBe(201);
-    const created = (createRes.json() as { match: WordleMatchDto }).match;
-    expect(created.role).toBe('setter');
-    expect(created.secretWord).toBe('КОТИК');
-
-    // Attention shows pending wordle for Tanya
-    const attRes = await harness.app.inject({
-      method: 'GET',
-      url: '/api/games/attention',
-      headers: { cookie: tanyaCookie },
-    });
-    expect(attRes.statusCode).toBe(200);
-    const att = attRes.json() as GamesAttentionResponse;
-    expect(att.byGame.wordle).toBe(1);
-    expect(att.pendingItem?.gameId).toBe('wordle');
-
-    // Tanya fetches the match: secretWord MUST be null (zero leak!)
-    const tanyaGet = await harness.app.inject({
-      method: 'GET',
-      url: `/api/games/wordle/matches/${created.id}`,
-      headers: { cookie: tanyaCookie },
-    });
-    const tanyaMatch = (tanyaGet.json() as { match: WordleMatchDto }).match;
-    expect(tanyaMatch.role).toBe('guesser');
-    expect(tanyaMatch.secretWord).toBeNull();
-    expect(tanyaMatch.canGuess).toBe(true);
-    expect(JSON.stringify(tanyaMatch)).not.toContain('КОТИК');
-
-    // Tanya guesses wrong once, then right
-    const g1 = await harness.app.inject({
-      method: 'POST',
-      url: `/api/games/wordle/matches/${created.id}/guess`,
-      headers: { cookie: tanyaCookie },
-      payload: { word: 'арбуз' },
-    });
-    expect(g1.statusCode).toBe(200);
-    const afterG1 = (g1.json() as { match: WordleMatchDto }).match;
-    expect(afterG1.status).toBe('playing');
-    expect(afterG1.secretWord).toBeNull();
-
-    const g2 = await harness.app.inject({
-      method: 'POST',
-      url: `/api/games/wordle/matches/${created.id}/guess`,
-      headers: { cookie: tanyaCookie },
-      payload: { word: 'КОТИК' },
-    });
-    expect(g2.statusCode).toBe(200);
-    const afterG2 = (g2.json() as { match: WordleMatchDto }).match;
-    expect(afterG2.status).toBe('finished');
-    expect(afterG2.wonByGuesser).toBe(true);
-    expect(afterG2.winnerId).toBe(tanyaId);
-    expect(afterG2.secretWord).toBe('КОТИК');
   });
 
   it('Gomoku supports PvP 5-in-a-row win detection and instant bot replies', async () => {
@@ -296,7 +230,7 @@ describe('Wave 4 Mini-Games API (Wordle, Gomoku, Couple Quiz & Attention)', () =
     expect(ov.byGame.gomoku.myWins).toBe(1);
   });
 
-  it('Wave B: Gomoku 11x11 + moveHistory, Wordle dailyDuel/hint/plausibility, Quiz sync blitz & 72-question bank', async () => {
+  it('Wave B: Gomoku 11x11 + moveHistory, Quiz sync blitz & 72-question bank', async () => {
     // 1. Gomoku 11x11 board + bounds + moveHistory + rematch preserving boardSize
     const g11Res = await harness.app.inject({
       method: 'POST',
@@ -355,58 +289,7 @@ describe('Wave 4 Mini-Games API (Wordle, Gomoku, Couple Quiz & Attention)', () =
     expect(g11RematchRes.statusCode).toBe(201);
     expect((g11RematchRes.json() as { match: GomokuMatchDto }).match.boardSize).toBe(11);
 
-    // 2. Wordle Wave B: hint, plausibility guard, and spoiler-free dailyDuel
-    const wdVanyaRes = await harness.app.inject({
-      method: 'POST',
-      url: '/api/games/wordle/matches',
-      headers: { cookie: vanyaCookie },
-      payload: { mode: 'daily' },
-    });
-    expect(wdVanyaRes.statusCode).toBe(201);
-    const wdVanya = (wdVanyaRes.json() as { match: WordleMatchDto }).match;
-    expect(wdVanya.canRevealHint).toBe(true);
-
-    // Calling daily again on the same day returns the existing match (1-per-day)
-    const wdVanyaAgain = await harness.app.inject({
-      method: 'POST',
-      url: '/api/games/wordle/matches',
-      headers: { cookie: vanyaCookie },
-      payload: { mode: 'daily' },
-    });
-    expect((wdVanyaAgain.json() as { match: WordleMatchDto }).match.id).toBe(wdVanya.id);
-
-    // Gibberish rejected in daily mode
-    const badGuessRes = await harness.app.inject({
-      method: 'POST',
-      url: `/api/games/wordle/matches/${wdVanya.id}/guess`,
-      headers: { cookie: vanyaCookie },
-      payload: { word: 'ЪЪЪЪЪ' },
-    });
-    expect(badGuessRes.statusCode).toBe(400);
-
-    // Reveal 1-letter hint once, second call must fail
-    const hintRes = await harness.app.inject({
-      method: 'POST',
-      url: `/api/games/wordle/matches/${wdVanya.id}/hint`,
-      headers: { cookie: vanyaCookie },
-    });
-    expect(hintRes.statusCode).toBe(200);
-    const hintedMatch = (hintRes.json() as { match: WordleMatchDto }).match;
-    expect(hintedMatch.revealedHint).not.toBeNull();
-    expect(hintedMatch.canRevealHint).toBe(false);
-
-    // Calling hint a second time is idempotent — returns the exact same revealedHint (never a 2nd letter)
-    const hintAgainRes = await harness.app.inject({
-      method: 'POST',
-      url: `/api/games/wordle/matches/${wdVanya.id}/hint`,
-      headers: { cookie: vanyaCookie },
-    });
-    expect(hintAgainRes.statusCode).toBe(200);
-    expect((hintAgainRes.json() as { match: WordleMatchDto }).match.revealedHint).toEqual(
-      hintedMatch.revealedHint,
-    );
-
-    // 3. Quiz Wave B: Sync Blitz mode & 72-question bank
+    // 2. Quiz Wave B: Sync Blitz mode & 72-question bank
     const syncRes = await harness.app.inject({
       method: 'POST',
       url: '/api/games/quiz/matches',

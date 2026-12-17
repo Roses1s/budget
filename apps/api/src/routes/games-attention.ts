@@ -18,33 +18,17 @@ import { type AppEnv } from '../env.js';
 import { currentMoscowDate } from '../lib/date.js';
 import { createRequireAuth } from '../plugins/auth.js';
 
-const ALL_SLUGS: readonly GameSlug[] = [
-  'battleship',
-  'uno',
-  'uno-deluxe',
-  'wordle',
-  'gomoku',
-  'quiz',
-];
+const ALL_SLUGS: readonly GameSlug[] = ['battleship', 'uno-deluxe', 'gomoku', 'quiz'];
 
 const GAME_TITLES: Record<GameSlug, string> = {
   battleship: 'Морской бой',
-  wordle: '5 букв',
   gomoku: '5 в ряд',
   quiz: 'Викторина для двоих',
-  uno: 'УНО',
-  'uno-deluxe': 'УНО Deluxe',
+  'uno-deluxe': 'УНО',
 };
 
 function isKnownSlug(slug: string): slug is GameSlug {
-  return (
-    slug === 'battleship' ||
-    slug === 'wordle' ||
-    slug === 'gomoku' ||
-    slug === 'quiz' ||
-    slug === 'uno' ||
-    slug === 'uno-deluxe'
-  );
+  return slug === 'battleship' || slug === 'gomoku' || slug === 'quiz' || slug === 'uno-deluxe';
 }
 
 export function registerGamesAttentionRoutes(
@@ -76,10 +60,8 @@ export function registerGamesAttentionRoutes(
 
     const byGame: Record<GameSlug, number> = {
       battleship: 0,
-      wordle: 0,
       gomoku: 0,
       quiz: 0,
-      uno: 0,
       'uno-deluxe': 0,
     };
 
@@ -111,11 +93,6 @@ export function registerGamesAttentionRoutes(
           needsAction = true;
           actionLabel = 'Ваш ход';
         }
-      } else if (row.gameId === 'wordle') {
-        if (row.status === 'playing' && row.turnPlayer === myRole) {
-          needsAction = true;
-          actionLabel = row.mode === 'pvp' ? 'Угадайте слово от партнёра' : 'Продолжите «5 букв»';
-        }
       } else if (row.gameId === 'gomoku') {
         if (row.status === 'playing' && row.turnPlayer === myRole) {
           needsAction = true;
@@ -133,7 +110,7 @@ export function registerGamesAttentionRoutes(
           }
           actionLabel = isSync ? 'Ответьте на блиц на совпадение' : 'Пройдите викторину';
         }
-      } else if (row.gameId === 'uno' || row.gameId === 'uno-deluxe') {
+      } else if (row.gameId === 'uno-deluxe') {
         if (row.status === 'playing') {
           let oppVulnerable = false;
           try {
@@ -171,13 +148,7 @@ export function registerGamesAttentionRoutes(
       }
     }
 
-    const pendingCount =
-      byGame.battleship +
-      byGame.wordle +
-      byGame.gomoku +
-      byGame.quiz +
-      byGame.uno +
-      byGame['uno-deluxe'];
+    const pendingCount = byGame.battleship + byGame.gomoku + byGame.quiz + byGame['uno-deluxe'];
     const orderedItems = [
       ...pvpPendingItems,
       ...anyPendingItems.filter((item) => !pvpPendingItems.some((p) => p.matchId === item.matchId)),

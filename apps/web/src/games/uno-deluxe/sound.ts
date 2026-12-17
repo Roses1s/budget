@@ -28,7 +28,7 @@ function getNoiseBuffer(ctx: AudioContext): AudioBuffer {
 }
 
 /**
- * Процедурный звук карт для «УНО Deluxe»:
+ * Процедурный звук карт для «УНО»:
  * фильтрованный шум имитирует мягкий шелест и шлепок карты по сукну, без скачивания mp3.
  */
 export function playDeluxeSound(kind: DeluxeSoundKind, enabled: boolean): void {

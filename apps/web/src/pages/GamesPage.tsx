@@ -1,6 +1,6 @@
 import { ArrowLeft } from 'lucide-react';
 import { Suspense } from 'react';
-import { Link, useParams } from 'react-router-dom';
+import { Link, Navigate, useParams } from 'react-router-dom';
 import { getGameModule } from '../games/registry';
 import { GamesLobby } from '../games/shared/GamesLobby';
 
@@ -16,6 +16,14 @@ function GameSkeleton() {
 export function GamesPage() {
   const { gameId } = useParams<{ gameId?: string }>();
   const activeModule = getGameModule(gameId);
+
+  if (gameId === 'uno') {
+    return <Navigate to="/games/uno-deluxe" replace />;
+  }
+
+  if (gameId && !activeModule) {
+    return <Navigate to="/games" replace />;
+  }
 
   if (gameId && activeModule) {
     const GameComponent = activeModule.Component;

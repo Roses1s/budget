@@ -13,7 +13,7 @@ interface GamesLobbyProps {
 
 /**
  * Единое лобби мини-игр (используется и на `/games`, и во вкладке «Вместе → Игры»):
- * блок «Ждут твоего хода», карточка «Общий счёт пары» и каталог всех 5 игр.
+ * блок «Ждут твоего хода», карточка «Общий счёт пары» и каталог всех 4 игр.
  */
 export function GamesLobby({ compactHeading = false }: GamesLobbyProps) {
   const attentionQuery = useGamesAttentionQuery(true);
@@ -51,9 +51,7 @@ export function GamesLobby({ compactHeading = false }: GamesLobbyProps) {
               <Link
                 key={item.matchId}
                 to={
-                  item.gameId === 'battleship' ||
-                  item.gameId === 'uno' ||
-                  item.gameId === 'uno-deluxe'
+                  item.gameId === 'battleship' || item.gameId === 'uno-deluxe'
                     ? `/games/${item.gameId}?match=${item.matchId}`
                     : `/games/${item.gameId}`
                 }
@@ -117,7 +115,7 @@ export function GamesLobby({ compactHeading = false }: GamesLobbyProps) {
         </section>
       ) : null}
 
-      {/* All 5 games grid */}
+      {/* All 4 games grid */}
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
         {GAME_MODULES.map((game) => {
           const Icon = game.icon;

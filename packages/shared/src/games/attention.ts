@@ -1,4 +1,4 @@
-export type GameSlug = 'battleship' | 'wordle' | 'gomoku' | 'quiz' | 'uno' | 'uno-deluxe';
+export type GameSlug = 'battleship' | 'gomoku' | 'quiz' | 'uno-deluxe';
 
 export interface GamesAttentionItem {
   gameId: GameSlug;

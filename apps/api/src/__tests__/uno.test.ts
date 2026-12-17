@@ -22,7 +22,7 @@ describe('UNO API, Bot, PvP, Zero-Card-Leak & Wager Coupons (v1.15.0)', () => {
       // 1. Create PvP match with wager in stack mode
       const createRes = await h.app.inject({
         method: 'POST',
-        url: '/api/games/uno/matches',
+        url: '/api/games/uno-deluxe/matches',
         headers: { cookie: vanyaCookie },
         payload: { mode: 'pvp', rules: 'stack', wager: 'Массаж 20 минут' },
       });
@@ -38,7 +38,7 @@ describe('UNO API, Bot, PvP, Zero-Card-Leak & Wager Coupons (v1.15.0)', () => {
       // 2. Zero-Card-Leak check: raw payload for Tanya never contains Vanya's card IDs or deck
       const tanyaRes = await h.app.inject({
         method: 'GET',
-        url: `/api/games/uno/matches/${vanyaMatch.id}`,
+        url: `/api/games/uno-deluxe/matches/${vanyaMatch.id}`,
         headers: { cookie: tanyaCookie },
       });
       expect(tanyaRes.statusCode).toBe(200);
@@ -55,7 +55,7 @@ describe('UNO API, Bot, PvP, Zero-Card-Leak & Wager Coupons (v1.15.0)', () => {
       // 3. Second active PvP UNO match is rejected with 409 Conflict
       const dupPvp = await h.app.inject({
         method: 'POST',
-        url: '/api/games/uno/matches',
+        url: '/api/games/uno-deluxe/matches',
         headers: { cookie: tanyaCookie },
         payload: { mode: 'pvp', rules: 'classic' },
       });
@@ -64,7 +64,7 @@ describe('UNO API, Bot, PvP, Zero-Card-Leak & Wager Coupons (v1.15.0)', () => {
       // 4. Bot matches remain unrestricted
       const botCreate = await h.app.inject({
         method: 'POST',
-        url: '/api/games/uno/matches',
+        url: '/api/games/uno-deluxe/matches',
         headers: { cookie: vanyaCookie },
         payload: { mode: 'bot_hard', rules: 'classic' },
       });
@@ -78,7 +78,7 @@ describe('UNO API, Bot, PvP, Zero-Card-Leak & Wager Coupons (v1.15.0)', () => {
       });
       expect(attRes.statusCode).toBe(200);
       const att = attRes.json<GamesAttentionResponse>();
-      expect(att.byGame.uno).toBeGreaterThanOrEqual(2);
+      expect(att.byGame['uno-deluxe']).toBeGreaterThanOrEqual(2);
 
       // 6. Vanya makes at least one valid move (play if playable, otherwise draw + pass if drawn playable)
       let current = vanyaMatch;
@@ -86,7 +86,7 @@ describe('UNO API, Bot, PvP, Zero-Card-Leak & Wager Coupons (v1.15.0)', () => {
         const card = current.myHand.find((c) => c.id === current.playableCardIds[0])!;
         const playRes = await h.app.inject({
           method: 'POST',
-          url: `/api/games/uno/matches/${current.id}/play`,
+          url: `/api/games/uno-deluxe/matches/${current.id}/play`,
           headers: { cookie: vanyaCookie },
           payload: {
             cardId: card.id,
@@ -98,7 +98,7 @@ describe('UNO API, Bot, PvP, Zero-Card-Leak & Wager Coupons (v1.15.0)', () => {
       } else {
         const drawRes = await h.app.inject({
           method: 'POST',
-          url: `/api/games/uno/matches/${current.id}/draw`,
+          url: `/api/games/uno-deluxe/matches/${current.id}/draw`,
           headers: { cookie: vanyaCookie },
         });
         expect(drawRes.statusCode).toBe(200);
@@ -107,7 +107,7 @@ describe('UNO API, Bot, PvP, Zero-Card-Leak & Wager Coupons (v1.15.0)', () => {
         if (body.canPlayDrawn) {
           const passRes = await h.app.inject({
             method: 'POST',
-            url: `/api/games/uno/matches/${current.id}/pass`,
+            url: `/api/games/uno-deluxe/matches/${current.id}/pass`,
             headers: { cookie: vanyaCookie },
           });
           expect(passRes.statusCode).toBe(200);
@@ -119,7 +119,7 @@ describe('UNO API, Bot, PvP, Zero-Card-Leak & Wager Coupons (v1.15.0)', () => {
       // Quick phrase reaction
       const reactRes = await h.app.inject({
         method: 'POST',
-        url: `/api/games/uno/matches/${current.id}/reaction`,
+        url: `/api/games/uno-deluxe/matches/${current.id}/reaction`,
         headers: { cookie: vanyaCookie },
         payload: { text: 'Вот это комбо!' },
       });
@@ -131,7 +131,7 @@ describe('UNO API, Bot, PvP, Zero-Card-Leak & Wager Coupons (v1.15.0)', () => {
       // 7. Tanya surrenders -> Vanya wins -> summary + wager coupon claim works
       const surrenderRes = await h.app.inject({
         method: 'POST',
-        url: `/api/games/uno/matches/${current.id}/surrender`,
+        url: `/api/games/uno-deluxe/matches/${current.id}/surrender`,
         headers: { cookie: tanyaCookie },
       });
       expect(surrenderRes.statusCode).toBe(200);
@@ -139,7 +139,7 @@ describe('UNO API, Bot, PvP, Zero-Card-Leak & Wager Coupons (v1.15.0)', () => {
       const vanyaFinal = (
         await h.app.inject({
           method: 'GET',
-          url: `/api/games/uno/matches/${current.id}`,
+          url: `/api/games/uno-deluxe/matches/${current.id}`,
           headers: { cookie: vanyaCookie },
         })
       ).json<{ match: UnoMatchStateDto }>().match;
@@ -150,7 +150,7 @@ describe('UNO API, Bot, PvP, Zero-Card-Leak & Wager Coupons (v1.15.0)', () => {
       // Loser cannot claim wager (403)
       const loserClaim = await h.app.inject({
         method: 'POST',
-        url: `/api/games/uno/matches/${current.id}/claim-wager`,
+        url: `/api/games/uno-deluxe/matches/${current.id}/claim-wager`,
         headers: { cookie: tanyaCookie },
       });
       expect(loserClaim.statusCode).toBe(403);
@@ -158,7 +158,7 @@ describe('UNO API, Bot, PvP, Zero-Card-Leak & Wager Coupons (v1.15.0)', () => {
       // Winner claims wager -> creates real Heart coupon in /api/together
       const winnerClaim = await h.app.inject({
         method: 'POST',
-        url: `/api/games/uno/matches/${current.id}/claim-wager`,
+        url: `/api/games/uno-deluxe/matches/${current.id}/claim-wager`,
         headers: { cookie: vanyaCookie },
       });
       expect(winnerClaim.statusCode).toBe(201);
@@ -168,7 +168,7 @@ describe('UNO API, Bot, PvP, Zero-Card-Leak & Wager Coupons (v1.15.0)', () => {
       // Duplicate claim rejected (409)
       const dupClaim = await h.app.inject({
         method: 'POST',
-        url: `/api/games/uno/matches/${current.id}/claim-wager`,
+        url: `/api/games/uno-deluxe/matches/${current.id}/claim-wager`,
         headers: { cookie: vanyaCookie },
       });
       expect(dupClaim.statusCode).toBe(409);
@@ -188,7 +188,7 @@ describe('UNO API, Bot, PvP, Zero-Card-Leak & Wager Coupons (v1.15.0)', () => {
       // 8. Idempotent rematch in PvP (and wager NOT copied)
       const rematch1 = await h.app.inject({
         method: 'POST',
-        url: `/api/games/uno/matches/${current.id}/rematch`,
+        url: `/api/games/uno-deluxe/matches/${current.id}/rematch`,
         headers: { cookie: vanyaCookie },
       });
       expect(rematch1.statusCode).toBe(201);
@@ -197,7 +197,7 @@ describe('UNO API, Bot, PvP, Zero-Card-Leak & Wager Coupons (v1.15.0)', () => {
 
       const rematch2 = await h.app.inject({
         method: 'POST',
-        url: `/api/games/uno/matches/${current.id}/rematch`,
+        url: `/api/games/uno-deluxe/matches/${current.id}/rematch`,
         headers: { cookie: tanyaCookie },
       });
       expect(rematch2.statusCode).toBe(200);
@@ -206,7 +206,7 @@ describe('UNO API, Bot, PvP, Zero-Card-Leak & Wager Coupons (v1.15.0)', () => {
       // Cancelling before any move marks match abandoned (no fake win)
       const cancelRes = await h.app.inject({
         method: 'POST',
-        url: `/api/games/uno/matches/${rm1.id}/surrender`,
+        url: `/api/games/uno-deluxe/matches/${rm1.id}/surrender`,
         headers: { cookie: vanyaCookie },
       });
       expect(cancelRes.statusCode).toBe(200);
@@ -222,7 +222,7 @@ describe('UNO API, Bot, PvP, Zero-Card-Leak & Wager Coupons (v1.15.0)', () => {
       const vanyaCookie = await h.loginAs(VANYA.email, VANYA.password);
       const createRes = await h.app.inject({
         method: 'POST',
-        url: '/api/games/uno/matches',
+        url: '/api/games/uno-deluxe/matches',
         headers: { cookie: vanyaCookie },
         payload: { mode: 'bot_easy', rules: 'classic' },
       });
@@ -236,7 +236,7 @@ describe('UNO API, Bot, PvP, Zero-Card-Leak & Wager Coupons (v1.15.0)', () => {
           const card = match.myHand.find((c) => c.id === match.playableCardIds[0])!;
           const res = await h.app.inject({
             method: 'POST',
-            url: `/api/games/uno/matches/${match.id}/play`,
+            url: `/api/games/uno-deluxe/matches/${match.id}/play`,
             headers: { cookie: vanyaCookie },
             payload: {
               cardId: card.id,
@@ -250,7 +250,7 @@ describe('UNO API, Bot, PvP, Zero-Card-Leak & Wager Coupons (v1.15.0)', () => {
         } else {
           const res = await h.app.inject({
             method: 'POST',
-            url: `/api/games/uno/matches/${match.id}/draw`,
+            url: `/api/games/uno-deluxe/matches/${match.id}/draw`,
             headers: { cookie: vanyaCookie },
           });
           expect(res.statusCode).toBe(200);
@@ -264,7 +264,7 @@ describe('UNO API, Bot, PvP, Zero-Card-Leak & Wager Coupons (v1.15.0)', () => {
           if (body.canPlayDrawn && match.status === 'playing') {
             const passRes = await h.app.inject({
               method: 'POST',
-              url: `/api/games/uno/matches/${match.id}/pass`,
+              url: `/api/games/uno-deluxe/matches/${match.id}/pass`,
               headers: { cookie: vanyaCookie },
             });
             expect(passRes.statusCode).toBe(200);
@@ -278,7 +278,7 @@ describe('UNO API, Bot, PvP, Zero-Card-Leak & Wager Coupons (v1.15.0)', () => {
 
       const listRes = await h.app.inject({
         method: 'GET',
-        url: '/api/games/uno/matches',
+        url: '/api/games/uno-deluxe/matches',
         headers: { cookie: vanyaCookie },
       });
       expect(listRes.statusCode).toBe(200);
@@ -297,7 +297,7 @@ describe('UNO API, Bot, PvP, Zero-Card-Leak & Wager Coupons (v1.15.0)', () => {
 
       const createRes = await h.app.inject({
         method: 'POST',
-        url: '/api/games/uno/matches',
+        url: '/api/games/uno-deluxe/matches',
         headers: { cookie: vanyaCookie },
         payload: { mode: 'pvp', rules: 'classic' },
       });
@@ -329,7 +329,7 @@ describe('UNO API, Bot, PvP, Zero-Card-Leak & Wager Coupons (v1.15.0)', () => {
       // Vanya plays all 3 '1's in one turn without calling UNO (callUno: false)
       const comboRes = await h.app.inject({
         method: 'POST',
-        url: `/api/games/uno/matches/${matchId}/play`,
+        url: `/api/games/uno-deluxe/matches/${matchId}/play`,
         headers: { cookie: vanyaCookie },
         payload: { cardIds: ['r_1_a', 'r_1_b', 'b_1_a'], callUno: false },
       });
@@ -338,7 +338,7 @@ describe('UNO API, Bot, PvP, Zero-Card-Leak & Wager Coupons (v1.15.0)', () => {
       expect(afterCombo.myHand).toHaveLength(1);
       expect(afterCombo.activeColor).toBe('blue');
       expect(afterCombo.topCard.id).toBe('b_1_a');
-      expect(afterCombo.previousTopCards.map((c) => c.id)).toEqual(['r_1_a', 'r_1_b']);
+      expect(afterCombo.previousTopCards.map((c) => c.id)).toEqual(['r_7_a', 'r_1_a', 'r_1_b']);
       expect(afterCombo.canDeclareUno).toBe(true);
 
       // Tanya sees canCatchOpponentUno = true AND attention label mentions catching on UNO!
@@ -354,7 +354,7 @@ describe('UNO API, Bot, PvP, Zero-Card-Leak & Wager Coupons (v1.15.0)', () => {
       const tanyaState = (
         await h.app.inject({
           method: 'GET',
-          url: `/api/games/uno/matches/${matchId}`,
+          url: `/api/games/uno-deluxe/matches/${matchId}`,
           headers: { cookie: tanyaCookie },
         })
       ).json<{ match: UnoMatchStateDto }>().match;
@@ -363,7 +363,7 @@ describe('UNO API, Bot, PvP, Zero-Card-Leak & Wager Coupons (v1.15.0)', () => {
       // Tanya catches Vanya (+2 penalty cards -> Vanya now has 3 cards!)
       const catchRes = await h.app.inject({
         method: 'POST',
-        url: `/api/games/uno/matches/${matchId}/uno`,
+        url: `/api/games/uno-deluxe/matches/${matchId}/uno`,
         headers: { cookie: tanyaCookie },
         payload: { action: 'catch' },
       });
@@ -382,7 +382,7 @@ describe('UNO API, Bot, PvP, Zero-Card-Leak & Wager Coupons (v1.15.0)', () => {
       const vanyaCookie = await h.loginAs(VANYA.email, VANYA.password);
       const createRes = await h.app.inject({
         method: 'POST',
-        url: '/api/games/uno/matches',
+        url: '/api/games/uno-deluxe/matches',
         headers: { cookie: vanyaCookie },
         payload: { mode: 'bot_easy', rules: 'classic' },
       });
@@ -397,7 +397,7 @@ describe('UNO API, Bot, PvP, Zero-Card-Leak & Wager Coupons (v1.15.0)', () => {
 
       const brokenRes = await h.app.inject({
         method: 'GET',
-        url: `/api/games/uno/matches/${matchId}`,
+        url: `/api/games/uno-deluxe/matches/${matchId}`,
         headers: { cookie: vanyaCookie },
       });
       expect(brokenRes.statusCode).toBe(500);
@@ -407,18 +407,24 @@ describe('UNO API, Bot, PvP, Zero-Card-Leak & Wager Coupons (v1.15.0)', () => {
     }
   });
 
-  it('supports isolated uno-deluxe variant with separate matches and attention badge', async () => {
+  it('serves UNO on uno-deluxe routes with attention badge and removes legacy uno/wordle endpoints', async () => {
     const h = await createTestHarness(true);
     try {
       const vanyaCookie = await h.loginAs(VANYA.email, VANYA.password);
 
-      const classicRes = await h.app.inject({
-        method: 'POST',
+      const legacyUnoRes = await h.app.inject({
+        method: 'GET',
         url: '/api/games/uno/matches',
         headers: { cookie: vanyaCookie },
-        payload: { mode: 'pvp', rules: 'classic' },
       });
-      expect(classicRes.statusCode).toBe(201);
+      expect(legacyUnoRes.statusCode).toBe(404);
+
+      const legacyWordleRes = await h.app.inject({
+        method: 'GET',
+        url: '/api/games/wordle/matches',
+        headers: { cookie: vanyaCookie },
+      });
+      expect(legacyWordleRes.statusCode).toBe(404);
 
       const deluxeRes = await h.app.inject({
         method: 'POST',
@@ -430,16 +436,6 @@ describe('UNO API, Bot, PvP, Zero-Card-Leak & Wager Coupons (v1.15.0)', () => {
       const deluxeMatch = deluxeRes.json<{ match: UnoMatchStateDto }>().match;
       expect(deluxeMatch.wager).toBe('Кофе в постель');
 
-      // Classic endpoint must not leak deluxe match IDs and vice versa
-      const classicList = (
-        await h.app.inject({
-          method: 'GET',
-          url: '/api/games/uno/matches',
-          headers: { cookie: vanyaCookie },
-        })
-      ).json<{ activeMatches: Array<{ id: string }> }>();
-      expect(classicList.activeMatches.some((m) => m.id === deluxeMatch.id)).toBe(false);
-
       const deluxeList = (
         await h.app.inject({
           method: 'GET',
@@ -449,17 +445,22 @@ describe('UNO API, Bot, PvP, Zero-Card-Leak & Wager Coupons (v1.15.0)', () => {
       ).json<{ activeMatches: Array<{ id: string }> }>();
       expect(deluxeList.activeMatches.some((m) => m.id === deluxeMatch.id)).toBe(true);
 
-      // Games attention tracks uno-deluxe independently
       const att = (
         await h.app.inject({
           method: 'GET',
           url: '/api/games/attention',
           headers: { cookie: vanyaCookie },
         })
-      ).json<{ byGame: Record<string, number>; pendingCount: number }>();
+      ).json<{
+        byGame: Record<string, number>;
+        pendingCount: number;
+        pendingItem: { gameTitle: string } | null;
+      }>();
       expect(att.byGame['uno-deluxe']).toBe(1);
-      expect(att.byGame.uno).toBe(1);
-      expect(att.pendingCount).toBeGreaterThanOrEqual(2);
+      expect(att.byGame.uno).toBeUndefined();
+      expect(att.byGame.wordle).toBeUndefined();
+      expect(att.pendingCount).toBe(1);
+      expect(att.pendingItem?.gameTitle).toBe('УНО');
     } finally {
       await h.close();
     }

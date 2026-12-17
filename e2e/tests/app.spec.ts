@@ -284,19 +284,25 @@ test.describe('Tanya & Vanya PWA — End-to-End', () => {
     await expect(page.getByText(/Проведено:/i)).toBeVisible();
     await assertNoHorizontalOverflow(page);
 
-    // 10. Mini-Games: UNO Deluxe, UNO 2.0, Wordle («5 букв»), Gomoku («5 в ряд»), Couple Quiz
+    // 10. Mini-Games: Battleship, UNO (graphical fullscreen table), Gomoku («5 в ряд»), Couple Quiz
     await page.goto('/games');
-    await expect(page.getByRole('link', { name: /УНО Deluxe.*1–2 игрока/i })).toBeVisible();
-    await expect(page.getByRole('link', { name: /УНО.*108 карт/i })).toBeVisible();
-    await expect(page.getByRole('link', { name: /5 букв.*1–2 игрока/i })).toBeVisible();
+    await expect(page.getByRole('link', { name: /Морской бой.*1–2 игрока/i })).toBeVisible();
+    await expect(page.getByRole('link', { name: /УНО.*1–2 игрока/i })).toBeVisible();
     await expect(page.getByRole('link', { name: /5 в ряд.*1–2 игрока/i })).toBeVisible();
     await expect(
       page.getByRole('link', { name: /Как хорошо ты меня знаешь.*2 игрока/i }),
     ).toBeVisible();
+    await expect(page.getByRole('link', { name: /5 букв/i })).toHaveCount(0);
     await assertNoHorizontalOverflow(page);
 
-    // UNO Deluxe fullscreen graphical table vs bot: theme switch, move history popover, draw action & mobile 360/414px check
-    await page.goto('/games/uno-deluxe');
+    // Legacy /games/uno URL redirects seamlessly to /games/uno-deluxe, and /games/wordle to /games
+    await page.goto('/games/wordle');
+    await expect(page).toHaveURL(/\/games$/);
+    await page.goto('/games/uno');
+    await expect(page).toHaveURL(/\/games\/uno-deluxe$/);
+
+    // UNO fullscreen graphical table vs bot: theme switch, move history popover, draw action & mobile 360/414px check
+    await expect(page.getByRole('heading', { name: 'УНО', exact: true })).toBeVisible();
     await page.getByRole('button', { name: 'Бот · лёгк.' }).click();
     await page.getByRole('button', { name: 'Открыть игровой стол' }).click();
     await expect(page.getByRole('button', { name: 'Выйти в лобби' })).toBeVisible();
@@ -317,25 +323,6 @@ test.describe('Tanya & Vanya PWA — End-to-End', () => {
       }
     }
 
-    // UNO 2.0 vs bot + mobile 360/414px layout check
-    await page.goto('/games/uno');
-    await page.getByRole('button', { name: /Спокойная партия для разминки/i }).click();
-    await expect(page.getByText('Ваши карты')).toBeVisible();
-    await assertNoHorizontalOverflow(page);
-    if (isMobile) {
-      for (const width of [360, 414]) {
-        await page.setViewportSize({ width, height: 844 });
-        await expect(page.getByText('Ваши карты')).toBeVisible();
-        await assertNoHorizontalOverflow(page);
-      }
-    }
-
-    // Wordle daily word
-    await page.goto('/games/wordle');
-    await page.getByRole('button', { name: 'Слово дня', exact: true }).click();
-    await expect(page.getByText(/Слово дня \(/i).first()).toBeVisible();
-    await assertNoHorizontalOverflow(page);
-
     // Gomoku vs bot
     await page.goto('/games/gomoku');
     await page.getByRole('button', { name: 'Против бота', exact: true }).click();
@@ -352,13 +339,21 @@ test.describe('Tanya & Vanya PWA — End-to-End', () => {
     await expect(page.getByText(/Ждём, пока/i).first()).toBeVisible();
     await assertNoHorizontalOverflow(page);
 
-    // 11. v1.7.0–v1.21.0: Active devices, Security (Biometrics & PIN), Change Email, and FAQ page
+    // 11. Compact «Ещё» tab, Push sheet, «Профиль и безопасность» sub-page, and FAQ page
     await page.goto('/more', { waitUntil: 'domcontentloaded' });
+    await expect(page.getByRole('button', { name: /Push-уведомления/i })).toBeVisible();
+    await assertNoHorizontalOverflow(page);
+    await page
+      .getByRole('link', { name: /Профиль/i })
+      .first()
+      .click();
+    await expect(page).toHaveURL(/\/more\/profile$/);
     await expect(page.getByRole('button', { name: /Сменить почту/i })).toBeVisible();
     await expect(page.getByText('Вход по биометрии и код-паролю')).toBeVisible();
     await expect(page.getByText('Активные устройства')).toBeVisible();
     await expect(page.getByText('Это устройство')).toBeVisible();
-    await page.getByRole('link', { name: /FAQ/i }).first().click();
+    await assertNoHorizontalOverflow(page);
+    await page.goto('/faq', { waitUntil: 'domcontentloaded' });
     await expect(page.getByText('Частые вопросы (FAQ)')).toBeVisible();
     await assertNoHorizontalOverflow(page);
   });

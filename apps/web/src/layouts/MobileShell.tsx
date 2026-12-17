@@ -25,13 +25,12 @@ const ROUTE_TITLES: Record<string, string> = {
   '/together': 'Мы вдвоём',
   '/games': 'Игры',
   '/games/battleship': 'Морской бой',
-  '/games/uno': 'УНО',
-  '/games/uno-deluxe': 'УНО Deluxe',
-  '/games/wordle': '5 букв',
+  '/games/uno-deluxe': 'УНО',
   '/games/gomoku': '5 в ряд',
   '/games/quiz': 'Викторина',
   '/faq': 'FAQ',
   '/more': 'Ещё',
+  '/more/profile': 'Профиль и безопасность',
 };
 
 const NAV_ITEMS = [

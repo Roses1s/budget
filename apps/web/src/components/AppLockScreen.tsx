@@ -172,7 +172,7 @@ export function AppLockScreen({ user, onUnlocked }: AppLockScreenProps) {
             <div
               key={shakeCount}
               className={`mb-5 flex items-center gap-4 ${
-                shakeCount > 0 ? 'animate-wordle-shake' : ''
+                shakeCount > 0 ? 'animate-pin-shake' : ''
               }`}
               aria-label={`Введено цифр: ${pin.length} из 4`}
             >

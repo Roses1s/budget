@@ -54,7 +54,11 @@ const PUSH_CATEGORIES: readonly CategoryItem[] = [
   },
 ];
 
-export function PushSettingsCard() {
+interface PushSettingsCardProps {
+  embedded?: boolean;
+}
+
+export function PushSettingsCard({ embedded = false }: PushSettingsCardProps) {
   const { isStandalone } = usePwaInstall();
   const pushQuery = usePushStateQuery(true);
   const registerSub = useRegisterPushSubscriptionMutation();
@@ -172,38 +176,40 @@ export function PushSettingsCard() {
     updatePrefs.mutate({ [key]: checked });
   };
 
-  return (
-    <section className="rounded-card border border-border bg-surface p-4">
-      <div className="mb-3 flex items-center justify-between gap-2">
-        <div className="flex items-center gap-2.5">
-          <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-surface-subtle text-text-secondary">
-            {isThisDeviceRegistered ? (
-              <BellRing className="h-4 w-4 text-accent" />
-            ) : (
-              <Bell className="h-4 w-4" />
-            )}
+  const content = (
+    <>
+      {!embedded ? (
+        <div className="mb-3 flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2.5">
+            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-surface-subtle text-text-secondary">
+              {isThisDeviceRegistered ? (
+                <BellRing className="h-4 w-4 text-accent" />
+              ) : (
+                <Bell className="h-4 w-4" />
+              )}
+            </div>
+            <div>
+              <h2 className="text-sm font-semibold text-text">Push-уведомления</h2>
+              <p className="text-xs text-text-muted">События партнёра на экране блокировки</p>
+            </div>
           </div>
-          <div>
-            <h2 className="text-sm font-semibold text-text">Push-уведомления</h2>
-            <p className="text-xs text-text-muted">События партнёра на экране блокировки</p>
-          </div>
+          {data?.configured && (
+            <span
+              className={`shrink-0 rounded-full px-2.5 py-0.5 text-[11px] font-medium ${
+                isThisDeviceRegistered
+                  ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                  : 'bg-surface-subtle text-text-muted'
+              }`}
+            >
+              {isThisDeviceRegistered
+                ? 'Включены'
+                : totalDevices > 0
+                  ? `Другое устр. (${totalDevices})`
+                  : 'Выключены'}
+            </span>
+          )}
         </div>
-        {data?.configured && (
-          <span
-            className={`shrink-0 rounded-full px-2.5 py-0.5 text-[11px] font-medium ${
-              isThisDeviceRegistered
-                ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
-                : 'bg-surface-subtle text-text-muted'
-            }`}
-          >
-            {isThisDeviceRegistered
-              ? 'Включены'
-              : totalDevices > 0
-                ? `Другое устр. (${totalDevices})`
-                : 'Выключены'}
-          </span>
-        )}
-      </div>
+      ) : null}
 
       {pushQuery.isLoading ? (
         <div className="h-20 animate-pulse rounded-xl bg-surface-subtle" />
@@ -366,6 +372,12 @@ export function PushSettingsCard() {
           )}
         </div>
       )}
-    </section>
+    </>
   );
+
+  if (embedded) {
+    return <div>{content}</div>;
+  }
+
+  return <section className="rounded-card border border-border bg-surface p-4">{content}</section>;
 }
