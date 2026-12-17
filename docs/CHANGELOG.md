@@ -1,6 +1,22 @@
 # История версий
 
-## `v1.21.2` (актуальный релиз) — Рефакторинг, Батч 1 (P0: PIN/Argon2id, бэкапы, защита регулярных платежей)
+## `v1.21.3` (актуальный релиз) — Рефакторинг, Батч 2 (P1: мобильная стабильность iOS/Android и синхронизация)
+
+- **Мобильный UX (iPhone 11 iOS Safari/PWA и Samsung Galaxy A55 Android Chrome/PWA):**
+  - Исправлен каскад `.safe-pt`/`.safe-pb`/`.safe-px` (`base.css` переведён на `calc(var(--safe-*-extra, 0px) + env(...))`, включая `@media (max-height: 700px)` `.uno-deluxe-compact-header`): базовые отступы больше не обнуляются на Android/десктопе в `LoginPage`, `AppLockScreen`, `App` (офлайн-экран) и `UnoDeluxeGame`.
+  - В `LoginPage` и `AppLockScreen` добавлен вертикальный скролл `.scroll-pane` без обрезания верха в альбомной ориентации; `AppLockScreen` при `401` (истекшая сессия, не `INVALID_PIN`) сразу вызывает `forceLogoutLocal()`.
+  - Все 10 полей ввода с `text-sm`/`text-xs` (`SecurityAccessCard`, `QuizGame`, `GameWagerPicker`, `FaqPage`) переведены на `text-base lg:text-sm` / `text-base lg:text-xs` — исключён авто-зум iOS Safari на мобильных экранах (и в альбомной ориентации).
+  - Добавлена анимация `.animate-pop-in` (без `translate(-50%)`) для flex-центрированных модалок `BattleshipSummaryModal` и `RulesModal` в `UnoDeluxeGame` (убран скачок при открытии).
+  - `getSharedAudioContext()` (`games/shared/sound.ts`) теперь обрабатывает состояние `'interrupted'` (после звонка/Siri/фона на iOS) и пересоздаёт `'closed'`-контекст; `playDeluxeSound()` (`games/uno-deluxe/sound.ts`) обёрнут в `try/catch` с привязкой кэша шумового буфера к экземпляру контекста.
+  - Вынесен модульный LIFO-стек `lib/historyOverlayStack.ts` для `useHistoryDismiss` (+ перенесён `QuickAddFab`): одно нажатие «Назад» на Android закрывает только верхнюю шторку/модалку, а асинхронный `history.back()` не закрывает свежеоткрытый оверлей.
+  - Вынесен лёгкий ранний захват `beforeinstallprompt` (`lib/pwaInstall.ts`, вызывается в `main.tsx`), чтобы Android Chrome не терял событие установки до открытия вкладки «Ещё».
+- **WebSocket, обновления и Web Push:**
+  - `usePushAutoSync` сбрасывает `syncedEndpointRef` при `!enabled`, чтобы подписка перерегистрировалась после выхода и повторного входа без перезагрузки страницы.
+  - `apps/api/src/push/reminders.ts`: напоминания помечаются в `reminder_deliveries` только при `sent === true` (при временном сбое push-шлюза напоминание повторится на следующем тике); полная выгрузка `reminder_deliveries` заменена точечным поиском по `PRIMARY KEY`.
+  - `useRealtimeSync`: добавлены `['categories']` и `AUTH_ME_KEY` в массовую инвалидацию при пробуждении; общий 2-секундный throttle между `handleWakeUp` и `onopen`; убран дубль `GET /api/health` при реконнекте (`checkForAppUpdate({ skipHealth: true })` + проверка `navigator.serviceWorker?.controller` в `appUpdate.ts`); при повторяющихся обрывах `1006` онлайн перепроверяется `AUTH_ME_KEY`; зомби-сокет на iOS при таймауте `pong` отвязывается и переподключается сразу.
+- **Тесты:** добавлены 4 unit-теста `historyOverlayStack.test.ts` и 1 тест ретрая напоминания в `recurring-reminders.test.ts` (итого **115/115 Vitest**).
+
+## `v1.21.2` — Рефакторинг, Батч 1 (P0: PIN/Argon2id, бэкапы, защита регулярных платежей)
 
 - **Защита PIN, пароля и памяти от параллельных атак (`crypto.ts`, `rate-limit.ts`, `errors.ts`, `auth.ts`, `security.ts`, `app.ts`, миграция `0011_session_pin_attempts.sql`):**
   - Добавлен ограниченный семафор `Argon2ConcurrencyLimiter` (`maxConcurrent = 4`, `maxQueued = 4`, пик ~76 MiB при `MemoryMax=600M`); лишние параллельные запросы получают `429` с `Retry-After`. В `getDummyPasswordHash()` сброс кэша при ошибке, чтобы отклонённый промис не залипал.
