@@ -1,5 +1,7 @@
 import { type UnoColor } from '@budget/shared';
-import { X } from 'lucide-react';
+import { Check, Flame, X } from 'lucide-react';
+import { useEffect } from 'react';
+import { useHistoryDismiss } from '../../hooks/useHistoryDismiss';
 import { triggerHaptic } from '../../lib/haptics';
 
 interface UnoDeluxeColorWheelProps {
@@ -8,6 +10,10 @@ interface UnoDeluxeColorWheelProps {
   onClose: () => void;
   /** Количество карт каждого цвета в руке игрока для удобного выбора. */
   colorCounts?: Record<UnoColor, number>;
+  /** Показывать переключатель «УНО!», если после хода останется ровно 1 карта. */
+  showUnoToggle?: boolean;
+  unoArmed?: boolean;
+  onToggleUno?: () => void;
 }
 
 const SEGMENTS: Array<{
@@ -66,7 +72,21 @@ export function UnoDeluxeColorWheel({
   onSelect,
   onClose,
   colorCounts,
+  showUnoToggle = false,
+  unoArmed = false,
+  onToggleUno,
 }: UnoDeluxeColorWheelProps) {
+  useHistoryDismiss(open, onClose, 'uno-color-wheel');
+
+  useEffect(() => {
+    if (!open) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [open, onClose]);
+
   if (!open) return null;
 
   const maxCount = colorCounts
@@ -187,6 +207,34 @@ export function UnoDeluxeColorWheel({
             <X className="h-5 w-5" />
           </button>
         </div>
+
+        {showUnoToggle && onToggleUno ? (
+          <button
+            type="button"
+            aria-pressed={unoArmed}
+            onClick={() => {
+              triggerHaptic(14);
+              onToggleUno();
+            }}
+            className={`no-select inline-flex h-10 items-center gap-2 rounded-full px-5 text-xs font-extrabold uppercase tracking-wide text-white ring-2 transition-all active:scale-95 ${
+              unoArmed
+                ? 'bg-emerald-500 ring-emerald-200 shadow-[0_0_20px_rgba(16,185,129,0.75)]'
+                : 'bg-gradient-to-r from-amber-500 via-orange-500 to-red-600 ring-white shadow-[0_0_20px_rgba(249,115,22,0.75)]'
+            }`}
+          >
+            {unoArmed ? (
+              <>
+                <Check className="h-4 w-4 stroke-[3]" />
+                <span>УНО! будет сказано</span>
+              </>
+            ) : (
+              <>
+                <Flame className="h-4 w-4" />
+                <span>Сказать «УНО!»</span>
+              </>
+            )}
+          </button>
+        ) : null}
       </div>
     </div>
   );

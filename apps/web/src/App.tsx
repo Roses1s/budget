@@ -374,7 +374,9 @@ export function App() {
         style={{ marginTop: 'env(safe-area-inset-top, 0px)' }}
       >
         <UpdateBanner />
-        <FridgeNoteBanner note={togetherQuery.data?.currentNote ?? null} />
+        {!(pathname === '/games/uno-deluxe' && Boolean(searchParams.get('match'))) ? (
+          <FridgeNoteBanner note={togetherQuery.data?.currentNote ?? null} />
+        ) : null}
         {couponToast ? (
           <div
             role="status"

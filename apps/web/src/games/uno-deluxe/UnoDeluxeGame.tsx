@@ -1,6 +1,6 @@
 /**
  * Игра «УНО» (`/games/uno-deluxe`):
- * полноэкранный графический стол, веер карт со свайпом вверх, 3D-переворот, 3 темы стола,
+ * полноэкранный графический стол, веер карт со свайпом вверх, 3D-переворот, 4 темы стола,
  * история ходов, предзарядка «УНО!», комбо-сброс и подтверждение сдачи через `ConfirmDialog`.
  */
 import {
@@ -29,17 +29,21 @@ import {
   MoreVertical,
   Palette,
   Play,
+  RefreshCw,
   Send,
   Trophy,
   Volume2,
   VolumeX,
+  Zap,
 } from 'lucide-react';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { ConfirmDialog } from '../../components/ConfirmDialog';
 import { useMeQuery } from '../../hooks/useAuth';
+import { useHistoryDismiss } from '../../hooks/useHistoryDismiss';
 import './uno-deluxe.css';
 import { triggerHaptic } from '../../lib/haptics';
+import { isStandalonePwa } from '../../lib/pwaInstall';
 import { useRealtimeStore } from '../../store/realtime';
 import { GameSummaryModal } from '../shared/GameSummaryModal';
 import {
@@ -70,17 +74,27 @@ import { UnoDeluxeRulesModal } from './UnoDeluxeRulesModal';
 import { useUnoTimers } from './useUnoTimers';
 import {
   AURA_COLORS,
+  cycleComboFinalColor,
+  formatCardCount,
+  getComboColorVariants,
   getSpecialCallout,
   PREV_CARD_TRANSFORMS,
+  readBotSpeed,
+  readHandSortMode,
   readTableTheme,
   rectToFlightBox,
+  resolveSmartComboStart,
+  saveBotSpeed,
+  saveHandSortMode,
   saveTableTheme,
+  scaleBotDelay,
   sortHandByMode,
   TABLE_THEMES,
   THEME_ORDER,
   type ActionCallout,
   type ActiveDragState,
   type BotReplayState,
+  type BotSpeed,
   type HandSortMode,
   type OptimisticFlight,
   type TableTheme,
@@ -95,7 +109,8 @@ export function UnoDeluxeGame() {
   // Table preferences & UI state
   const [tableTheme, setTableTheme] = useState<TableTheme>(() => readTableTheme());
   const [soundEnabled, setSoundEnabled] = useState<boolean>(() => readDeluxeSoundEnabled());
-  const [sortMode, setSortMode] = useState<HandSortMode>('color');
+  const [sortMode, setSortMode] = useState<HandSortMode>(() => readHandSortMode());
+  const [botSpeed, setBotSpeed] = useState<BotSpeed>(() => readBotSpeed());
   const [selectedCardIds, setSelectedCardIds] = useState<string[]>([]);
   const [preArmedUno, setPreArmedUno] = useState(false);
   const [wildPickerCardIds, setWildPickerCardIds] = useState<string[] | null>(null);
@@ -167,7 +182,44 @@ export function UnoDeluxeGame() {
 
   const canBrowserFullscreen =
     typeof document !== 'undefined' &&
-    typeof document.documentElement.requestFullscreen === 'function';
+    typeof document.documentElement.requestFullscreen === 'function' &&
+    document.fullscreenEnabled !== false &&
+    !isStandalonePwa();
+
+  const closeMenu = useCallback(() => setShowMenu(false), []);
+  const closePhrases = useCallback(() => setShowPhrases(false), []);
+  const closeHistory = useCallback(() => setShowHistory(false), []);
+  const closeWildPicker = useCallback(() => {
+    wildPickerOriginRef.current = null;
+    setWildPickerCardIds(null);
+  }, []);
+  const closeRules = useCallback(() => setShowRules(false), []);
+
+  const botSpeedRef = useRef(botSpeed);
+  useEffect(() => {
+    botSpeedRef.current = botSpeed;
+  }, [botSpeed]);
+
+  const isTableActive = Boolean(matchId);
+  const menuDismiss = useHistoryDismiss(isTableActive && showMenu, closeMenu, 'uno-menu');
+  useHistoryDismiss(isTableActive && showPhrases, closePhrases, 'uno-phrases');
+  useHistoryDismiss(isTableActive && showHistory, closeHistory, 'uno-history');
+
+  useEffect(() => {
+    if (!isTableActive || (!showMenu && !showPhrases && !showHistory)) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      if (showMenu) {
+        setShowMenu(false);
+      } else if (showPhrases) {
+        setShowPhrases(false);
+      } else if (showHistory) {
+        setShowHistory(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isTableActive, showMenu, showPhrases, showHistory]);
 
   // Keep fullscreen state synced
   useEffect(() => {
@@ -277,10 +329,10 @@ export function UnoDeluxeGame() {
           setIsBotTransitioning(false);
           setBotReplay(nextReplay);
         },
-        delayMs,
+        scaleBotDelay(delayMs, botSpeed),
       );
     },
-    [timers],
+    [timers, botSpeed],
   );
 
   const highlightDrawnHandCard = useCallback(
@@ -400,6 +452,15 @@ export function UnoDeluxeGame() {
     saveDeluxeSoundEnabled(next);
     triggerHaptic(6);
     if (next) playDeluxeSound('select', true);
+  };
+
+  const toggleBotSpeed = () => {
+    const next: BotSpeed = botSpeed === 1 ? 2 : 1;
+    setBotSpeed(next);
+    saveBotSpeed(next);
+    setTableNotice(next === 2 ? 'Скорость бота: 2× (быстро)' : 'Скорость бота: 1× (обычная)');
+    playDeluxeSound('select', soundEnabled);
+    triggerHaptic(8);
   };
 
   // Auto-dismiss short notice after 3.2s
@@ -625,8 +686,8 @@ export function UnoDeluxeGame() {
               rotate: (i - (botPlayedCards.length - 1) / 2) * 7 + (Math.random() - 0.5) * 8,
             },
             to: rectToFlightBox(discardRect, isLast ? 0 : (i - 0.5) * 5),
-            durationMs: 300,
-            delayMs: i * 75,
+            durationMs: botSpeedRef.current === 2 ? 170 : 300,
+            delayMs: i * (botSpeedRef.current === 2 ? 40 : 75),
             arcY: 18,
             onLand: isLast
               ? fireImpact
@@ -671,10 +732,11 @@ export function UnoDeluxeGame() {
     }
 
     const comboExtraMs = botPlayedCards.length > 1 ? (botPlayedCards.length - 1) * 90 : 0;
-    const delay =
+    const baseDelay =
       step.type === 'uno' || step.type === 'catch' || step.type === 'penalty'
         ? 920
         : 800 + comboExtraMs;
+    const delay = scaleBotDelay(baseDelay, botSpeedRef.current);
     const timer = window.setTimeout(() => {
       setBotReplay((curr) => {
         if (!curr) return null;
@@ -1004,13 +1066,26 @@ export function UnoDeluxeGame() {
       }
     }
 
-    // Otherwise start fresh selection if playable
+    // Otherwise start fresh selection if playable (or auto-pair with a matching playable starter)
     if (playableSet.has(card.id)) {
       setSelectedCardIds([card.id]);
       playDeluxeSound('select', soundEnabled);
       triggerHaptic(8);
     } else {
-      triggerHaptic(4);
+      const smartPair = resolveSmartComboStart(card, displayedHand, {
+        topCard: match.topCard,
+        activeColor: match.activeColor,
+        pendingDraw: match.pendingDraw,
+        pendingDrawType: match.pendingDrawType,
+        rules: match.rules,
+      });
+      if (smartPair) {
+        setSelectedCardIds(smartPair);
+        playDeluxeSound('select', soundEnabled);
+        triggerHaptic(8);
+      } else {
+        triggerHaptic(4);
+      }
     }
   };
 
@@ -1383,7 +1458,11 @@ export function UnoDeluxeGame() {
       snapshot.set(id, el.getBoundingClientRect().left);
     }
     prevSortLeftsRef.current = snapshot;
-    setSortMode((m) => (m === 'color' ? 'value' : 'color'));
+    setSortMode((m) => {
+      const next: HandSortMode = m === 'color' ? 'value' : 'color';
+      saveHandSortMode(next);
+      return next;
+    });
   };
 
   const comboCompatibleIds = useMemo(() => {
@@ -1511,11 +1590,31 @@ export function UnoDeluxeGame() {
       (comboRemainingIds.length > 0 || selectedCards.length > 1),
     );
     const totalComboCount = selectedCards.length + comboRemainingIds.length;
+    const comboContext =
+      match && selectedCards.length > 1
+        ? {
+            topCard: match.topCard,
+            activeColor: match.activeColor,
+            pendingDraw: match.pendingDraw,
+            pendingDrawType: match.pendingDrawType,
+            rules: match.rules,
+          }
+        : null;
+    const canCycleComboColor =
+      comboContext !== null && getComboColorVariants(selectedCards, comboContext).length >= 2;
     const handleSelectAllCombo = () => {
       if (comboRemainingIds.length === 0 || busy) return;
       setSelectedCardIds([...selectedCardIds, ...comboRemainingIds]);
       playDeluxeSound('select', soundEnabled);
       triggerHaptic(10);
+    };
+    const handleCycleComboColor = () => {
+      if (!comboContext || busy) return;
+      const nextIds = cycleComboFinalColor(selectedCards, comboContext);
+      if (!nextIds) return;
+      setSelectedCardIds(nextIds);
+      playDeluxeSound('select', soundEnabled);
+      triggerHaptic(8);
     };
 
     const handleTableSurfaceClick = (e: React.MouseEvent<HTMLDivElement>) => {
@@ -1704,14 +1803,26 @@ export function UnoDeluxeGame() {
               {showMenu ? (
                 <div
                   data-uno-popover="menu"
-                  className="animate-fade-in absolute right-0 top-11 z-40 w-44 rounded-2xl border border-white/15 bg-zinc-950/95 p-1.5 text-xs shadow-2xl backdrop-blur-xl"
+                  className="animate-fade-in absolute right-0 top-11 z-40 w-48 rounded-2xl border border-white/15 bg-zinc-950/95 p-1.5 text-xs shadow-2xl backdrop-blur-xl"
                 >
+                  {match && match.mode !== 'pvp' ? (
+                    <button
+                      type="button"
+                      onClick={toggleBotSpeed}
+                      className="no-select flex w-full items-center justify-between gap-2 rounded-xl px-3 py-2 text-left text-white/90 hover:bg-white/10"
+                    >
+                      <span className="flex items-center gap-2">
+                        <Zap className="h-3.5 w-3.5" />
+                        <span>Скорость бота</span>
+                      </span>
+                      <span className="rounded-md bg-white/15 px-1.5 py-0.5 text-[10px] font-bold tabular-nums text-white">
+                        {botSpeed}×
+                      </span>
+                    </button>
+                  ) : null}
                   <button
                     type="button"
-                    onClick={() => {
-                      setShowMenu(false);
-                      setShowRules(true);
-                    }}
+                    onClick={() => menuDismiss.dismiss(() => setShowRules(true))}
                     className="no-select flex w-full items-center gap-2 rounded-xl px-3 py-2 text-left text-white/90 hover:bg-white/10"
                   >
                     <HelpCircle className="h-3.5 w-3.5" />
@@ -1720,10 +1831,7 @@ export function UnoDeluxeGame() {
                   {match && match.status === 'finished' ? (
                     <button
                       type="button"
-                      onClick={() => {
-                        setShowMenu(false);
-                        setShowSummary(true);
-                      }}
+                      onClick={() => menuDismiss.dismiss(() => setShowSummary(true))}
                       className="no-select flex w-full items-center gap-2 rounded-xl px-3 py-2 text-left text-white/90 hover:bg-white/10"
                     >
                       <Trophy className="h-3.5 w-3.5" />
@@ -1733,10 +1841,7 @@ export function UnoDeluxeGame() {
                   {match && match.status === 'playing' ? (
                     <button
                       type="button"
-                      onClick={() => {
-                        setShowMenu(false);
-                        setSurrenderConfirmOpen(true);
-                      }}
+                      onClick={() => menuDismiss.dismiss(() => setSurrenderConfirmOpen(true))}
                       disabled={surrenderMut.isPending}
                       className="no-select flex w-full items-center gap-2 rounded-xl px-3 py-2 text-left text-red-400 hover:bg-red-500/15"
                     >
@@ -1834,7 +1939,7 @@ export function UnoDeluxeGame() {
                       {match.opponentName}
                     </span>
                     <span className="rounded-full bg-black/45 px-2 py-0.5 text-[10px] font-bold tabular-nums text-white/90 ring-1 ring-white/15">
-                      {displayedOppCount} карт
+                      {formatCardCount(displayedOppCount)}
                     </span>
                     {displayedOpponentUno ? (
                       <span className="rounded-full bg-amber-500 px-2 py-0.5 text-[10px] font-black uppercase text-white shadow">
@@ -2010,7 +2115,7 @@ export function UnoDeluxeGame() {
                           onClick={() => void handleDraw()}
                           aria-label={
                             displayedPendingDraw > 0
-                              ? `Взять штраф ${displayedPendingDraw} карт`
+                              ? `Взять штраф ${formatCardCount(displayedPendingDraw, 'acc')}`
                               : 'Взять карту из колоды'
                           }
                           className={`no-select group relative transition-transform duration-200 ease-out ${
@@ -2177,9 +2282,9 @@ export function UnoDeluxeGame() {
                       ? tableNotice
                       : match.playableCardIds.length > 0
                         ? match.pendingDrawType === 'wild4'
-                          ? `Перебейте +4 или заберите ${displayedPendingDraw} карт`
-                          : `Перебейте +2 или +4, либо заберите ${displayedPendingDraw} карт`
-                        : `Нет защиты — нажмите на колоду, чтобы взять ${displayedPendingDraw} карт`}
+                          ? `Перебейте +4 или заберите ${formatCardCount(displayedPendingDraw, 'acc')}`
+                          : `Перебейте +2 или +4, либо заберите ${formatCardCount(displayedPendingDraw, 'acc')}`
+                        : `Нет защиты — нажмите на колоду, чтобы взять ${formatCardCount(displayedPendingDraw, 'acc')}`}
                 </div>
               ) : null}
 
@@ -2277,15 +2382,31 @@ export function UnoDeluxeGame() {
                         : `Есть ещё ${comboRemainingIds.length} «${firstSelectedCard?.value ?? ''}» для комбо`}
                     </span>
                   </div>
-                  {comboRemainingIds.length > 0 ? (
-                    <button
-                      type="button"
-                      disabled={busy}
-                      onClick={handleSelectAllCombo}
-                      className="no-select shrink-0 rounded-full bg-amber-300 px-2.5 py-0.5 text-[11px] font-extrabold text-zinc-950 shadow-sm active:scale-95 disabled:opacity-50"
-                    >
-                      + Все ({totalComboCount})
-                    </button>
+                  {canCycleComboColor || comboRemainingIds.length > 0 ? (
+                    <div className="flex shrink-0 items-center gap-1.5">
+                      {canCycleComboColor ? (
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={handleCycleComboColor}
+                          aria-label="Сменить итоговый цвет комбо"
+                          className="no-select inline-flex shrink-0 items-center gap-1 rounded-full bg-white/15 px-2.5 py-0.5 text-[11px] font-bold text-amber-50 ring-1 ring-amber-200/35 transition-colors hover:bg-white/25 active:scale-95 disabled:opacity-50"
+                        >
+                          <RefreshCw className="h-3 w-3" />
+                          <span>{comboRemainingIds.length > 0 ? 'Цвет' : 'Сменить цвет'}</span>
+                        </button>
+                      ) : null}
+                      {comboRemainingIds.length > 0 ? (
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={handleSelectAllCombo}
+                          className="no-select shrink-0 rounded-full bg-amber-300 px-2.5 py-0.5 text-[11px] font-extrabold text-zinc-950 shadow-sm active:scale-95 disabled:opacity-50"
+                        >
+                          + Все ({totalComboCount})
+                        </button>
+                      ) : null}
+                    </div>
                   ) : null}
                 </div>
               ) : null}
@@ -2477,20 +2598,25 @@ export function UnoDeluxeGame() {
         <UnoDeluxeColorWheel
           open={Boolean(wildPickerCardIds)}
           colorCounts={handColorCounts}
+          showUnoToggle={Boolean(
+            match && wildPickerCardIds && match.myHand.length - wildPickerCardIds.length === 1,
+          )}
+          unoArmed={preArmedUno}
+          onToggleUno={() => {
+            playDeluxeSound('select', soundEnabled);
+            setPreArmedUno((v) => !v);
+          }}
           onSelect={(color) => {
             if (!wildPickerCardIds) return;
             const originRect = wildPickerOriginRef.current ?? undefined;
             wildPickerOriginRef.current = null;
             void executePlay(wildPickerCardIds, color, originRect);
           }}
-          onClose={() => {
-            wildPickerOriginRef.current = null;
-            setWildPickerCardIds(null);
-          }}
+          onClose={closeWildPicker}
         />
 
         {/* Rules Modal */}
-        <UnoDeluxeRulesModal open={showRules} onClose={() => setShowRules(false)} />
+        <UnoDeluxeRulesModal open={showRules} onClose={closeRules} />
 
         {/* Surrender / cancel confirmation */}
         <ConfirmDialog

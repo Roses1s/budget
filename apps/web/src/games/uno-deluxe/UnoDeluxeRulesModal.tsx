@@ -1,4 +1,6 @@
 import { X } from 'lucide-react';
+import { useEffect } from 'react';
+import { useHistoryDismiss } from '../../hooks/useHistoryDismiss';
 
 interface UnoDeluxeRulesModalProps {
   open: boolean;
@@ -6,6 +8,17 @@ interface UnoDeluxeRulesModalProps {
 }
 
 export function UnoDeluxeRulesModal({ open, onClose }: UnoDeluxeRulesModalProps) {
+  useHistoryDismiss(open, onClose, 'uno-rules');
+
+  useEffect(() => {
+    if (!open) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [open, onClose]);
+
   if (!open) return null;
   return (
     <div
@@ -42,9 +55,9 @@ export function UnoDeluxeRulesModal({ open, onClose }: UnoDeluxeRulesModalProps)
             дополнительный ход!
           </p>
           <p>
-            <strong className="text-text">Комбо:</strong> можно выбрать сразу несколько карт одного
-            номинала (например, две «7» или два «+2») и сбросить их за один ход — цвет задаёт
-            последняя выбранная.
+            <strong className="text-text">Комбо:</strong> можно выбрать сразу несколько цифровых
+            карт <strong>0–9</strong> одного номинала (например, две «7» любых цветов) и сбросить их
+            за один ход — цвет задаёт последняя выбранная.
           </p>
           <p>
             <strong className="text-text">Цепочка +2/+4 (если выбрана):</strong> штраф можно
