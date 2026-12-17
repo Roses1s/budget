@@ -1,6 +1,7 @@
 import {
   DEFAULT_PUSH_PREFERENCES,
   formatMoney,
+  parseDeviceLabelFromUa,
   type DeletePushSubscriptionInput,
   type PushCategory,
   type PushPreferences,
@@ -9,7 +10,7 @@ import {
   type PushTestResponse,
   type UpdatePushPreferencesInput,
 } from '@budget/shared';
-import { and, desc, eq, ne } from 'drizzle-orm';
+import { and, desc, eq, isNull, ne, or } from 'drizzle-orm';
 import crypto from 'node:crypto';
 import { sendNotification } from 'web-push';
 import { type AppDb } from '../db/index.js';
@@ -99,46 +100,32 @@ export function isAllowedPushEndpoint(rawUrl: string): boolean {
   return true;
 }
 
-export function parseDeviceLabelFromUa(ua: string): string {
-  const raw = ua || '';
-  const isIphone = /iPhone/i.test(raw);
-  const isIpad = /iPad/i.test(raw);
-  const isAndroid = /Android/i.test(raw);
-  const isWindows = /Windows/i.test(raw);
-  const isMac = /Macintosh|Mac OS X/i.test(raw) && !isIphone && !isIpad;
-  const isLinux = /Linux/i.test(raw) && !isAndroid;
+export { parseDeviceLabelFromUa };
 
-  const os = isIphone
-    ? 'iPhone'
-    : isIpad
-      ? 'iPad'
-      : isAndroid
-        ? 'Android'
-        : isWindows
-          ? 'Windows'
-          : isMac
-            ? 'macOS'
-            : isLinux
-              ? 'Linux'
-              : 'Устройство';
+export function removePushSubscriptionsForSession(
+  conn: Pick<AppDb, 'delete'>,
+  sessionId: string,
+): void {
+  conn.delete(pushSubscriptions).where(eq(pushSubscriptions.sessionId, sessionId)).run();
+}
 
-  const browser = /SamsungBrowser/i.test(raw)
-    ? 'Samsung Internet'
-    : /YaBrowser/i.test(raw)
-      ? 'Яндекс Браузер'
-      : /Edg\//i.test(raw)
-        ? 'Edge'
-        : /OPR\/|Opera/i.test(raw)
-          ? 'Opera'
-          : /Firefox|FxiOS/i.test(raw)
-            ? 'Firefox'
-            : /Chrome|CriOS/i.test(raw)
-              ? 'Chrome'
-              : /Safari/i.test(raw)
-                ? 'Safari'
-                : '';
-
-  return browser ? `${os} · ${browser}` : os;
+/**
+ * Deletes all push subscriptions of a user (optionally keeping `exceptSessionId`) in a single query.
+ * Designed to run inside the same `db.transaction` that deletes the corresponding `sessions` rows,
+ * including rows whose `session_id` is `NULL` (legacy/detached subscriptions).
+ */
+export function removePushSubscriptionsForUser(
+  conn: Pick<AppDb, 'delete'>,
+  userId: string,
+  exceptSessionId?: string,
+): void {
+  const condition = exceptSessionId
+    ? and(
+        eq(pushSubscriptions.userId, userId),
+        or(isNull(pushSubscriptions.sessionId), ne(pushSubscriptions.sessionId, exceptSessionId)),
+      )
+    : eq(pushSubscriptions.userId, userId);
+  conn.delete(pushSubscriptions).where(condition).run();
 }
 
 export function truncatePushText(text: string, maxLen = 90): string {
@@ -368,25 +355,11 @@ export class PushService {
   }
 
   deleteSubscriptionsForSession(sessionId: string): void {
-    this.db.delete(pushSubscriptions).where(eq(pushSubscriptions.sessionId, sessionId)).run();
+    removePushSubscriptionsForSession(this.db, sessionId);
   }
 
   deleteSubscriptionsForUser(userId: string, exceptSessionId?: string): void {
-    if (exceptSessionId) {
-      const rows = this.db
-        .select({ id: pushSubscriptions.id, sessionId: pushSubscriptions.sessionId })
-        .from(pushSubscriptions)
-        .where(eq(pushSubscriptions.userId, userId))
-        .all();
-
-      for (const row of rows) {
-        if (row.sessionId !== exceptSessionId) {
-          this.db.delete(pushSubscriptions).where(eq(pushSubscriptions.id, row.id)).run();
-        }
-      }
-      return;
-    }
-    this.db.delete(pushSubscriptions).where(eq(pushSubscriptions.userId, userId)).run();
+    removePushSubscriptionsForUser(this.db, userId, exceptSessionId);
   }
 
   private async deliverToUser(

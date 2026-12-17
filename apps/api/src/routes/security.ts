@@ -5,6 +5,7 @@
  *   на `/login` и быстрой разблокировки экрана App Lock.
  */
 import {
+  parseDeviceLabelFromUa,
   registerPasskeyOptionsSchema,
   removePinSchema,
   renamePasskeySchema,
@@ -21,12 +22,20 @@ import {
   type AuthenticatorTransport,
   type RegistrationResponseJSON,
 } from '@simplewebauthn/server';
-import { and, desc, eq, ne, sql } from 'drizzle-orm';
+import { and, desc, eq, sql } from 'drizzle-orm';
 import { type FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { type AppDb } from '../db/index.js';
 import { sessions, users, webauthnCredentials, type WebAuthnCredentialRow } from '../db/schema.js';
 import { type AppEnv } from '../env.js';
+import {
+  assertCurrentPassword,
+  assertRateLimitAllowed,
+  extractIpKey,
+  extractUserAgent,
+  PASSWORD_RATE_LIMIT_MESSAGE,
+  reserveRateLimitOrThrow,
+} from '../lib/auth-helpers.js';
 import { generateId, hashPassword, verifyPassword } from '../lib/crypto.js';
 import { HttpError } from '../lib/errors.js';
 import { LoginRateLimiter } from '../lib/rate-limit.js';
@@ -36,9 +45,9 @@ import {
   createSession,
   setSessionCookie,
 } from '../plugins/auth.js';
-import { type PushService } from '../push/service.js';
+import { removePushSubscriptionsForSession, type PushService } from '../push/service.js';
 import { type RealtimeHub } from '../realtime/hub.js';
-import { getUserPasskeyCount, toPartnerDto, toUserDto } from '../services/users.js';
+import { getPartner, getUserPasskeyCount, toUserDto } from '../services/users.js';
 
 export interface SecurityRoutesDeps {
   db: AppDb;
@@ -79,39 +88,6 @@ const verifyAuthBodySchema = z.object({
   challengeId: z.string().min(1).max(120),
   response: z.unknown(),
 });
-
-function inferDeviceName(userAgent: string): string {
-  const ua = userAgent || '';
-  const browser = /Edg\//i.test(ua)
-    ? 'Edge'
-    : /YaBrowser/i.test(ua)
-      ? 'Яндекс'
-      : /Firefox|FxiOS/i.test(ua)
-        ? 'Firefox'
-        : /SamsungBrowser/i.test(ua)
-          ? 'Samsung Internet'
-          : /Chrome|CriOS/i.test(ua)
-            ? 'Chrome'
-            : /Safari/i.test(ua)
-              ? 'Safari'
-              : 'Браузер';
-
-  const os = /iPhone/i.test(ua)
-    ? 'iPhone'
-    : /iPad/i.test(ua)
-      ? 'iPad'
-      : /Android/i.test(ua)
-        ? 'Android'
-        : /Macintosh|Mac OS/i.test(ua)
-          ? 'Mac'
-          : /Windows/i.test(ua)
-            ? 'Windows'
-            : /Linux/i.test(ua)
-              ? 'Linux'
-              : 'Устройство';
-
-  return `${os} · ${browser}`;
-}
 
 function parseTransports(raw: string): AuthenticatorTransport[] {
   try {
@@ -165,13 +141,8 @@ function resolveWebAuthnConfig(
   return { rpID, expectedOrigin: [...origins] };
 }
 
-function getPartner(db: AppDb, userId: string) {
-  const row = db.select().from(users).where(ne(users.id, userId)).get();
-  return row ? toPartnerDto(row) : null;
-}
-
 export function registerSecurityRoutes(app: FastifyInstance, deps: SecurityRoutesDeps): void {
-  const { db, env, loginRateLimiter, hub, push } = deps;
+  const { db, env, loginRateLimiter, hub } = deps;
   const now = deps.now ?? (() => Date.now());
   const requireAuth = createRequireAuth(db, env, now);
 
@@ -280,56 +251,33 @@ export function registerSecurityRoutes(app: FastifyInstance, deps: SecurityRoute
     return item;
   }
 
-  async function assertCurrentPassword(
-    userId: string,
-    passwordHash: string,
-    currentPassword: string,
-    reply: { header: (name: string, value: string) => unknown },
-  ): Promise<void> {
-    const rateKey = `profile-auth:${userId}`;
-    const reservation = passwordCheckLimiter.consume(rateKey);
-    if (!reservation.status.allowed) {
-      reply.header('Retry-After', String(reservation.status.retryAfterSeconds));
-      throw new HttpError(429, 'Слишком много попыток проверки пароля. Подождите 15 минут.');
-    }
-
-    let ok: boolean;
-    try {
-      ok = await verifyPassword(passwordHash, currentPassword);
-    } catch (err) {
-      reservation.release();
-      throw err;
-    }
-    if (!ok) {
-      const updated = passwordCheckLimiter.check(rateKey);
-      if (!updated.allowed) {
-        reply.header('Retry-After', String(updated.retryAfterSeconds));
-      }
-      throw new HttpError(401, 'Текущий пароль указан неверно');
-    }
-    passwordCheckLimiter.reset(rateKey);
-  }
-
   function revokeSessionForPinLockout(
     sessionId: string,
     reply: Parameters<typeof clearSessionCookie>[0],
   ): void {
-    push?.deleteSubscriptionsForSession(sessionId);
-    db.delete(sessions).where(eq(sessions.id, sessionId)).run();
+    db.transaction((tx) => {
+      removePushSubscriptionsForSession(tx, sessionId);
+      tx.delete(sessions).where(eq(sessions.id, sessionId)).run();
+    });
     hub?.disconnectSession(sessionId);
     clearSessionCookie(reply, env);
   }
 
   // ==================== 4-DIGIT PIN CODE ====================
 
-  app.post('/api/auth/pin', { preHandler: [requireAuth] }, async (request, reply) => {
-    const input = setPinSchema.parse(request.body);
-    await assertCurrentPassword(
-      request.currentUser.id,
-      request.currentUser.passwordHash,
-      input.currentPassword,
-      reply,
+  app.post('/api/auth/pin', { preHandler: [requireAuth] }, async (request) => {
+    assertRateLimitAllowed(
+      passwordCheckLimiter,
+      `profile-auth:${request.currentUser.id}`,
+      PASSWORD_RATE_LIMIT_MESSAGE,
     );
+    const input = setPinSchema.parse(request.body);
+    await assertCurrentPassword({
+      limiter: passwordCheckLimiter,
+      userId: request.currentUser.id,
+      passwordHash: request.currentUser.passwordHash,
+      currentPassword: input.currentPassword,
+    });
 
     const pinHash = await hashPassword(input.pin);
     const ts = now();
@@ -350,14 +298,19 @@ export function registerSecurityRoutes(app: FastifyInstance, deps: SecurityRoute
     return { user: toUserDto(updated, getUserPasskeyCount(db, updated.id)) };
   });
 
-  app.delete('/api/auth/pin', { preHandler: [requireAuth] }, async (request, reply) => {
-    const input = removePinSchema.parse(request.body);
-    await assertCurrentPassword(
-      request.currentUser.id,
-      request.currentUser.passwordHash,
-      input.currentPassword,
-      reply,
+  app.delete('/api/auth/pin', { preHandler: [requireAuth] }, async (request) => {
+    assertRateLimitAllowed(
+      passwordCheckLimiter,
+      `profile-auth:${request.currentUser.id}`,
+      PASSWORD_RATE_LIMIT_MESSAGE,
     );
+    const input = removePinSchema.parse(request.body);
+    await assertCurrentPassword({
+      limiter: passwordCheckLimiter,
+      userId: request.currentUser.id,
+      passwordHash: request.currentUser.passwordHash,
+      currentPassword: input.currentPassword,
+    });
 
     const ts = now();
     db.transaction((tx) => {
@@ -385,22 +338,15 @@ export function registerSecurityRoutes(app: FastifyInstance, deps: SecurityRoute
     }
 
     if (inFlightPinSessions.has(request.sessionId)) {
-      reply.header('Retry-After', '1');
-      return reply.code(429).send({
-        error: 'Проверка код-пароля уже выполняется. Подождите секунду.',
-        retryAfterSeconds: 1,
-      });
+      throw new HttpError(429, 'Проверка код-пароля уже выполняется. Подождите секунду.', 1);
     }
 
     const userPinKey = `pin-user:${user.id}`;
-    const userPinReservation = userPinRateLimiter.consume(userPinKey);
-    if (!userPinReservation.status.allowed) {
-      reply.header('Retry-After', String(userPinReservation.status.retryAfterSeconds));
-      return reply.code(429).send({
-        error: 'Слишком много неверных попыток код-пароля. Войдите по паролю или попробуйте позже.',
-        retryAfterSeconds: userPinReservation.status.retryAfterSeconds,
-      });
-    }
+    const userPinReservation = reserveRateLimitOrThrow(
+      userPinRateLimiter,
+      userPinKey,
+      'Слишком много неверных попыток код-пароля. Войдите по паролю или попробуйте позже.',
+    );
 
     // Atomically increment persisted attempt counter BEFORE async Argon2id (fail-closed on crash/restart)
     const incremented = db
@@ -537,10 +483,20 @@ export function registerSecurityRoutes(app: FastifyInstance, deps: SecurityRoute
   app.post(
     '/api/auth/passkeys/register/options',
     { preHandler: [requireAuth] },
-    async (request, reply) => {
-      const input = registerPasskeyOptionsSchema.parse(request.body);
+    async (request) => {
       const user = request.currentUser;
-      await assertCurrentPassword(user.id, user.passwordHash, input.currentPassword, reply);
+      assertRateLimitAllowed(
+        passwordCheckLimiter,
+        `profile-auth:${user.id}`,
+        PASSWORD_RATE_LIMIT_MESSAGE,
+      );
+      const input = registerPasskeyOptionsSchema.parse(request.body);
+      await assertCurrentPassword({
+        limiter: passwordCheckLimiter,
+        userId: user.id,
+        passwordHash: user.passwordHash,
+        currentPassword: input.currentPassword,
+      });
 
       const { rpID } = resolveWebAuthnConfig(env, request.headers.origin);
 
@@ -597,9 +553,8 @@ export function registerSecurityRoutes(app: FastifyInstance, deps: SecurityRoute
 
     const { credential, credentialDeviceType, credentialBackedUp } = verification.registrationInfo;
     const ts = now();
-    const userAgent =
-      typeof request.headers['user-agent'] === 'string' ? request.headers['user-agent'] : '';
-    const deviceName = body.deviceName?.trim() || inferDeviceName(userAgent);
+    const userAgent = extractUserAgent(request);
+    const deviceName = body.deviceName?.trim() || parseDeviceLabelFromUa(userAgent);
     const id = generateId('pk');
 
     const duplicate = db
@@ -639,26 +594,23 @@ export function registerSecurityRoutes(app: FastifyInstance, deps: SecurityRoute
     };
   });
 
-  app.post('/api/auth/passkeys/login/options', async (request, reply) => {
-    const ipKey = `ip:${request.ip || 'unknown'}`;
-    const ipStatus = loginRateLimiter.check(ipKey);
-    if (!ipStatus.allowed) {
-      reply.header('Retry-After', String(ipStatus.retryAfterSeconds));
-      throw new HttpError(429, 'Слишком много попыток входа. Попробуйте позже.');
-    }
-
-    const globalStatus = globalLoginRateLimiter.check('global');
-    if (!globalStatus.allowed) {
-      reply.header('Retry-After', String(globalStatus.retryAfterSeconds));
-      throw new HttpError(429, 'Слишком много попыток входа. Попробуйте позже.');
-    }
-
-    const optStatus = passkeyLoginOptionsLimiter.check(ipKey);
-    if (!optStatus.allowed) {
-      reply.header('Retry-After', String(optStatus.retryAfterSeconds));
-      throw new HttpError(429, 'Слишком частые запросы биометрии. Подождите пару минут.');
-    }
-    passkeyLoginOptionsLimiter.recordAttempt(ipKey);
+  app.post('/api/auth/passkeys/login/options', async (request) => {
+    const ipKey = extractIpKey(request);
+    assertRateLimitAllowed(
+      loginRateLimiter,
+      ipKey,
+      'Слишком много попыток входа. Попробуйте позже.',
+    );
+    assertRateLimitAllowed(
+      globalLoginRateLimiter,
+      'global',
+      'Слишком много попыток входа. Попробуйте позже.',
+    );
+    reserveRateLimitOrThrow(
+      passkeyLoginOptionsLimiter,
+      ipKey,
+      'Слишком частые запросы биометрии. Подождите пару минут.',
+    );
 
     const { rpID } = resolveWebAuthnConfig(env, request.headers.origin);
     const options = await generateAuthenticationOptions({
@@ -671,18 +623,17 @@ export function registerSecurityRoutes(app: FastifyInstance, deps: SecurityRoute
   });
 
   app.post('/api/auth/passkeys/login/verify', async (request, reply) => {
-    const ipKey = `ip:${request.ip || 'unknown'}`;
-    const ipStatus = loginRateLimiter.check(ipKey);
-    if (!ipStatus.allowed) {
-      reply.header('Retry-After', String(ipStatus.retryAfterSeconds));
-      throw new HttpError(429, 'Слишком много попыток входа. Попробуйте позже.');
-    }
-
-    const globalStatus = globalLoginRateLimiter.check('global');
-    if (!globalStatus.allowed) {
-      reply.header('Retry-After', String(globalStatus.retryAfterSeconds));
-      throw new HttpError(429, 'Слишком много попыток входа. Попробуйте позже.');
-    }
+    const ipKey = extractIpKey(request);
+    assertRateLimitAllowed(
+      loginRateLimiter,
+      ipKey,
+      'Слишком много попыток входа. Попробуйте позже.',
+    );
+    assertRateLimitAllowed(
+      globalLoginRateLimiter,
+      'global',
+      'Слишком много попыток входа. Попробуйте позже.',
+    );
 
     const body = verifyAuthBodySchema.parse(request.body);
     const stored = consumeChallenge(body.challengeId, 'login', null);
@@ -754,8 +705,7 @@ export function registerSecurityRoutes(app: FastifyInstance, deps: SecurityRoute
     loginRateLimiter.reset(ipKey);
     userPinRateLimiter.reset(`pin-user:${user.id}`);
 
-    const userAgent =
-      typeof request.headers['user-agent'] === 'string' ? request.headers['user-agent'] : '';
+    const userAgent = extractUserAgent(request);
     const session = createSession(db, user.id, userAgent, env.SESSION_TTL_DAYS, ts);
     setSessionCookie(reply, session.token, env);
 
@@ -791,89 +741,82 @@ export function registerSecurityRoutes(app: FastifyInstance, deps: SecurityRoute
     return { challengeId, options };
   });
 
-  app.post(
-    '/api/auth/passkeys/unlock/verify',
-    { preHandler: [requireAuth] },
-    async (request, reply) => {
-      const unlockRateKey = `unlock:${request.sessionId}`;
-      const unlockRate = passkeyUnlockLimiter.check(unlockRateKey);
-      if (!unlockRate.allowed) {
-        reply.header('Retry-After', String(unlockRate.retryAfterSeconds));
-        throw new HttpError(
-          429,
-          'Слишком много попыток биометрии. Подождите пару минут или введите код-пароль.',
-        );
-      }
+  app.post('/api/auth/passkeys/unlock/verify', { preHandler: [requireAuth] }, async (request) => {
+    const unlockRateKey = `unlock:${request.sessionId}`;
+    assertRateLimitAllowed(
+      passkeyUnlockLimiter,
+      unlockRateKey,
+      'Слишком много попыток биометрии. Подождите пару минут или введите код-пароль.',
+    );
 
-      const body = verifyAuthBodySchema.parse(request.body);
-      const user = request.currentUser;
-      const stored = consumeChallenge(body.challengeId, 'unlock', user.id);
-      const authResponse = body.response as AuthenticationResponseJSON;
-      if (!authResponse || typeof authResponse.id !== 'string') {
-        passkeyUnlockLimiter.recordAttempt(unlockRateKey);
-        throw new HttpError(400, 'Некорректный ответ биометрии');
-      }
+    const body = verifyAuthBodySchema.parse(request.body);
+    const user = request.currentUser;
+    const stored = consumeChallenge(body.challengeId, 'unlock', user.id);
+    const authResponse = body.response as AuthenticationResponseJSON;
+    if (!authResponse || typeof authResponse.id !== 'string') {
+      passkeyUnlockLimiter.recordAttempt(unlockRateKey);
+      throw new HttpError(400, 'Некорректный ответ биометрии');
+    }
 
-      const credRow = db
-        .select()
-        .from(webauthnCredentials)
-        .where(
-          and(
-            eq(webauthnCredentials.credentialId, authResponse.id),
-            eq(webauthnCredentials.userId, user.id),
-          ),
-        )
-        .get();
+    const credRow = db
+      .select()
+      .from(webauthnCredentials)
+      .where(
+        and(
+          eq(webauthnCredentials.credentialId, authResponse.id),
+          eq(webauthnCredentials.userId, user.id),
+        ),
+      )
+      .get();
 
-      if (!credRow) {
-        passkeyUnlockLimiter.recordAttempt(unlockRateKey);
-        throw new HttpError(403, 'Ключ не принадлежит текущему аккаунту');
-      }
+    if (!credRow) {
+      passkeyUnlockLimiter.recordAttempt(unlockRateKey);
+      throw new HttpError(403, 'Ключ не принадлежит текущему аккаунту');
+    }
 
-      const { rpID, expectedOrigin } = resolveWebAuthnConfig(env, request.headers.origin);
-      let verification;
-      try {
-        verification = await verifyAuthenticationResponse({
-          response: authResponse,
-          expectedChallenge: stored.challenge,
-          expectedOrigin,
-          expectedRPID: rpID,
-          credential: {
-            id: credRow.credentialId,
-            publicKey: new Uint8Array(Buffer.from(credRow.publicKey, 'base64')),
-            counter: credRow.counter,
-            transports: parseTransports(credRow.transports),
-          },
-          requireUserVerification: true,
-        });
-      } catch {
-        passkeyUnlockLimiter.recordAttempt(unlockRateKey);
-        throw new HttpError(401, 'Не удалось подтвердить биометрию');
-      }
+    const { rpID, expectedOrigin } = resolveWebAuthnConfig(env, request.headers.origin);
+    let verification;
+    try {
+      verification = await verifyAuthenticationResponse({
+        response: authResponse,
+        expectedChallenge: stored.challenge,
+        expectedOrigin,
+        expectedRPID: rpID,
+        credential: {
+          id: credRow.credentialId,
+          publicKey: new Uint8Array(Buffer.from(credRow.publicKey, 'base64')),
+          counter: credRow.counter,
+          transports: parseTransports(credRow.transports),
+        },
+        requireUserVerification: true,
+      });
+    } catch {
+      passkeyUnlockLimiter.recordAttempt(unlockRateKey);
+      throw new HttpError(401, 'Не удалось подтвердить биометрию');
+    }
 
-      if (!verification.verified) {
-        passkeyUnlockLimiter.recordAttempt(unlockRateKey);
-        throw new HttpError(401, 'Не удалось подтвердить биометрию');
-      }
+    if (!verification.verified) {
+      passkeyUnlockLimiter.recordAttempt(unlockRateKey);
+      throw new HttpError(401, 'Не удалось подтвердить биометрию');
+    }
 
-      const ts = now();
-      db.update(webauthnCredentials)
-        .set({
-          counter: verification.authenticationInfo.newCounter,
-          lastUsedAt: ts,
-        })
-        .where(eq(webauthnCredentials.id, credRow.id))
-        .run();
+    const ts = now();
+    db.update(webauthnCredentials)
+      .set({
+        counter: verification.authenticationInfo.newCounter,
+        lastUsedAt: ts,
+      })
+      .where(eq(webauthnCredentials.id, credRow.id))
+      .run();
 
-      // Unlocking via biometrics also clears any prior PIN/unlock attempt counters for this session
-      db.update(sessions)
-        .set({ pinFailedAttempts: 0 })
-        .where(eq(sessions.id, request.sessionId))
-        .run();
-      userPinRateLimiter.reset(`pin-user:${user.id}`);
-      passkeyUnlockLimiter.reset(unlockRateKey);
+    // Unlocking via biometrics also clears any prior PIN/unlock attempt counters for this session
+    db.update(sessions)
+      .set({ pinFailedAttempts: 0 })
+      .where(eq(sessions.id, request.sessionId))
+      .run();
+    userPinRateLimiter.reset(`pin-user:${user.id}`);
+    passkeyUnlockLimiter.reset(unlockRateKey);
 
-      return { ok: true as const };
-    },
-  );
+    return { ok: true as const };
+  });
 }

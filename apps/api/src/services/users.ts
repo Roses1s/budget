@@ -1,5 +1,5 @@
 import { hexColorSchema, type PartnerDto, type UserDto } from '@budget/shared';
-import { count, eq } from 'drizzle-orm';
+import { count, eq, ne } from 'drizzle-orm';
 import { z } from 'zod';
 import { type AppDb } from '../db/index.js';
 import { users, webauthnCredentials, type UserRow } from '../db/schema.js';
@@ -54,12 +54,25 @@ export function toUserDto(row: UserRow, passkeyCount = 0): UserDto {
   };
 }
 
-export function toPartnerDto(row: UserRow): PartnerDto {
+export function toPartnerDto(row: Pick<UserRow, 'id' | 'name' | 'avatarColor'>): PartnerDto {
   return {
     id: row.id,
     name: row.name,
     avatarColor: row.avatarColor,
   };
+}
+
+export function getPartner(db: Pick<AppDb, 'select'>, userId: string): PartnerDto | null {
+  const row = db
+    .select({
+      id: users.id,
+      name: users.name,
+      avatarColor: users.avatarColor,
+    })
+    .from(users)
+    .where(ne(users.id, userId))
+    .get();
+  return row ? toPartnerDto(row) : null;
 }
 
 export function getUsersCount(db: AppDb): number {

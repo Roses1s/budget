@@ -62,7 +62,7 @@ describe('Security API: 4-digit PIN & WebAuthn Passkeys (v1.21.0)', () => {
       headers: { cookie: vanyaCookie },
       payload: { pin: '2580', currentPassword: 'WrongPassword!' },
     });
-    expect(badPassRes.statusCode).toBe(401);
+    expect(badPassRes.statusCode).toBe(400);
 
     // Set PIN with valid password
     const setRes = await harness.app.inject({
@@ -150,7 +150,7 @@ describe('Security API: 4-digit PIN & WebAuthn Passkeys (v1.21.0)', () => {
       headers: { cookie: vanyaCookie },
       payload: { currentPassword: 'WrongPassword!' },
     });
-    expect(wrongPassReg.statusCode).toBe(401);
+    expect(wrongPassReg.statusCode).toBe(400);
 
     // Registration options succeed with valid password
     const regOptRes = await harness.app.inject({
@@ -353,7 +353,7 @@ describe('Security API: 4-digit PIN & WebAuthn Passkeys (v1.21.0)', () => {
       headers: { cookie: vanyaCookie },
       payload: { pin: '1234', currentPassword: 'WrongPass2!' },
     });
-    expect(bad2.statusCode).toBe(401);
+    expect(bad2.statusCode).toBe(400);
 
     const bad3 = await harness.app.inject({
       method: 'POST',
@@ -361,7 +361,7 @@ describe('Security API: 4-digit PIN & WebAuthn Passkeys (v1.21.0)', () => {
       headers: { cookie: vanyaCookie },
       payload: { currentPassword: 'WrongPass3!' },
     });
-    expect(bad3.statusCode).toBe(401);
+    expect(bad3.statusCode).toBe(400);
 
     const bad4 = await harness.app.inject({
       method: 'POST',
@@ -377,9 +377,9 @@ describe('Security API: 4-digit PIN & WebAuthn Passkeys (v1.21.0)', () => {
       headers: { cookie: vanyaCookie },
       payload: { currentPassword: 'WrongPass5!' },
     });
-    expect(bad5.statusCode).toBe(401);
+    expect(bad5.statusCode).toBe(400);
 
-    // 6th attempt on ANY password-protected endpoint returns 429 + Retry-After
+    // 6th attempt on ANY password-protected endpoint returns 429 + Retry-After + retryAfterSeconds
     const blocked = await harness.app.inject({
       method: 'POST',
       url: '/api/auth/passkeys/register/options',
@@ -388,6 +388,7 @@ describe('Security API: 4-digit PIN & WebAuthn Passkeys (v1.21.0)', () => {
     });
     expect(blocked.statusCode).toBe(429);
     expect(blocked.headers['retry-after']).toBeDefined();
+    expect((blocked.json() as { retryAfterSeconds?: number }).retryAfterSeconds).toBeGreaterThan(0);
 
     // 2. Challenge pool isolation: 120 unauthenticated login/options from distinct IPs do NOT evict Tanya's auth challenge
     const tanyaReg = await harness.app.inject({
@@ -434,6 +435,9 @@ describe('Security API: 4-digit PIN & WebAuthn Passkeys (v1.21.0)', () => {
     });
     expect(cappedOpt.statusCode).toBe(429);
     expect(cappedOpt.headers['retry-after']).toBeDefined();
+    expect((cappedOpt.json() as { retryAfterSeconds?: number }).retryAfterSeconds).toBeGreaterThan(
+      0,
+    );
 
     // 4. Email change revokes push subscriptions on other sessions while keeping current session's push
     const tanyaMe = (
@@ -529,6 +533,9 @@ describe('Security API: 4-digit PIN & WebAuthn Passkeys (v1.21.0)', () => {
     });
     expect(blockedUnlock.statusCode).toBe(429);
     expect(blockedUnlock.headers['retry-after']).toBeDefined();
+    expect(
+      (blockedUnlock.json() as { retryAfterSeconds?: number }).retryAfterSeconds,
+    ).toBeGreaterThan(0);
 
     // 6. globalLoginRateLimiter triggers after 20 failed passkeys/login/verify attempts across distinct IPs
     for (let i = 0; i < 20; i++) {
@@ -725,5 +732,141 @@ describe('Security API: 4-digit PIN & WebAuthn Passkeys (v1.21.0)', () => {
     }
     expect(await Promise.all([p1, p2, p3, p4])).toEqual(['ok', 'ok', 'ok', 'ok']);
     expect(maxObservedActive).toBe(2);
+  });
+
+  it('hands off Argon2ConcurrencyLimiter slot directly without allowing a caller to barge in, applies 0012_indexes, and purges detached push subscriptions on password change', async () => {
+    // 1. Direct slot handoff: with maxConcurrent=1, launching t3 right after t1 settles (in the
+    // microtask gap before t2 resumes) must queue t3 instead of bumping active to 2.
+    const limiter = new Argon2ConcurrencyLimiter(1, 2);
+    const order: string[] = [];
+    let active = 0;
+    let maxActive = 0;
+    let releaseT1!: () => void;
+    let releaseT2!: () => void;
+    let releaseT3!: () => void;
+    let t3Promise: Promise<string> | null = null;
+
+    const t1 = limiter.run(async () => {
+      active += 1;
+      maxActive = Math.max(maxActive, active);
+      order.push('start:1');
+      await new Promise<void>((r) => {
+        releaseT1 = r;
+      });
+      active -= 1;
+      order.push('end:1');
+      return '1';
+    });
+    const t2 = limiter.run(async () => {
+      active += 1;
+      maxActive = Math.max(maxActive, active);
+      order.push('start:2');
+      await new Promise<void>((r) => {
+        releaseT2 = r;
+      });
+      active -= 1;
+      order.push('end:2');
+      return '2';
+    });
+
+    // Attach continuation right on t1's promise (runs in the microtask turn while t2 is waking up)
+    const barged = t1.then(() => {
+      t3Promise = limiter.run(async () => {
+        active += 1;
+        maxActive = Math.max(maxActive, active);
+        order.push('start:3');
+        await new Promise<void>((r) => {
+          releaseT3 = r;
+        });
+        active -= 1;
+        order.push('end:3');
+        return '3';
+      });
+    });
+
+    releaseT1();
+    await barged;
+    await Promise.resolve();
+    await Promise.resolve();
+    releaseT2();
+    await Promise.resolve();
+    await Promise.resolve();
+    await Promise.resolve();
+    releaseT3();
+
+    expect(await Promise.all([t1, t2, t3Promise!])).toEqual(['1', '2', '3']);
+    expect(maxActive).toBe(1);
+    expect(order).toEqual(['start:1', 'end:1', 'start:2', 'end:2', 'start:3', 'end:3']);
+
+    // 2. Verify 0012_indexes migration applied cleanly
+    const indexRows = harness.dbCtx.sqlite
+      .prepare("SELECT name FROM sqlite_master WHERE type = 'index'")
+      .all() as Array<{ name: string }>;
+    const indexNames = new Set(indexRows.map((r) => r.name));
+    expect(indexNames.has('idx_budgets_month')).toBe(false);
+    for (const expected of [
+      'idx_budgets_category_id',
+      'idx_transactions_user_id',
+      'idx_game_matches_status_updated',
+      'idx_game_matches_status_mode_finished',
+      'idx_game_matches_status_finished',
+      'idx_planned_purchases_category_id',
+      'idx_monthly_challenges_category_id',
+      'idx_recurring_payments_active_due',
+      'idx_recurring_payments_category',
+    ]) {
+      expect(indexNames.has(expected)).toBe(true);
+    }
+
+    // 3. Single-query removal of other-session and detached (session_id IS NULL) push subscriptions
+    const me = (
+      await harness.app.inject({
+        method: 'GET',
+        url: '/api/auth/me',
+        headers: { cookie: vanyaCookie },
+      })
+    ).json() as MeResponse;
+
+    await harness.app.inject({
+      method: 'POST',
+      url: '/api/push/subscriptions',
+      headers: { cookie: vanyaCookie },
+      payload: {
+        endpoint: 'https://fcm.googleapis.com/fcm/send/keep-current',
+        keys: { p256dh: 'keep-p256dh-123456', auth: 'keep-auth-123456' },
+      },
+    });
+    harness.dbCtx.db
+      .insert(pushSubscriptions)
+      .values({
+        id: 'ps_detached_1',
+        userId: me.user.id,
+        sessionId: null,
+        endpoint: 'https://fcm.googleapis.com/fcm/send/detached-legacy',
+        p256dh: 'det-p256dh-123456',
+        auth: 'det-auth-123456',
+        deviceLabel: 'Legacy',
+        userAgent: '',
+        createdAt: harness.getTime(),
+        lastUsedAt: harness.getTime(),
+      })
+      .run();
+
+    const pwRes = await harness.app.inject({
+      method: 'POST',
+      url: '/api/profile/password',
+      headers: { cookie: vanyaCookie },
+      payload: { currentPassword: 'Password123!', newPassword: 'BrandNewPassword1!' },
+    });
+    expect(pwRes.statusCode).toBe(200);
+
+    const remaining = harness.dbCtx.db
+      .select()
+      .from(pushSubscriptions)
+      .where(eq(pushSubscriptions.userId, me.user.id))
+      .all();
+    expect(remaining.map((r) => r.endpoint)).toEqual([
+      'https://fcm.googleapis.com/fcm/send/keep-current',
+    ]);
   });
 });

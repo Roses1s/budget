@@ -35,23 +35,27 @@ export class Argon2ConcurrencyLimiter {
   ) {}
 
   async run<T>(task: () => Promise<T>): Promise<T> {
-    if (this.active >= this.maxConcurrent) {
+    if (this.active < this.maxConcurrent) {
+      this.active += 1;
+    } else {
       if (this.queue.length >= this.maxQueued) {
         throw new Argon2BusyError();
       }
+      // The exiting task transfers its active slot directly to us in `finally`,
+      // so we must NOT increment `this.active` again upon resuming.
       await new Promise<void>((resolve) => {
         this.queue.push(resolve);
       });
     }
 
-    this.active += 1;
     try {
       return await task();
     } finally {
-      this.active -= 1;
       const next = this.queue.shift();
       if (next) {
         next();
+      } else {
+        this.active -= 1;
       }
     }
   }

@@ -12,6 +12,14 @@ import { type AppDb } from '../db/index.js';
 import { sessions, users } from '../db/schema.js';
 import { type AppEnv } from '../env.js';
 import { getDummyPasswordHash, hashPassword, verifyPassword } from '../lib/crypto.js';
+import {
+  assertCurrentPassword,
+  assertRateLimitAllowed,
+  extractIpKey,
+  extractUserAgent,
+  PASSWORD_RATE_LIMIT_MESSAGE,
+  reserveRateLimitOrThrow,
+} from '../lib/auth-helpers.js';
 import { HttpError } from '../lib/errors.js';
 import { LoginRateLimiter } from '../lib/rate-limit.js';
 import {
@@ -20,9 +28,16 @@ import {
   createSession,
   setSessionCookie,
 } from '../plugins/auth.js';
-import { type PushService } from '../push/service.js';
+import {
+  removePushSubscriptionsForSession,
+  removePushSubscriptionsForUser,
+  type PushService,
+} from '../push/service.js';
 import { type RealtimeHub } from '../realtime/hub.js';
-import { getUserPasskeyCount, toPartnerDto, toUserDto } from '../services/users.js';
+import { getPartner, getUserPasskeyCount, toUserDto } from '../services/users.js';
+
+const LOGIN_RATE_LIMIT_MESSAGE =
+  'Слишком много попыток входа. Попробуйте снова через несколько минут.';
 
 export interface AuthRoutesDeps {
   db: AppDb;
@@ -40,13 +55,8 @@ const sessionIdParamSchema = z.object({
   id: z.string().min(1).max(80),
 });
 
-function getPartner(db: AppDb, userId: string) {
-  const row = db.select().from(users).where(ne(users.id, userId)).get();
-  return row ? toPartnerDto(row) : null;
-}
-
 export function registerAuthRoutes(app: FastifyInstance, deps: AuthRoutesDeps): void {
-  const { db, env, loginRateLimiter, userPinRateLimiter, hub, push } = deps;
+  const { db, env, loginRateLimiter, userPinRateLimiter, hub } = deps;
   const now = deps.now ?? (() => Date.now());
   const globalLoginRateLimiter =
     deps.globalLoginRateLimiter ??
@@ -65,65 +75,44 @@ export function registerAuthRoutes(app: FastifyInstance, deps: AuthRoutesDeps): 
   const requireAuth = createRequireAuth(db, env, now);
 
   app.post('/api/auth/login', async (request, reply) => {
-    const ipKey = `ip:${request.ip || 'unknown'}`;
-    const ipStatus = loginRateLimiter.check(ipKey);
-    if (!ipStatus.allowed) {
-      reply.header('Retry-After', String(ipStatus.retryAfterSeconds));
-      return reply.code(429).send({
-        error: 'Слишком много попыток входа. Попробуйте снова через несколько минут.',
-        retryAfterSeconds: ipStatus.retryAfterSeconds,
-      });
-    }
-
-    const globalStatus = globalLoginRateLimiter.check('global');
-    if (!globalStatus.allowed) {
-      reply.header('Retry-After', String(globalStatus.retryAfterSeconds));
-      return reply.code(429).send({
-        error: 'Слишком много попыток входа. Попробуйте снова через несколько минут.',
-        retryAfterSeconds: globalStatus.retryAfterSeconds,
-      });
-    }
+    const ipKey = extractIpKey(request);
+    assertRateLimitAllowed(loginRateLimiter, ipKey, LOGIN_RATE_LIMIT_MESSAGE);
+    assertRateLimitAllowed(globalLoginRateLimiter, 'global', LOGIN_RATE_LIMIT_MESSAGE);
 
     const input = loginSchema.parse(request.body);
     const normalizedEmail = input.email.toLowerCase();
     const emailKey = `email:${normalizedEmail}`;
 
-    const emailStatus = loginRateLimiter.check(emailKey);
-    if (!emailStatus.allowed) {
-      reply.header('Retry-After', String(emailStatus.retryAfterSeconds));
-      return reply.code(429).send({
-        error: 'Слишком много попыток входа. Попробуйте снова через несколько минут.',
-        retryAfterSeconds: emailStatus.retryAfterSeconds,
-      });
-    }
+    assertRateLimitAllowed(loginRateLimiter, emailKey, LOGIN_RATE_LIMIT_MESSAGE);
 
     // Atomically reserve attempt slots BEFORE async Argon2id so concurrent bursts cannot bypass limits
-    const ipReservation = loginRateLimiter.consume(ipKey);
-    if (!ipReservation.status.allowed) {
-      reply.header('Retry-After', String(ipReservation.status.retryAfterSeconds));
-      return reply.code(429).send({
-        error: 'Слишком много попыток входа. Попробуйте снова через несколько минут.',
-        retryAfterSeconds: ipReservation.status.retryAfterSeconds,
-      });
-    }
-    const globalReservation = globalLoginRateLimiter.consume('global');
-    if (!globalReservation.status.allowed) {
+    const ipReservation = reserveRateLimitOrThrow(
+      loginRateLimiter,
+      ipKey,
+      LOGIN_RATE_LIMIT_MESSAGE,
+    );
+    let globalReservation;
+    try {
+      globalReservation = reserveRateLimitOrThrow(
+        globalLoginRateLimiter,
+        'global',
+        LOGIN_RATE_LIMIT_MESSAGE,
+      );
+    } catch (err) {
       ipReservation.release();
-      reply.header('Retry-After', String(globalReservation.status.retryAfterSeconds));
-      return reply.code(429).send({
-        error: 'Слишком много попыток входа. Попробуйте снова через несколько минут.',
-        retryAfterSeconds: globalReservation.status.retryAfterSeconds,
-      });
+      throw err;
     }
-    const emailReservation = loginRateLimiter.consume(emailKey);
-    if (!emailReservation.status.allowed) {
+    let emailReservation;
+    try {
+      emailReservation = reserveRateLimitOrThrow(
+        loginRateLimiter,
+        emailKey,
+        LOGIN_RATE_LIMIT_MESSAGE,
+      );
+    } catch (err) {
       ipReservation.release();
       globalReservation.release();
-      reply.header('Retry-After', String(emailReservation.status.retryAfterSeconds));
-      return reply.code(429).send({
-        error: 'Слишком много попыток входа. Попробуйте снова через несколько минут.',
-        retryAfterSeconds: emailReservation.status.retryAfterSeconds,
-      });
+      throw err;
     }
 
     const user = db.select().from(users).where(eq(users.email, normalizedEmail)).get();
@@ -150,10 +139,11 @@ export function registerAuthRoutes(app: FastifyInstance, deps: AuthRoutesDeps): 
         updatedEmail.allowed ? 0 : updatedEmail.retryAfterSeconds,
         updatedGlobal.allowed ? 0 : updatedGlobal.retryAfterSeconds,
       );
-      if (retryAfter > 0) {
-        reply.header('Retry-After', String(retryAfter));
-      }
-      throw new HttpError(401, 'Неверный email или пароль');
+      throw new HttpError(
+        401,
+        'Неверный email или пароль',
+        retryAfter > 0 ? retryAfter : undefined,
+      );
     }
 
     loginRateLimiter.reset(ipKey);
@@ -162,8 +152,7 @@ export function registerAuthRoutes(app: FastifyInstance, deps: AuthRoutesDeps): 
     globalReservation.release();
     userPinRateLimiter?.reset(`pin-user:${user.id}`);
 
-    const userAgent =
-      typeof request.headers['user-agent'] === 'string' ? request.headers['user-agent'] : '';
+    const userAgent = extractUserAgent(request);
     const { token } = createSession(db, user.id, userAgent, env.SESSION_TTL_DAYS, now());
     setSessionCookie(reply, token, env);
 
@@ -174,16 +163,20 @@ export function registerAuthRoutes(app: FastifyInstance, deps: AuthRoutesDeps): 
   });
 
   app.post('/api/auth/logout', { preHandler: [requireAuth] }, async (request, reply) => {
-    push?.deleteSubscriptionsForSession(request.sessionId);
-    db.delete(sessions).where(eq(sessions.id, request.sessionId)).run();
+    db.transaction((tx) => {
+      removePushSubscriptionsForSession(tx, request.sessionId);
+      tx.delete(sessions).where(eq(sessions.id, request.sessionId)).run();
+    });
     hub?.disconnectSession(request.sessionId);
     clearSessionCookie(reply, env);
     return reply.code(204).send();
   });
 
   app.post('/api/auth/logout-all', { preHandler: [requireAuth] }, async (request, reply) => {
-    push?.deleteSubscriptionsForUser(request.currentUser.id);
-    db.delete(sessions).where(eq(sessions.userId, request.currentUser.id)).run();
+    db.transaction((tx) => {
+      removePushSubscriptionsForUser(tx, request.currentUser.id);
+      tx.delete(sessions).where(eq(sessions.userId, request.currentUser.id)).run();
+    });
     hub?.disconnectUserSessions(request.currentUser.id);
     clearSessionCookie(reply, env);
     return reply.code(204).send();
@@ -226,20 +219,24 @@ export function registerAuthRoutes(app: FastifyInstance, deps: AuthRoutesDeps): 
 
   app.delete('/api/auth/sessions/:id', { preHandler: [requireAuth] }, async (request, reply) => {
     const { id } = sessionIdParamSchema.parse(request.params);
-    const existing = db
-      .select({ id: sessions.id })
-      .from(sessions)
-      .where(and(eq(sessions.id, id), eq(sessions.userId, request.currentUser.id)))
-      .get();
+    const userId = request.currentUser.id;
 
-    if (!existing) {
-      throw new HttpError(404, 'Сессия не найдена');
-    }
+    db.transaction((tx) => {
+      const existing = tx
+        .select({ id: sessions.id })
+        .from(sessions)
+        .where(and(eq(sessions.id, id), eq(sessions.userId, userId)))
+        .get();
 
-    push?.deleteSubscriptionsForSession(id);
-    db.delete(sessions)
-      .where(and(eq(sessions.id, id), eq(sessions.userId, request.currentUser.id)))
-      .run();
+      if (!existing) {
+        throw new HttpError(404, 'Сессия не найдена');
+      }
+
+      removePushSubscriptionsForSession(tx, id);
+      tx.delete(sessions)
+        .where(and(eq(sessions.id, id), eq(sessions.userId, userId)))
+        .run();
+    });
 
     hub?.disconnectSession(id);
 
@@ -294,44 +291,21 @@ export function registerAuthRoutes(app: FastifyInstance, deps: AuthRoutesDeps): 
     return { user: toUserDto(updated, getUserPasskeyCount(db, updated.id)) };
   });
 
-  app.post('/api/profile/password', { preHandler: [requireAuth] }, async (request, reply) => {
-    const limitKey = `profile-auth:${request.currentUser.id}`;
-    const limitStatus = profilePasswordRateLimiter.check(limitKey);
-    if (!limitStatus.allowed) {
-      reply.header('Retry-After', String(limitStatus.retryAfterSeconds));
-      return reply.code(429).send({
-        error: 'Слишком много неверных попыток ввода пароля. Попробуйте позже.',
-        retryAfterSeconds: limitStatus.retryAfterSeconds,
-      });
-    }
+  app.post('/api/profile/password', { preHandler: [requireAuth] }, async (request) => {
+    const user = request.currentUser;
+    assertRateLimitAllowed(
+      profilePasswordRateLimiter,
+      `profile-auth:${user.id}`,
+      PASSWORD_RATE_LIMIT_MESSAGE,
+    );
 
     const input = changePasswordSchema.parse(request.body);
-
-    const reservation = profilePasswordRateLimiter.consume(limitKey);
-    if (!reservation.status.allowed) {
-      reply.header('Retry-After', String(reservation.status.retryAfterSeconds));
-      return reply.code(429).send({
-        error: 'Слишком много неверных попыток ввода пароля. Попробуйте позже.',
-        retryAfterSeconds: reservation.status.retryAfterSeconds,
-      });
-    }
-
-    let valid: boolean;
-    try {
-      valid = await verifyPassword(request.currentUser.passwordHash, input.currentPassword);
-    } catch (err) {
-      reservation.release();
-      throw err;
-    }
-    if (!valid) {
-      const updated = profilePasswordRateLimiter.check(limitKey);
-      if (!updated.allowed) {
-        reply.header('Retry-After', String(updated.retryAfterSeconds));
-      }
-      throw new HttpError(400, 'Текущий пароль указан неверно');
-    }
-
-    profilePasswordRateLimiter.reset(limitKey);
+    await assertCurrentPassword({
+      limiter: profilePasswordRateLimiter,
+      userId: user.id,
+      passwordHash: user.passwordHash,
+      currentPassword: input.currentPassword,
+    });
 
     const nextHash = await hashPassword(input.newPassword);
     const updatedAt = now();
@@ -339,91 +313,70 @@ export function registerAuthRoutes(app: FastifyInstance, deps: AuthRoutesDeps): 
     db.transaction((tx) => {
       tx.update(users)
         .set({ passwordHash: nextHash, updatedAt })
-        .where(eq(users.id, request.currentUser.id))
+        .where(eq(users.id, user.id))
         .run();
 
-      // Revoke all other sessions while keeping the current session active
+      // Revoke all other sessions and their push subscriptions atomically while keeping current session
+      removePushSubscriptionsForUser(tx, user.id, request.sessionId);
       tx.delete(sessions)
-        .where(and(eq(sessions.userId, request.currentUser.id), ne(sessions.id, request.sessionId)))
+        .where(and(eq(sessions.userId, user.id), ne(sessions.id, request.sessionId)))
         .run();
     });
 
-    push?.deleteSubscriptionsForUser(request.currentUser.id, request.sessionId);
-    hub?.disconnectUserSessions(request.currentUser.id, request.sessionId);
+    hub?.disconnectUserSessions(user.id, request.sessionId);
 
     return { ok: true };
   });
 
-  app.post('/api/profile/email', { preHandler: [requireAuth] }, async (request, reply) => {
-    const limitKey = `profile-auth:${request.currentUser.id}`;
-    const limitStatus = profilePasswordRateLimiter.check(limitKey);
-    if (!limitStatus.allowed) {
-      reply.header('Retry-After', String(limitStatus.retryAfterSeconds));
-      return reply.code(429).send({
-        error: 'Слишком много неверных попыток ввода пароля. Попробуйте позже.',
-        retryAfterSeconds: limitStatus.retryAfterSeconds,
-      });
-    }
+  app.post('/api/profile/email', { preHandler: [requireAuth] }, async (request) => {
+    const user = request.currentUser;
+    assertRateLimitAllowed(
+      profilePasswordRateLimiter,
+      `profile-auth:${user.id}`,
+      PASSWORD_RATE_LIMIT_MESSAGE,
+    );
 
     const input = changeEmailSchema.parse(request.body);
     const normalizedEmail = input.newEmail.trim().toLowerCase();
 
-    const reservation = profilePasswordRateLimiter.consume(limitKey);
-    if (!reservation.status.allowed) {
-      reply.header('Retry-After', String(reservation.status.retryAfterSeconds));
-      return reply.code(429).send({
-        error: 'Слишком много неверных попыток ввода пароля. Попробуйте позже.',
-        retryAfterSeconds: reservation.status.retryAfterSeconds,
-      });
-    }
+    await assertCurrentPassword({
+      limiter: profilePasswordRateLimiter,
+      userId: user.id,
+      passwordHash: user.passwordHash,
+      currentPassword: input.currentPassword,
+    });
 
-    let valid: boolean;
-    try {
-      valid = await verifyPassword(request.currentUser.passwordHash, input.currentPassword);
-    } catch (err) {
-      reservation.release();
-      throw err;
-    }
-    if (!valid) {
-      const updated = profilePasswordRateLimiter.check(limitKey);
-      if (!updated.allowed) {
-        reply.header('Retry-After', String(updated.retryAfterSeconds));
-      }
-      throw new HttpError(400, 'Текущий пароль указан неверно');
-    }
-
-    profilePasswordRateLimiter.reset(limitKey);
-
-    if (normalizedEmail === request.currentUser.email.toLowerCase()) {
+    if (normalizedEmail === user.email.toLowerCase()) {
       throw new HttpError(400, 'Эта почта уже указана в вашем профиле');
     }
 
-    const existing = db
-      .select({ id: users.id })
-      .from(users)
-      .where(and(eq(users.email, normalizedEmail), ne(users.id, request.currentUser.id)))
-      .get();
-    if (existing) {
-      throw new HttpError(409, 'Эта почта уже занята другим пользователем');
-    }
-
     const updatedAt = now();
-    db.transaction((tx) => {
+    const updated = db.transaction((tx) => {
+      const existing = tx
+        .select({ id: users.id })
+        .from(users)
+        .where(and(eq(users.email, normalizedEmail), ne(users.id, user.id)))
+        .get();
+      if (existing) {
+        throw new HttpError(409, 'Эта почта уже занята другим пользователем');
+      }
+
       tx.update(users)
         .set({ email: normalizedEmail, updatedAt })
-        .where(eq(users.id, request.currentUser.id))
+        .where(eq(users.id, user.id))
         .run();
 
-      // Revoke all other sessions when email changes so stolen sessions cannot linger
+      // Revoke all other sessions and their push subscriptions atomically when email changes
+      removePushSubscriptionsForUser(tx, user.id, request.sessionId);
       tx.delete(sessions)
-        .where(and(eq(sessions.userId, request.currentUser.id), ne(sessions.id, request.sessionId)))
+        .where(and(eq(sessions.userId, user.id), ne(sessions.id, request.sessionId)))
         .run();
+
+      return tx.select().from(users).where(eq(users.id, user.id)).get();
     });
 
-    push?.deleteSubscriptionsForUser(request.currentUser.id, request.sessionId);
-    hub?.disconnectUserSessions(request.currentUser.id, request.sessionId);
+    hub?.disconnectUserSessions(user.id, request.sessionId);
 
-    const updated = db.select().from(users).where(eq(users.id, request.currentUser.id)).get();
     if (!updated) {
       throw new HttpError(404, 'Пользователь не найден');
     }
