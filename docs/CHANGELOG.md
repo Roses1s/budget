@@ -1,6 +1,18 @@
 # История версий
 
-## `v1.21.3` (актуальный релиз) — Рефакторинг, Батч 2 (P1: мобильная стабильность iOS/Android и синхронизация)
+## `v1.21.4` (актуальный релиз) — Рефакторинг, Батч 3 (P1: оптимизация клиентского бандла)
+
+- **Исключение `zod` из клиентской сборки (`packages/shared`):**
+  - В 9 модулях, экспортирующих одновременно Zod-схемы и чистые константы/хелперы/движки для веба, чистый код вынесен в отдельные файлы без импорта `zod` (с сохранением всех прежних реэкспортов `export *` для обратной совместимости): `theme-constants.ts`, `schemas/{recurring,finance-plus,together}-helpers.ts`, `games/{overview-constants,quiz-helpers,battleship-engine,gomoku-engine,uno-engine}.ts`.
+  - В собранном `apps/web/dist/assets/*.js` полностью исчез `zod` (0 байт во всех чанках, включая ленивые); начальный JS уменьшился с **181,39 КБ** до **153,35 КБ gzip** (−28,04 КБ gzip / −96,29 КБ raw), precache Service Worker — с **1621,83 KiB** до **1522,74 KiB**.
+- **Разделение чанков React (`apps/web/vite.config.ts`):**
+  - В `manualChunks.react` добавлен `'react-dom/client'` (React 19), благодаря чему `react-dom-client` и `scheduler` переехали из `index` в отдельный долгокэшируемый vendor-чанк `react` (`80,77 КБ gzip`), а основной чанк приложения `index` уменьшился с `151,29 КБ` до **`58,15 КБ gzip`** (исчезло предупреждение Rollup `>500 КБ`).
+- **Ленивый CSS «УНО» и чистка стилей/зависимостей:**
+  - Все 14 `@keyframes uno-*`, 14 классов `.animate-uno-*`, компактные медиаправила `.uno-deluxe-compact-*` (`max-height: 700px`) и `prefers-reduced-motion` перенесены из `apps/web/src/styles/base.css` в `apps/web/src/games/uno-deluxe/uno-deluxe.css` (импортируется из ленивого `UnoDeluxeGame.tsx`). Стартовый CSS уменьшился с **11,73 КБ** до **10,75 КБ gzip** (+ `1,03 КБ gzip` при открытии УНО).
+  - Из `apps/web/src/styles/tokens.css` удалены 9 неиспользуемых CSS-переменных (`--ship-*` и `--paper-grid-bg`) во всех трёх темах (осталось 35/35 используемых).
+  - Из `apps/web/package.json` и `pnpm-lock.yaml` удалена неиспользуемая dev-зависимость `@fontsource-variable/inter` (шрифт `Inter` подключается локально из `apps/web/public/fonts/*.woff2`).
+
+## `v1.21.3` — Рефакторинг, Батч 2 (P1: мобильная стабильность iOS/Android и синхронизация)
 
 - **Мобильный UX (iPhone 11 iOS Safari/PWA и Samsung Galaxy A55 Android Chrome/PWA):**
   - Исправлен каскад `.safe-pt`/`.safe-pb`/`.safe-px` (`base.css` переведён на `calc(var(--safe-*-extra, 0px) + env(...))`, включая `@media (max-height: 700px)` `.uno-deluxe-compact-header`): базовые отступы больше не обнуляются на Android/десктопе в `LoginPage`, `AppLockScreen`, `App` (офлайн-экран) и `UnoDeluxeGame`.
