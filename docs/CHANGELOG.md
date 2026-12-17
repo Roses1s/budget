@@ -1,6 +1,30 @@
 # История версий
 
-## `v1.21.5` (актуальный релиз) — Рефакторинг, Батч 4 (P1: логика API, SQL, синхронизация и кэш)
+## `v1.21.6` (актуальный релиз) — Рефакторинг, Батч 5 (P1: Auth/Security, БД, Realtime, CI/деплой)
+
+- **Прямая передача слота в `Argon2ConcurrencyLimiter` (`apps/api/src/lib/crypto.ts`):**
+  - В `run()` при завершении задачи и непустой очереди активный слот передаётся ожидающей задаче напрямую (без синхронного декремента `active` до пробуждения микротаска), поэтому синхронный вызов в зазоре больше не может вклиниться без очереди и превысить `maxConcurrent`.
+- **Унификация `auth.ts` и `security.ts` (`apps/api/src/lib/auth-helpers.ts`, `services/users.ts`, `push/service.ts`):**
+  - Выделены общие хелперы `assertCurrentPassword`, `assertRateLimitAllowed`, `reserveRateLimitOrThrow`, `extractIpKey`, `extractUserAgent`; дубль `getPartner` перенесён в `services/users.ts` с узкой выборкой `{ id, name, avatarColor }` (без хешей пароля и PIN).
+  - Неверный `currentPassword` на всех 5 защищённых паролем эндпоинтах (`/api/profile/password`, `/api/profile/email`, `POST/DELETE /api/auth/pin`, `POST /api/auth/passkeys/register/options`) теперь единообразно возвращает HTTP `400` (код `401` оставлен строго для неавторизованных/истёкших сессий и ошибок входа/PIN/passkey).
+  - Все `429`-ответы в `security.ts` и `auth.ts` (включая `passkeys/login/options`, `passkeys/login/verify`, `passkeys/unlock/verify`, `passkeys/register/options`, `pin/verify`) теперь всегда возвращают и заголовок `Retry-After`, и поле `retryAfterSeconds` в JSON через общий `HttpError`. В `POST /api/auth/pin`, `DELETE /api/auth/pin` и `POST /api/auth/passkeys/register/options` добавлена предварительная проверка лимита до валидации тела.
+  - Удаление `push_subscriptions` перенесено внутрь той же `db.transaction`, что и удаление `sessions` (`logout`, `logout-all`, `DELETE /api/auth/sessions/:id`, `profile/password`, `profile/email`, `PIN_LOCKOUT`), а `removePushSubscriptionsForUser` переведён с `SELECT` + цикла `DELETE` на один SQL-запрос (включая осиротевшие записи с `session_id IS NULL`).
+  - По утверждённым правилам сохранены без изменений `tv-biometric-configured-v1`, `residentKey: 'preferred'` и удаление passkey (`DELETE /api/auth/passkeys/:id`) без повторного ввода пароля.
+- **Единый UA-парсер (`packages/shared/src/device.ts`):**
+  - 3 копии парсера User-Agent (`security.ts`, `push/service.ts`, `ProfileSecurityPage.tsx`) объединены в `parseDeviceFromUserAgent` / `parseDeviceLabelFromUa` без зависимости от `zod` (`zod` по-прежнему 0 байт в `apps/web/dist`).
+- **Схема БД и миграция `0012_indexes.sql` (`apps/api/src/db/schema.ts`, `apps/api/drizzle/0012_indexes.sql`):**
+  - Убраны дублирующие inline `.unique()` у `pushSubscriptions.endpoint` и `webauthnCredentials.credentialId` (оставлены именованные `uq_*` индексы), типизирован `recurringPayments.type` (`'expense' | 'income'`), обновлён комментарий `gameMatches.mode`.
+  - Удалён избыточный `idx_budgets_month` (полный префикс `uq_budgets_month_category`) и добавлены 9 недостающих индексов (`IF NOT EXISTS`): `idx_budgets_category_id`, `idx_transactions_user_id`, `idx_game_matches_status_updated`, `idx_game_matches_status_mode_finished`, `idx_game_matches_status_finished`, `idx_planned_purchases_category_id`, `idx_monthly_challenges_category_id`, `idx_recurring_payments_active_due`, `idx_recurring_payments_category`.
+- **Укрепление `RealtimeHub` (`apps/api/src/realtime/hub.ts`):**
+  - Нецелевые `Upgrade`-запросы (`pathname !== '/api/ws'`) больше не оставляют висячий TCP-сокет — закрываются с `404 Not Found`; не-WebSocket `Upgrade` на `/api/ws` получает `426 Upgrade Required`.
+  - Добавлены настраиваемые лимиты подключений (`maxConnectionsPerUser = 8` с вытеснением самого старого сокета кодом `4408`, чтобы зависшие мобильные вкладки не блокировали вход, и `maxTotalConnections = 20` с ответом `503`), плюс защита от переполнения буфера (`256 КБ`) и `try/catch` вокруг `ws.send`/`ping`.
+  - `isOtherUserOnline` учитывает флаг `visible`, переключение `visibility` и удаление мёртвых клиентов в heartbeat рассылают обновлённый `presence`.
+- **Деплой и CI (`infra/deploy.sh`, `.github/workflows/deploy.yml`):**
+  - В `deploy.sh` добавлена автоматическая очистка неполного/упавшего каталога релиза (и до переключения `current` через `trap`, и внутри `rollback` с проверкой оживления откатанного релиза), `--max-time` в локальных и публичных health-check и 6 повторов проверки `https://tanyavanya.ru/api/health`. Порядок `run-migrate.sh` строго **после** `ln -sfn` и предупреждение при отказе `sudo`/`sudo-rs` на `backup.sh` сохранены.
+  - В `deploy.yml` добавлены `pnpm format:check` и `pnpm audit --prod`; добавлена поддержка строго опционального секрета `VPS_HOST_KEY` (с `StrictHostKeyChecking yes` и fallback на `ssh-keyscan`, если секрет не задан).
+- **Тесты:** добавлены 9 тестов (`packages/shared/src/device.test.ts` — 5, `apps/api/src/__tests__/realtime-hub.test.ts` — 3, `security.test.ts` — 1 на slot-handoff, `0012_indexes` и очистку detached push-подписок) — итого **131/131 Vitest**.
+
+## `v1.21.5` — Рефакторинг, Батч 4 (P1: логика API, SQL, синхронизация и кэш)
 
 - **Исправление 2 багов бота «УНО» (`apps/api/src/routes/uno.ts`, `executeBotTurns`):**
   - При доборе и мгновенной игре карты (`canPlayDrawn`) в `chooseUnoBotDecision` теперь передаётся полная рука бота `state.p2Hand` вместо `[drawnCard]` — после добора `wild`/`wild4` бот выбирает цвет с учётом оставшихся карт, а не случайно.
