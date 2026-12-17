@@ -15,6 +15,14 @@ export async function login(page: Page, creds: { email: string; password: string
   await expect(page.getByText('Общий баланс')).toBeVisible();
 }
 
+export async function dismissFridgeBannerIfVisible(page: Page) {
+  const banner = page.getByRole('button', { name: /Записка от .*закрыть/i }).first();
+  if (await banner.isVisible().catch(() => false)) {
+    await banner.click();
+    await expect(banner).toBeHidden();
+  }
+}
+
 export async function assertNoHorizontalOverflow(page: Page) {
   const { scrollWidth, innerWidth } = await page.evaluate(() => ({
     scrollWidth: document.documentElement.scrollWidth,

@@ -72,5 +72,13 @@ test.describe('Together (Мы вдвоём)', () => {
     await page.getByRole('button', { name: 'Подарить купон' }).click();
     await expect(page.getByText(couponTitle)).toBeVisible();
     await assertNoHorizontalOverflow(page);
+
+    // Cleanup: remove the created fridge note so subsequent fresh-context specs don't get a floating banner over full-screen screens
+    await page.getByRole('tab', { name: /Записка/i }).click();
+    const deleteNoteBtn = page.getByRole('button', { name: 'Удалить записку', exact: true });
+    if (await deleteNoteBtn.isVisible().catch(() => false)) {
+      await deleteNoteBtn.click();
+      await expect(page.getByText(noteText)).toHaveCount(0);
+    }
   });
 });

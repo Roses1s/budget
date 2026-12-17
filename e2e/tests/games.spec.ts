@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { assertNoHorizontalOverflow, login, VANYA } from './helpers';
+import { assertNoHorizontalOverflow, dismissFridgeBannerIfVisible, login, VANYA } from './helpers';
 
 test.describe('Mini-Games', () => {
   test('lobby, legacy redirects, Battleship, UNO fullscreen table, Gomoku & Quiz ?match= deep links', async ({
@@ -52,6 +52,7 @@ test.describe('Mini-Games', () => {
     await page.getByRole('button', { name: 'Бот · лёгк.' }).click();
     await page.getByRole('button', { name: 'Открыть игровой стол' }).click();
     await expect(page.getByRole('button', { name: 'Выйти в лобби' })).toBeVisible();
+    await dismissFridgeBannerIfVisible(page);
     await assertNoHorizontalOverflow(page);
     await page.getByRole('button', { name: /Сменить стол/i }).click();
     await page.getByRole('button', { name: 'История последних ходов' }).click();
