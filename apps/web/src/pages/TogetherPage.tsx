@@ -214,6 +214,7 @@ export function TogetherPage({ onRecordShoppingExpense, gamesBadgeCount = 0 }: T
     onRecordShoppingExpense({
       comment,
       categoryHint: 'продукт',
+      clearCheckedShoppingAfterSave: true,
     });
   };
 
@@ -568,6 +569,36 @@ export function TogetherPage({ onRecordShoppingExpense, gamesBadgeCount = 0 }: T
               </div>
               {shopError ? <p className="text-xs text-expense">{shopError}</p> : null}
             </form>
+
+            {/* Quick frequent shopping chips */}
+            {(() => {
+              const existingTitles = new Set(
+                (data.shoppingItems ?? []).map((i) => i.title.trim().toLowerCase()),
+              );
+              const presets = ['Молоко', 'Хлеб', 'Яйца', 'Овощи', 'Фрукты', 'Кофе', 'Вода'].filter(
+                (p) => !existingTitles.has(p.toLowerCase()),
+              );
+              if (presets.length === 0) return null;
+              return (
+                <div className="mt-2.5 flex flex-wrap gap-1.5">
+                  {presets.map((preset) => (
+                    <button
+                      key={preset}
+                      type="button"
+                      disabled={addShopping.isPending}
+                      onClick={() => {
+                        triggerHaptic(8);
+                        addShopping.mutate({ title: preset, quantity: '' });
+                      }}
+                      className="no-select inline-flex items-center gap-1 rounded-full border border-border bg-bg px-2.5 py-1 text-xs font-medium text-text-secondary transition-colors hover:border-accent hover:text-text active:scale-95 disabled:opacity-50"
+                    >
+                      <Plus className="h-3 w-3 text-accent" />
+                      <span>{preset}</span>
+                    </button>
+                  ))}
+                </div>
+              );
+            })()}
           </section>
 
           {/* Unchecked items */}

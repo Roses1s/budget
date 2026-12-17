@@ -5,6 +5,7 @@ import {
   type CreateTransactionInput,
   type OverviewBudgetSummaryDto,
   type OverviewResponse,
+  type QuickTransactionTemplateDto,
   type TransactionDto,
   type TransactionsListResponse,
 } from '@budget/shared';
@@ -721,5 +722,87 @@ export function registerTransactionRoutes(
     };
 
     return response;
+  });
+
+  // GET /api/transactions/quick-templates — top 6 frequent (type, account, category, comment) chips
+  app.get('/api/transactions/quick-templates', { preHandler: [requireAuth] }, async (request) => {
+    const userId = request.currentUser.id;
+    const cutoffMs = now() - 90 * 86_400_000;
+    const cutoffDate = new Date(cutoffMs).toISOString().slice(0, 10);
+
+    const rows = db
+      .select({
+        type: transactions.type,
+        accountId: transactions.accountId,
+        accountName: accounts.name,
+        categoryId: transactions.categoryId,
+        categoryName: categories.name,
+        categoryIcon: categories.icon,
+        categoryColor: categories.color,
+        amount: transactions.amount,
+        comment: transactions.comment,
+        createdAt: transactions.createdAt,
+      })
+      .from(transactions)
+      .innerJoin(accounts, eq(transactions.accountId, accounts.id))
+      .innerJoin(categories, eq(transactions.categoryId, categories.id))
+      .where(
+        and(
+          or(eq(transactions.type, 'expense'), eq(transactions.type, 'income')),
+          gte(transactions.date, cutoffDate),
+          eq(accounts.isArchived, false),
+          eq(categories.isArchived, false),
+          or(eq(accounts.isPersonal, false), eq(accounts.ownerId, userId)),
+        ),
+      )
+      .orderBy(desc(transactions.createdAt))
+      .limit(300)
+      .all();
+
+    const buckets = new Map<
+      string,
+      {
+        dto: QuickTransactionTemplateDto;
+        latestAt: number;
+      }
+    >();
+
+    for (const r of rows) {
+      if (!r.categoryId) continue;
+      const trimmedComment = r.comment.trim();
+      const shortComment = trimmedComment.length <= 28 ? trimmedComment : '';
+      const key = `${r.type}|${r.accountId}|${r.categoryId}|${shortComment.toLowerCase()}`;
+      const existing = buckets.get(key);
+      if (existing) {
+        existing.dto.usageCount += 1;
+      } else {
+        buckets.set(key, {
+          latestAt: r.createdAt,
+          dto: {
+            id: key,
+            type: r.type as 'expense' | 'income',
+            accountId: r.accountId,
+            accountName: r.accountName,
+            categoryId: r.categoryId,
+            categoryName: r.categoryName,
+            categoryIcon: r.categoryIcon,
+            categoryColor: r.categoryColor,
+            comment: shortComment,
+            lastAmount: r.amount,
+            usageCount: 1,
+          },
+        });
+      }
+    }
+
+    const templates = Array.from(buckets.values())
+      .sort((a, b) => {
+        if (b.dto.usageCount !== a.dto.usageCount) return b.dto.usageCount - a.dto.usageCount;
+        return b.latestAt - a.latestAt;
+      })
+      .slice(0, 6)
+      .map((entry) => entry.dto);
+
+    return { templates };
   });
 }

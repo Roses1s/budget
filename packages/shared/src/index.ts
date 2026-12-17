@@ -12,6 +12,7 @@ export * from './schemas/push.js';
 export * from './schemas/together.js';
 export * from './schemas/date-presets.js';
 export * from './schemas/finance-plus.js';
+export * from './schemas/recurring.js';
 export * from './games/attention.js';
 export * from './games/overview.js';
 export * from './games/battleship.js';

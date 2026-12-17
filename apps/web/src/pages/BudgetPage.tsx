@@ -1,4 +1,10 @@
-import { formatMoney, type BudgetItemDto, type BudgetStatus } from '@budget/shared';
+import {
+  computeMonthlyPaceForecast,
+  formatMoney,
+  pluralizeRuDays,
+  type BudgetItemDto,
+  type BudgetStatus,
+} from '@budget/shared';
 import {
   ArrowLeftRight,
   ChevronLeft,
@@ -7,28 +13,31 @@ import {
   Flame,
   PieChart,
   Plus,
+  Repeat,
   ShoppingBag,
+  TrendingUp,
 } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { ChallengesSection } from '../components/budget/ChallengesSection';
 import { PlannedPurchasesSection } from '../components/budget/PlannedPurchasesSection';
+import { RecurringSection } from '../components/budget/RecurringSection';
 import { BudgetFormOverlay } from '../components/BudgetFormOverlay';
 import { type TransactionDraft } from '../components/TransactionFormOverlay';
 import { useCategoriesQuery } from '../hooks/useBudgetData';
 import { useBudgetsQuery, useCopyPreviousBudgetsMutation } from '../hooks/useStage4Data';
-import { currentMonthIso, formatRuMonthTitle, shiftMonthIso } from '../lib/date';
+import { currentMonthIso, formatRuMonthTitle, shiftMonthIso, todayIso } from '../lib/date';
 import { triggerHaptic } from '../lib/haptics';
 import { CategoryIcon } from '../lib/icons';
 
-type BudgetTab = 'limits' | 'challenges' | 'purchases';
+type BudgetTab = 'limits' | 'recurring' | 'challenges' | 'purchases';
 
 interface BudgetPageProps {
   onRecordPurchaseExpense?: (draft: TransactionDraft) => void;
 }
 
 function parseBudgetTab(raw: string | null): BudgetTab {
-  if (raw === 'challenges' || raw === 'purchases') return raw;
+  if (raw === 'recurring' || raw === 'challenges' || raw === 'purchases') return raw;
   return 'limits';
 }
 
@@ -116,15 +125,16 @@ export function BudgetPage({ onRecordPurchaseExpense }: BudgetPageProps) {
 
   return (
     <div className="space-y-4">
-      {/* Sub-navigation: Limits | Challenges | Planned Purchases */}
+      {/* Sub-navigation: Limits | Recurring | Challenges | Planned Purchases */}
       <div
         role="tablist"
         aria-label="Разделы бюджета"
-        className="grid grid-cols-3 gap-1 rounded-2xl border border-border bg-surface p-1"
+        className="grid grid-cols-2 gap-1 rounded-2xl border border-border bg-surface p-1 sm:grid-cols-4"
       >
         {(
           [
             { id: 'limits', label: 'Лимиты', icon: PieChart },
+            { id: 'recurring', label: 'Регулярные', icon: Repeat },
             { id: 'challenges', label: 'Челленджи', icon: Flame },
             { id: 'purchases', label: 'Хочу купить', icon: ShoppingBag },
           ] as const
@@ -138,7 +148,7 @@ export function BudgetPage({ onRecordPurchaseExpense }: BudgetPageProps) {
               role="tab"
               aria-selected={active}
               onClick={() => setTab(tab.id)}
-              className={`no-select flex min-h-[40px] items-center justify-center gap-1.5 rounded-xl px-1.5 text-xs font-medium transition-colors ${
+              className={`no-select flex min-h-[40px] items-center justify-center gap-1.5 rounded-xl px-2 text-xs font-medium transition-colors ${
                 active
                   ? 'bg-accent text-accent-fg shadow-sm'
                   : 'text-text-secondary hover:bg-surface-subtle hover:text-text'
@@ -152,7 +162,7 @@ export function BudgetPage({ onRecordPurchaseExpense }: BudgetPageProps) {
       </div>
 
       {/* Month switcher for Limits and Challenges */}
-      {activeTab !== 'purchases' ? (
+      {activeTab !== 'purchases' && activeTab !== 'recurring' ? (
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="inline-flex items-center gap-1 rounded-xl border border-border bg-surface p-1">
             <button
@@ -210,6 +220,8 @@ export function BudgetPage({ onRecordPurchaseExpense }: BudgetPageProps) {
         </div>
       ) : null}
 
+      {activeTab === 'recurring' ? <RecurringSection /> : null}
+
       {activeTab === 'challenges' ? <ChallengesSection month={month} /> : null}
 
       {activeTab === 'purchases' ? (
@@ -256,6 +268,58 @@ export function BudgetPage({ onRecordPurchaseExpense }: BudgetPageProps) {
                   style={{ width: `${Math.min(100, data.overallPercent)}%` }}
                 />
               </div>
+
+              {(() => {
+                const forecast = computeMonthlyPaceForecast({
+                  month,
+                  todayIso: todayIso(),
+                  spentKopecks: data.totalSpent,
+                  budgetLimitKopecks: data.totalLimit,
+                });
+                if (!forecast) return null;
+                return (
+                  <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl bg-surface-subtle px-3 py-2 text-xs">
+                    <div className="flex items-center gap-1.5 text-text-secondary">
+                      <TrendingUp className="h-3.5 w-3.5 shrink-0 text-accent" />
+                      {forecast.isOverBudget ? (
+                        <span className="font-medium text-expense">
+                          Лимит превышен на{' '}
+                          {formatMoney(Math.abs(forecast.remainingBudgetKopecks), {
+                            hideZeroKopecks: true,
+                          })}
+                        </span>
+                      ) : (
+                        <span>
+                          Дневной лимит:{' '}
+                          <strong className="font-semibold tabular-nums text-text">
+                            {formatMoney(forecast.safeDailyBudgetKopecks ?? 0, {
+                              hideZeroKopecks: true,
+                            })}
+                            /день
+                          </strong>{' '}
+                          <span className="text-text-muted">
+                            ({forecast.daysRemaining} {pluralizeRuDays(forecast.daysRemaining)})
+                          </span>
+                        </span>
+                      )}
+                    </div>
+                    <div className="text-[11px] tabular-nums text-text-muted">
+                      Прогноз к концу месяца:{' '}
+                      <strong
+                        className={
+                          (forecast.projectedOverBudgetKopecks ?? 0) > 0
+                            ? 'font-semibold text-warning'
+                            : 'font-semibold text-text'
+                        }
+                      >
+                        {formatMoney(forecast.projectedMonthSpentKopecks, {
+                          hideZeroKopecks: true,
+                        })}
+                      </strong>
+                    </div>
+                  </div>
+                );
+              })()}
 
               <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 text-xs text-text-muted tabular-nums">
                 <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5">

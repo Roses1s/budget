@@ -440,8 +440,50 @@ export const webauthnCredentials = sqliteTable(
   ],
 );
 
+export const recurringPayments = sqliteTable(
+  'recurring_payments',
+  {
+    id: text('id').primaryKey(),
+    title: text('title').notNull(),
+    type: text('type').notNull(), // 'expense' | 'income'
+    amount: integer('amount').notNull(), // kopecks
+    accountId: text('account_id')
+      .notNull()
+      .references(() => accounts.id, { onDelete: 'cascade' }),
+    categoryId: text('category_id')
+      .notNull()
+      .references(() => categories.id, { onDelete: 'cascade' }),
+    dayOfMonth: integer('day_of_month').notNull(),
+    nextDueDate: text('next_due_date').notNull(), // YYYY-MM-DD
+    comment: text('comment').notNull().default(''),
+    remindBeforeDays: integer('remind_before_days').notNull().default(1),
+    isActive: integer('is_active', { mode: 'boolean' }).notNull().default(true),
+    lastPaidAt: integer('last_paid_at'),
+    createdBy: text('created_by')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    createdAt: integer('created_at').notNull(),
+    updatedAt: integer('updated_at').notNull(),
+  },
+  (table) => [
+    index('idx_recurring_payments_next_due').on(table.nextDueDate),
+    index('idx_recurring_payments_account').on(table.accountId),
+  ],
+);
+
+export const reminderDeliveries = sqliteTable(
+  'reminder_deliveries',
+  {
+    deliveryKey: text('delivery_key').primaryKey(),
+    sentAt: integer('sent_at').notNull(),
+  },
+  (table) => [index('idx_reminder_deliveries_sent_at').on(table.sentAt)],
+);
+
 export type UserRow = typeof users.$inferSelect;
 export type WebAuthnCredentialRow = typeof webauthnCredentials.$inferSelect;
+export type RecurringPaymentRow = typeof recurringPayments.$inferSelect;
+export type ReminderDeliveryRow = typeof reminderDeliveries.$inferSelect;
 export type SessionRow = typeof sessions.$inferSelect;
 export type AccountRow = typeof accounts.$inferSelect;
 export type CategoryRow = typeof categories.$inferSelect;

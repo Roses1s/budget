@@ -500,4 +500,19 @@ export class PushService {
       }),
     );
   }
+
+  /**
+   * Sends a scheduled system reminder push to a specific user if their category preference allows it.
+   */
+  async notifyUserAsync(
+    userId: string,
+    category: PushCategory,
+    payload: PushPayload,
+  ): Promise<boolean> {
+    if (!this.isConfigured) return false;
+    const prefs = this.getPreferences(userId);
+    if (!prefs[category]) return false;
+    const res = await this.deliverToUser(userId, payload);
+    return res.sent > 0;
+  }
 }

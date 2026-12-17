@@ -18,6 +18,7 @@ const ENTITY_TO_QUERY_KEYS: Record<SyncEntity, readonly (readonly string[])[]> =
   together: [['together']],
   challenges: [['challenges']],
   purchases: [['purchases']],
+  recurring: [['recurring']],
 };
 
 /**
@@ -59,6 +60,7 @@ export function useRealtimeSync(enabled: boolean): void {
       void qc.invalidateQueries({ queryKey: ['together'] });
       void qc.invalidateQueries({ queryKey: ['challenges'] });
       void qc.invalidateQueries({ queryKey: ['purchases'] });
+      void qc.invalidateQueries({ queryKey: ['recurring'] });
     };
 
     const clearTimers = () => {

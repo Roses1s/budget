@@ -1,10 +1,11 @@
 import {
   formatMoney,
   parseMoneyExpressionToKopecks,
+  type QuickTransactionTemplateDto,
   type TransactionDto,
   type TransactionType,
 } from '@budget/shared';
-import { Copy, Lock, Trash2 } from 'lucide-react';
+import { Copy, Lock, Sparkles, Trash2 } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useMeQuery } from '../hooks/useAuth';
 import {
@@ -12,8 +13,10 @@ import {
   useCategoriesQuery,
   useCreateTransactionMutation,
   useDeleteTransactionMutation,
+  useQuickTemplatesQuery,
   useUpdateTransactionMutation,
 } from '../hooks/useBudgetData';
+import { useClearCheckedShoppingMutation } from '../hooks/useTogether';
 import { todayIso } from '../lib/date';
 import { triggerHaptic } from '../lib/haptics';
 import { CategoryIcon } from '../lib/icons';
@@ -26,6 +29,7 @@ export interface TransactionDraft {
   categoryId?: string | null;
   amountKopecks?: number;
   accountId?: string | null;
+  clearCheckedShoppingAfterSave?: boolean;
 }
 
 interface TransactionFormOverlayProps {
@@ -85,6 +89,7 @@ export function TransactionFormOverlay({
   const [categoryId, setCategoryId] = useState('');
   const [userId, setUserId] = useState('');
   const [comment, setComment] = useState('');
+  const [clearShoppingAfterSave, setClearShoppingAfterSave] = useState(false);
   const [isDuplicating, setIsDuplicating] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
@@ -100,6 +105,9 @@ export function TransactionFormOverlay({
   const createMut = useCreateTransactionMutation();
   const updateMut = useUpdateTransactionMutation();
   const deleteMut = useDeleteTransactionMutation();
+  const clearCheckedShoppingMut = useClearCheckedShoppingMutation();
+  const quickTemplatesQuery = useQuickTemplatesQuery(open && !isEdit);
+  const quickTemplates = quickTemplatesQuery.data ?? [];
 
   const filteredCategories = useMemo(
     () => (type === 'transfer' ? [] : allCategories.filter((c) => c.type === type)),
@@ -235,6 +243,24 @@ export function TransactionFormOverlay({
     return list;
   }, [me]);
 
+  useEffect(() => {
+    if (open) {
+      setClearShoppingAfterSave(Boolean(initialDraft?.clearCheckedShoppingAfterSave));
+    }
+  }, [open, initialDraft?.clearCheckedShoppingAfterSave]);
+
+  const applyQuickTemplate = (tpl: QuickTransactionTemplateDto) => {
+    triggerHaptic(8);
+    setType(tpl.type);
+    setAccountId(tpl.accountId);
+    setCategoryId(tpl.categoryId);
+    setComment(tpl.comment);
+    setError(null);
+    window.requestAnimationFrame(() => {
+      amountInputRef.current?.focus();
+    });
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!canSubmit || parsedKopecks === null) return;
@@ -256,6 +282,9 @@ export function TransactionFormOverlay({
         await updateMut.mutateAsync({ id: transaction.id, data: payload });
       } else {
         await createMut.mutateAsync(payload);
+        if (clearShoppingAfterSave && initialDraft?.clearCheckedShoppingAfterSave) {
+          void clearCheckedShoppingMut.mutateAsync().catch(() => {});
+        }
       }
       triggerHaptic(12);
       onOpenChange(false);
@@ -318,6 +347,37 @@ export function TransactionFormOverlay({
           </div>
         ) : (
           <form id="transaction-form" onSubmit={(e) => void handleSubmit(e)} className="space-y-4">
+            {/* Quick templates from recent frequent operations */}
+            {!effectiveEdit && !initialDraft && quickTemplates.length > 0 ? (
+              <div>
+                <div className="mb-1.5 flex items-center gap-1 text-[11px] font-medium text-text-muted">
+                  <Sparkles className="h-3 w-3 text-accent" />
+                  <span>Быстрые шаблоны</span>
+                </div>
+                <div className="-mx-1 flex gap-1.5 overflow-x-auto px-1 pb-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+                  {quickTemplates.map((tpl) => (
+                    <button
+                      key={tpl.id}
+                      type="button"
+                      onClick={() => applyQuickTemplate(tpl)}
+                      className="no-select inline-flex shrink-0 items-center gap-1.5 rounded-full border border-border bg-bg px-2.5 py-1.5 text-xs font-medium text-text transition-colors hover:border-accent active:scale-95"
+                    >
+                      <span
+                        className="flex h-4 w-4 shrink-0 items-center justify-center rounded-full text-white"
+                        style={{ backgroundColor: tpl.categoryColor }}
+                      >
+                        <CategoryIcon name={tpl.categoryIcon} className="h-2.5 w-2.5" />
+                      </span>
+                      <span className="max-w-[140px] truncate">
+                        {tpl.comment ? tpl.comment : tpl.categoryName}
+                      </span>
+                      <span className="text-[10px] text-text-muted">{tpl.accountName}</span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            ) : null}
+
             {/* Operation type */}
             <div className="grid grid-cols-3 gap-1.5 rounded-xl bg-surface-subtle p-1">
               {(
@@ -567,6 +627,20 @@ export function TransactionFormOverlay({
                 className="mt-1.5 w-full rounded-xl border border-border bg-bg px-3.5 py-2.5 text-text outline-none focus:border-accent"
               />
             </div>
+
+            {!effectiveEdit && initialDraft?.clearCheckedShoppingAfterSave ? (
+              <label className="flex cursor-pointer items-center justify-between gap-3 rounded-xl border border-border bg-bg px-3.5 py-2.5">
+                <span className="text-xs font-medium text-text">
+                  Очистить купленные товары из списка «Покупки»
+                </span>
+                <input
+                  type="checkbox"
+                  checked={clearShoppingAfterSave}
+                  onChange={(e) => setClearShoppingAfterSave(e.target.checked)}
+                  className="h-4 w-4 accent-accent"
+                />
+              </label>
+            ) : null}
 
             {error ? (
               <div className="rounded-xl bg-expense-soft p-3 text-xs font-medium text-expense">

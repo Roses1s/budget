@@ -269,6 +269,21 @@ test.describe('Tanya & Vanya PWA — End-to-End', () => {
     await expect(page.getByText(buyTitle)).toBeVisible();
     await assertNoHorizontalOverflow(page);
 
+    // 9b. Recurring payments: create + 1-tap pay
+    const recTitle = `Интернет_${suffix}`;
+    await page.getByRole('tab', { name: 'Регулярные' }).click();
+    await page
+      .getByRole('button', { name: /Новый платёж|Добавить первый платёж/i })
+      .first()
+      .click();
+    await page.locator('#rec-title').fill(recTitle);
+    await page.locator('#rec-amount').fill('850');
+    await page.getByRole('button', { name: 'Добавить платёж' }).click();
+    await expect(page.getByText(recTitle)).toBeVisible();
+    await page.getByRole('button', { name: 'Провести' }).first().click();
+    await expect(page.getByText(/Проведено:/i)).toBeVisible();
+    await assertNoHorizontalOverflow(page);
+
     // 10. Mini-Games: UNO Deluxe, UNO 2.0, Wordle («5 букв»), Gomoku («5 в ряд»), Couple Quiz
     await page.goto('/games');
     await expect(page.getByRole('link', { name: /УНО Deluxe.*1–2 игрока/i })).toBeVisible();
@@ -280,11 +295,19 @@ test.describe('Tanya & Vanya PWA — End-to-End', () => {
     ).toBeVisible();
     await assertNoHorizontalOverflow(page);
 
-    // UNO Deluxe fullscreen graphical table vs bot + mobile 360/414px check
+    // UNO Deluxe fullscreen graphical table vs bot: theme switch, move history popover, draw action & mobile 360/414px check
     await page.goto('/games/uno-deluxe');
     await page.getByRole('button', { name: 'Бот · лёгк.' }).click();
     await page.getByRole('button', { name: 'Открыть игровой стол' }).click();
     await expect(page.getByRole('button', { name: 'Выйти в лобби' })).toBeVisible();
+    await assertNoHorizontalOverflow(page);
+    await page.getByRole('button', { name: /Сменить стол/i }).click();
+    await page.getByRole('button', { name: 'История последних ходов' }).click();
+    await expect(page.getByText('Последние ходы')).toBeVisible();
+    await page.getByRole('button', { name: 'Закрыть историю' }).click();
+    const drawBtn = page.getByRole('button', { name: /Взять карту|Взять штраф/i });
+    await expect(drawBtn).toBeEnabled();
+    await drawBtn.click();
     await assertNoHorizontalOverflow(page);
     if (isMobile) {
       for (const width of [360, 414]) {

@@ -10,7 +10,8 @@ export type SyncEntity =
   | 'games'
   | 'together'
   | 'challenges'
-  | 'purchases';
+  | 'purchases'
+  | 'recurring';
 
 export type WsServerMessage =
   | {

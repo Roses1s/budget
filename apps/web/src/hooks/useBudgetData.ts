@@ -4,13 +4,19 @@ import {
   type CategoryType,
   type CreateAccountInput,
   type CreateCategoryInput,
+  type CreateRecurringPaymentInput,
   type CreateTransactionInput,
   type OverviewResponse,
+  type PayRecurringPaymentInput,
+  type QuickTransactionTemplateDto,
+  type RecurringListResponse,
+  type RecurringPaymentDto,
   type TransactionDto,
   type TransactionsListResponse,
   type TransactionType,
   type UpdateAccountInput,
   type UpdateCategoryInput,
+  type UpdateRecurringPaymentInput,
   type UpdateTransactionInput,
 } from '@budget/shared';
 import {
@@ -231,6 +237,89 @@ export function useDeleteTransactionMutation() {
         method: 'DELETE',
       }),
     onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ['transactions'] });
+      void qc.invalidateQueries({ queryKey: ['accounts'] });
+      void qc.invalidateQueries({ queryKey: ['overview'] });
+      void qc.invalidateQueries({ queryKey: ['budgets'] });
+      void qc.invalidateQueries({ queryKey: ['challenges'] });
+      void qc.invalidateQueries({ queryKey: ['analytics'] });
+    },
+  });
+}
+
+export function useQuickTemplatesQuery(enabled = true) {
+  return useQuery({
+    queryKey: ['transactions', 'quick-templates'],
+    queryFn: async () => {
+      const res = await apiFetch<{ templates: QuickTransactionTemplateDto[] }>(
+        '/api/transactions/quick-templates',
+      );
+      return res.templates;
+    },
+    enabled,
+    staleTime: 30_000,
+  });
+}
+
+export function useRecurringQuery() {
+  return useQuery({
+    queryKey: ['recurring'],
+    queryFn: () => apiFetch<RecurringListResponse>('/api/recurring'),
+    staleTime: 30_000,
+  });
+}
+
+export function useCreateRecurringMutation() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (input: CreateRecurringPaymentInput) =>
+      apiFetch<{ item: RecurringPaymentDto }>('/api/recurring', {
+        method: 'POST',
+        body: JSON.stringify(input),
+      }),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ['recurring'] });
+    },
+  });
+}
+
+export function useUpdateRecurringMutation() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, data }: { id: string; data: UpdateRecurringPaymentInput }) =>
+      apiFetch<{ item: RecurringPaymentDto }>(`/api/recurring/${id}`, {
+        method: 'PATCH',
+        body: JSON.stringify(data),
+      }),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ['recurring'] });
+    },
+  });
+}
+
+export function useDeleteRecurringMutation() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) =>
+      apiFetch<{ ok: boolean }>(`/api/recurring/${id}`, {
+        method: 'DELETE',
+      }),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ['recurring'] });
+    },
+  });
+}
+
+export function usePayRecurringMutation() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, data }: { id: string; data?: PayRecurringPaymentInput }) =>
+      apiFetch<{ item: RecurringPaymentDto; transactionId: string }>(`/api/recurring/${id}/pay`, {
+        method: 'POST',
+        body: JSON.stringify(data ?? {}),
+      }),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ['recurring'] });
       void qc.invalidateQueries({ queryKey: ['transactions'] });
       void qc.invalidateQueries({ queryKey: ['accounts'] });
       void qc.invalidateQueries({ queryKey: ['overview'] });

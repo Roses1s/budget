@@ -1,5 +1,6 @@
 import {
   computeImportantDateMetrics,
+  computeMonthlyPaceForecast,
   formatMoney,
   pluralizeRuDays,
   type AccountDto,
@@ -16,12 +17,17 @@ import {
   Lock,
   PieChart,
   Plus,
+  Repeat,
   Wallet,
 } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { AdaptiveOverlay } from '../components/AdaptiveOverlay';
-import { useOverviewQuery } from '../hooks/useBudgetData';
+import {
+  useOverviewQuery,
+  usePayRecurringMutation,
+  useRecurringQuery,
+} from '../hooks/useBudgetData';
 import { useLayoutMode } from '../hooks/useLayoutMode';
 import { useTogetherQuery } from '../hooks/useTogether';
 import { formatRuMonthTitle, formatRuShortDate, todayIso } from '../lib/date';
@@ -43,6 +49,9 @@ export function OverviewPage({ onEditTransaction, onQuickAdd }: OverviewPageProp
 
   const overview = useOverviewQuery(undefined, overviewAccountId);
   const togetherQuery = useTogetherQuery();
+  const recurringQuery = useRecurringQuery();
+  const payRecurringMut = usePayRecurringMutation();
+  const [payingRecId, setPayingRecId] = useState<string | null>(null);
 
   const upcomingDate = useMemo(() => {
     const dates = togetherQuery.data?.dates ?? [];
@@ -269,6 +278,13 @@ export function OverviewPage({ onEditTransaction, onQuickAdd }: OverviewPageProp
                   ? 'bg-warning-soft text-warning'
                   : 'bg-income-soft text-income';
 
+            const forecast = computeMonthlyPaceForecast({
+              month: data.month,
+              todayIso: todayIso(),
+              spentKopecks: totalSpent,
+              budgetLimitKopecks: totalLimit,
+            });
+
             return (
               <Link
                 to="/budget"
@@ -298,8 +314,40 @@ export function OverviewPage({ onEditTransaction, onQuickAdd }: OverviewPageProp
                     style={{ width: `${Math.min(100, pct)}%` }}
                   />
                 </div>
+                {forecast ? (
+                  <div className="mt-2 flex flex-wrap items-center justify-between gap-x-3 gap-y-0.5 text-[11px] tabular-nums text-text-muted">
+                    <span>
+                      {forecast.isOverBudget ? (
+                        <span className="font-medium text-expense">
+                          Перерасход{' '}
+                          {formatMoney(Math.abs(forecast.remainingBudgetKopecks), {
+                            hideZeroKopecks: true,
+                          })}
+                        </span>
+                      ) : (
+                        <>
+                          Дневной лимит:{' '}
+                          <strong className="font-semibold text-text">
+                            {formatMoney(forecast.safeDailyBudgetKopecks ?? 0, {
+                              hideZeroKopecks: true,
+                            })}
+                            /д
+                          </strong>
+                        </>
+                      )}
+                    </span>
+                    <span>
+                      Прогноз:{' '}
+                      <strong className="font-semibold text-text">
+                        {formatMoney(forecast.projectedMonthSpentKopecks, {
+                          hideZeroKopecks: true,
+                        })}
+                      </strong>
+                    </span>
+                  </div>
+                ) : null}
                 {overCount > 0 ? (
-                  <div className="mt-1.5 text-[11px] font-medium text-expense">
+                  <div className="mt-1 text-[11px] font-medium text-expense">
                     Превышен лимит по {overCount} {overCount === 1 ? 'категории' : 'категориям'}
                   </div>
                 ) : null}
@@ -307,6 +355,84 @@ export function OverviewPage({ onEditTransaction, onQuickAdd }: OverviewPageProp
             );
           })()
         : null}
+
+      {/* Due-soon recurring payments card (only when active payments due within 5 days or overdue) */}
+      {(() => {
+        const dueSoon = (recurringQuery.data?.dueSoon ?? []).filter(
+          (item) => !selectedAccount || item.accountId === selectedAccount.id,
+        );
+        if (dueSoon.length === 0) return null;
+        return (
+          <section className="rounded-card border border-warning/35 bg-surface p-3.5">
+            <div className="mb-2 flex items-center justify-between gap-2">
+              <Link
+                to="/budget?tab=recurring"
+                onClick={() => triggerHaptic(6)}
+                className="inline-flex items-center gap-1.5 text-xs font-semibold text-text"
+              >
+                <Repeat className="h-3.5 w-3.5 text-warning" />
+                <span>Скоро к оплате ({dueSoon.length})</span>
+              </Link>
+              <Link
+                to="/budget?tab=recurring"
+                className="text-[11px] font-medium text-accent hover:underline"
+              >
+                Все платежи
+              </Link>
+            </div>
+            <div className="space-y-1.5">
+              {dueSoon.slice(0, 3).map((item) => {
+                const isPaying = payingRecId === item.id;
+                const dueLabel =
+                  item.daysUntilDue < 0
+                    ? `просрочено ${Math.abs(item.daysUntilDue)} дн.`
+                    : item.daysUntilDue === 0
+                      ? 'сегодня'
+                      : item.daysUntilDue === 1
+                        ? 'завтра'
+                        : `через ${item.daysUntilDue} ${pluralizeRuDays(item.daysUntilDue)}`;
+                return (
+                  <div
+                    key={item.id}
+                    className="flex items-center justify-between gap-2 rounded-xl bg-bg px-3 py-2"
+                  >
+                    <div className="min-w-0">
+                      <div className="truncate text-xs font-semibold text-text">{item.title}</div>
+                      <div className="text-[11px] text-text-muted tabular-nums">
+                        {formatMoney(item.amount, { hideZeroKopecks: true })} · {item.accountName} ·{' '}
+                        <span
+                          className={
+                            item.daysUntilDue <= 0 ? 'font-medium text-expense' : 'text-warning'
+                          }
+                        >
+                          {dueLabel}
+                        </span>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={isPaying}
+                      onClick={async () => {
+                        setPayingRecId(item.id);
+                        try {
+                          await payRecurringMut.mutateAsync({ id: item.id });
+                          triggerHaptic(14);
+                        } finally {
+                          setPayingRecId(null);
+                        }
+                      }}
+                      className="no-select inline-flex min-h-[32px] shrink-0 items-center gap-1 rounded-lg bg-accent px-2.5 text-[11px] font-semibold text-accent-fg active:opacity-90 disabled:opacity-50"
+                    >
+                      <Check className="h-3 w-3" />
+                      <span>{isPaying ? '...' : 'Провести'}</span>
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+          </section>
+        );
+      })()}
 
       {/* Upcoming important date reminder within 14 days (uses already-cached Together query) */}
       {upcomingDate ? (

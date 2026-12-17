@@ -64,6 +64,13 @@
       "when": 1797450000000,
       "tag": "0008_security_passkeys_pin",
       "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "6",
+      "when": 1797500000000,
+      "tag": "0009_recurring_and_reminders",
+      "breakpoints": true
     }
   ]
 }

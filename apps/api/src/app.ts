@@ -6,6 +6,7 @@ import { type AppEnv } from './env.js';
 import { HttpError } from './lib/errors.js';
 import { isAllowedHttpOrigin } from './lib/origin.js';
 import { LoginRateLimiter } from './lib/rate-limit.js';
+import { runReminderTick } from './push/reminders.js';
 import { PushService, type PushTransport } from './push/service.js';
 import { RealtimeHub } from './realtime/hub.js';
 import { registerAccountRoutes } from './routes/accounts.js';
@@ -20,6 +21,7 @@ import { registerGoalRoutes } from './routes/goals.js';
 import { registerGomokuRoutes } from './routes/gomoku.js';
 import { registerPushRoutes } from './routes/push.js';
 import { registerQuizRoutes } from './routes/quiz.js';
+import { registerRecurringRoutes } from './routes/recurring.js';
 import { registerSecurityRoutes } from './routes/security.js';
 import { registerTogetherRoutes } from './routes/together.js';
 import { registerTransactionRoutes } from './routes/transactions.js';
@@ -138,6 +140,7 @@ export function buildApp({
   registerTransactionRoutes(app, { db, env, hub, push, now });
   registerBudgetRoutes(app, { db, env, hub, now });
   registerFinancePlusRoutes(app, { db, env, hub, push, now });
+  registerRecurringRoutes(app, { db, env, hub, push, now });
   registerGoalRoutes(app, { db, env, hub, now });
   registerAnalyticsRoutes(app, { db, env, now });
   registerGamesAttentionRoutes(app, { db, env, now });
@@ -158,6 +161,26 @@ export function buildApp({
     },
   );
   registerTogetherRoutes(app, { db, env, hub, push, now });
+
+  // Background scheduler for important-date and recurring-payment Web Push reminders
+  if (env.NODE_ENV !== 'test' && push.isConfigured) {
+    const runTick = () => {
+      void runReminderTick({ db, push, now }).catch((err) => {
+        app.log.warn(
+          { error: err instanceof Error ? err.message : String(err) },
+          'Reminder tick failed',
+        );
+      });
+    };
+    const initialTimer = setTimeout(runTick, 30_000);
+    initialTimer.unref();
+    const intervalTimer = setInterval(runTick, 30 * 60_000);
+    intervalTimer.unref();
+    app.addHook('onClose', async () => {
+      clearTimeout(initialTimer);
+      clearInterval(intervalTimer);
+    });
+  }
 
   app.setNotFoundHandler(async (_request, reply) => {
     return reply.code(404).send({

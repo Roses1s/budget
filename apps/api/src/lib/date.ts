@@ -22,6 +22,16 @@ export function currentMoscowDate(nowMs: number): string {
   return `${year}-${month}-${day}`;
 }
 
+export function currentMoscowHour(nowMs: number): number {
+  const parts = new Intl.DateTimeFormat('en-GB', {
+    timeZone: 'Europe/Moscow',
+    hour: '2-digit',
+    hour12: false,
+  }).formatToParts(new Date(nowMs));
+  const raw = Number(parts.find((p) => p.type === 'hour')?.value ?? '12');
+  return Number.isFinite(raw) ? raw % 24 : 12;
+}
+
 export function getMonthTimestampRange(month: string): { startMs: number; endMs: number } {
   const [yStr, mStr] = month.split('-');
   const y = Number(yStr);
