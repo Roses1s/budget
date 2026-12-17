@@ -46,13 +46,13 @@
 
 - **VPS:** Ubuntu 26.04 LTS, Node `v22.24.0`, `pnpm 10.34.10`, Caddy `v2.11.9`, SSH-алиас `tanyavanya` (пользователь `deploy`, вход по ключу).
 - **Постоянные директории на сервере (не затираются деплоем):**
-  - `/opt/tanyavanya/data/budget.sqlite` — основная БД (SQLite WAL).
+  - `/opt/tanyavanya/data/budget.db` — основная БД (SQLite WAL).
   - `/opt/tanyavanya/backups/` — ежедневные бэкапы в `04:00` (14 копий, `sqlite3 .backup` + `gzip -9`).
   - `/opt/tanyavanya/.env` — переменные окружения (секреты не хранятся в Git).
   - `/opt/tanyavanya/releases/current` — симлинк на активный релиз.
 - **Частые команды на VPS:**
   - Статус и логи сервиса: `sudo systemctl status tanyavanya` / `sudo journalctl -u tanyavanya -n 100 -f`
-  - Ручной бэкап: `sudo /opt/tanyavanya/backup.sh && ls -lh /opt/tanyavanya/backups`
+  - Ручной бэкап: `sudo -u budget /opt/tanyavanya/backup.sh && ls -lh /opt/tanyavanya/backups`
   - Создание пользователя (если нужно с нуля, максимум 2): `cd /opt/tanyavanya/releases/current && pnpm run user:create`
   - Первичная настройка чистого сервера описана в `infra/SERVER_SETUP.md`, восстановление из бэкапа — в `README.md`.
 

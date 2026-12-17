@@ -122,7 +122,7 @@ if [[ -x /opt/tanyavanya/backup.sh ]]; then
   BACKUP_OUT="$(LC_ALL=C sudo -n -u budget /opt/tanyavanya/backup.sh 2>&1)" || BACKUP_RC=$?
   if [[ "$BACKUP_RC" -eq 0 ]]; then
     echo "[remote] ${BACKUP_OUT:-Created pre-deploy SQLite backup.}"
-  elif grep -qiE '(sudo:.*(password is required|not allowed)|sorry, user .* is not allowed|not in the sudoers)' <<< "$BACKUP_OUT"; then
+  elif grep -qiE '(sudo:.*(password is required|interactive authentication is required|not allowed|may not run|permission denied|authentication failed)|sorry, user .* is not allowed|may not run|not in the sudoers)' <<< "$BACKUP_OUT"; then
     echo "[remote][WARN] Pre-deploy backup skipped: 'deploy' lacks NOPASSWD sudo for /opt/tanyavanya/backup.sh. Update /etc/sudoers.d/deploy-tanyavanya." >&2
   else
     echo "[remote][ERROR] Pre-deploy backup failed (exit ${BACKUP_RC}):" >&2

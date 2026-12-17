@@ -87,7 +87,7 @@ sudo -u budget bash -c 'set -a; source /opt/tanyavanya/.env; set +a; /usr/local/
 
 ```bash
 sudo systemctl stop tanyavanya
-sudo -u budget bash -c 'rm -f /opt/tanyavanya/data/budget.sqlite-wal /opt/tanyavanya/data/budget.sqlite-shm && gzip -dc /opt/tanyavanya/backups/budget-YYYYMMDD-HHMMSS.sqlite.gz > /opt/tanyavanya/data/budget.sqlite'
+sudo -u budget bash -c 'rm -f /opt/tanyavanya/data/budget.db-wal /opt/tanyavanya/data/budget.db-shm && gzip -dc /opt/tanyavanya/backups/budget-YYYYMMDD-HHMMSS.sqlite.gz > /opt/tanyavanya/data/budget.db'
 sudo systemctl start tanyavanya
 ```
 
