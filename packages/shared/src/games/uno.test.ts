@@ -54,15 +54,48 @@ describe('UNO engine (@budget/shared)', () => {
     expect(canPlayUnoCard(blue9, topRed5, 'red', 0, null, 'classic')).toBe(false);
     expect(canPlayUnoCard(wild4, topRed5, 'red', 0, null, 'classic')).toBe(true);
 
-    // Stacking +2 on +2 of ANY color works in stack mode, while +4 cannot stack on +2
+    // Stacking +2 or +4 on +2 works in stack mode (and never in classic mode)
     expect(canPlayUnoCard(greenDraw2, redDraw2, 'red', 2, 'draw2', 'stack')).toBe(true);
-    expect(canPlayUnoCard(wild4, redDraw2, 'red', 2, 'draw2', 'stack')).toBe(false);
+    expect(canPlayUnoCard(wild4, redDraw2, 'red', 2, 'draw2', 'stack')).toBe(true);
+    expect(canPlayUnoCard(wild4, redDraw2, 'red', 2, 'draw2', 'classic')).toBe(false);
     expect(canPlayUnoCard(blue5, redDraw2, 'red', 2, 'draw2', 'stack')).toBe(false);
 
     // Stacking +4 on +4 works in stack mode, +2 cannot stack on +4
     const wild4b: UnoCard = { id: 'w4_2', color: 'wild', value: 'wild4' };
     expect(canPlayUnoCard(wild4b, wild4, 'blue', 4, 'wild4', 'stack')).toBe(true);
     expect(canPlayUnoCard(greenDraw2, wild4, 'blue', 4, 'wild4', 'stack')).toBe(false);
+
+    // Bots prefer saving +4 when they also hold +2, and escalate to +4 when they only have +4
+    for (const difficulty of ['easy', 'hard'] as const) {
+      const saveWild4 = chooseUnoBotDecision({
+        hand: [blue9, wild4, greenDraw2],
+        topCard: redDraw2,
+        activeColor: 'red',
+        pendingDraw: 2,
+        pendingDrawType: 'draw2',
+        rules: 'stack',
+        difficulty,
+        opponentCardCount: 1,
+        rng: () => 0.1,
+      });
+      expect(saveWild4.action).toBe('play');
+      expect(saveWild4.cardId).toBe(greenDraw2.id);
+
+      const escalateWild4 = chooseUnoBotDecision({
+        hand: [blue9, { id: 'b_7_a', color: 'blue', value: '7' }, wild4],
+        topCard: redDraw2,
+        activeColor: 'red',
+        pendingDraw: 2,
+        pendingDrawType: 'draw2',
+        rules: 'stack',
+        difficulty,
+        opponentCardCount: 4,
+        rng: () => 0.1,
+      });
+      expect(escalateWild4.action).toBe('play');
+      expect(escalateWild4.cardId).toBe(wild4.id);
+      expect(escalateWild4.chosenColor).toBe('blue');
+    }
   });
 
   it('restricts playable cards to the just-drawn card when drawnCardId is active', () => {

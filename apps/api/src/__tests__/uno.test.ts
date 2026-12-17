@@ -711,4 +711,121 @@ describe('UNO API, Bot, PvP, Zero-Card-Leak & Wager Coupons (v1.15.0)', () => {
       await h.close();
     }
   });
+
+  it('allows stacking +4 on +2 (total +6, color change) in stack mode while keeping +2 rejected on +4', async () => {
+    const h = await createTestHarness(true);
+    try {
+      const vanyaCookie = await h.loginAs(VANYA.email, VANYA.password);
+      const tanyaCookie = await h.loginAs(TANYA.email, TANYA.password);
+
+      const createRes = await h.app.inject({
+        method: 'POST',
+        url: '/api/games/uno-deluxe/matches',
+        headers: { cookie: vanyaCookie },
+        payload: { mode: 'pvp', rules: 'stack' },
+      });
+      expect(createRes.statusCode).toBe(201);
+      const matchId = createRes.json<{ match: UnoMatchStateDto }>().match.id;
+
+      const row = h.dbCtx.db.select().from(gameMatches).where(eq(gameMatches.id, matchId)).get()!;
+      const state = JSON.parse(row.stateJson) as Record<string, unknown>;
+      state.activeColor = 'red';
+      state.discardPile = [{ id: 'r_5_a', color: 'red', value: '5' }];
+      state.pendingDraw = 0;
+      state.pendingDrawType = null;
+      state.p1Hand = [
+        { id: 'r_draw2_a', color: 'red', value: 'draw2' },
+        { id: 'b_draw2_a', color: 'blue', value: 'draw2' },
+        { id: 'y_3_a', color: 'yellow', value: '3' },
+      ];
+      state.p2Hand = [
+        { id: 'w4_1', color: 'wild', value: 'wild4' },
+        { id: 'g_7_a', color: 'green', value: '7' },
+        { id: 'g_8_a', color: 'green', value: '8' },
+      ];
+      state.deck = Array.from({ length: 10 }, (_, i) => ({
+        id: `y_d_${i}`,
+        color: 'yellow',
+        value: String(i % 10),
+      }));
+      h.dbCtx.db
+        .update(gameMatches)
+        .set({ stateJson: JSON.stringify(state), turnPlayer: 'p1' })
+        .where(eq(gameMatches.id, matchId))
+        .run();
+
+      // Vanya plays red +2 -> pendingDraw becomes 2 ('draw2')
+      const p1Play = await h.app.inject({
+        method: 'POST',
+        url: `/api/games/uno-deluxe/matches/${matchId}/play`,
+        headers: { cookie: vanyaCookie },
+        payload: { cardIds: ['r_draw2_a'] },
+      });
+      expect(p1Play.statusCode).toBe(200);
+      expect(p1Play.json<{ match: UnoMatchStateDto }>().match).toMatchObject({
+        pendingDraw: 2,
+        pendingDrawType: 'draw2',
+      });
+
+      // Tanya sees w4_1 as playable, must supply chosenColor
+      const tanyaView = await h.app.inject({
+        method: 'GET',
+        url: `/api/games/uno-deluxe/matches/${matchId}`,
+        headers: { cookie: tanyaCookie },
+      });
+      expect(tanyaView.json<{ match: UnoMatchStateDto }>().match.playableCardIds).toEqual(['w4_1']);
+
+      const missingColor = await h.app.inject({
+        method: 'POST',
+        url: `/api/games/uno-deluxe/matches/${matchId}/play`,
+        headers: { cookie: tanyaCookie },
+        payload: { cardIds: ['w4_1'] },
+      });
+      expect(missingColor.statusCode).toBe(400);
+
+      // Tanya stacks +4 on +2 and picks green -> pendingDraw becomes 6 ('wild4')
+      const p2Play = await h.app.inject({
+        method: 'POST',
+        url: `/api/games/uno-deluxe/matches/${matchId}/play`,
+        headers: { cookie: tanyaCookie },
+        payload: { cardIds: ['w4_1'], chosenColor: 'green' },
+      });
+      expect(p2Play.statusCode).toBe(200);
+      expect(p2Play.json<{ match: UnoMatchStateDto }>().match).toMatchObject({
+        pendingDraw: 6,
+        pendingDrawType: 'wild4',
+        activeColor: 'green',
+      });
+
+      // Vanya cannot stack +2 on top of +4
+      const vanyaView = await h.app.inject({
+        method: 'GET',
+        url: `/api/games/uno-deluxe/matches/${matchId}`,
+        headers: { cookie: vanyaCookie },
+      });
+      expect(vanyaView.json<{ match: UnoMatchStateDto }>().match.playableCardIds).toEqual([]);
+
+      const rejectDraw2 = await h.app.inject({
+        method: 'POST',
+        url: `/api/games/uno-deluxe/matches/${matchId}/play`,
+        headers: { cookie: vanyaCookie },
+        payload: { cardIds: ['b_draw2_a'] },
+      });
+      expect(rejectDraw2.statusCode).toBe(400);
+
+      // Vanya draws the stacked 6-card penalty (2 remaining + 6 = 8)
+      const drawRes = await h.app.inject({
+        method: 'POST',
+        url: `/api/games/uno-deluxe/matches/${matchId}/draw`,
+        headers: { cookie: vanyaCookie },
+      });
+      expect(drawRes.statusCode).toBe(200);
+      const afterDraw = drawRes.json<{ match: UnoMatchStateDto }>().match;
+      expect(afterDraw.pendingDraw).toBe(0);
+      expect(afterDraw.pendingDrawType).toBeNull();
+      expect(afterDraw.myHand).toHaveLength(8);
+    } finally {
+      await h.close();
+    }
+  });
 });

@@ -157,7 +157,7 @@ export function canPlayUnoCard(
 ): boolean {
   if (pendingDraw > 0) {
     if (rules !== 'stack') return false;
-    if (pendingDrawType === 'draw2') return card.value === 'draw2';
+    if (pendingDrawType === 'draw2') return card.value === 'draw2' || card.value === 'wild4';
     if (pendingDrawType === 'wild4') return card.value === 'wild4';
     return false;
   }
