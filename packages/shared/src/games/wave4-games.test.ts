@@ -3,6 +3,8 @@ import { checkGomokuWin, chooseGomokuBotMove, createEmptyGomokuBoard } from './g
 import {
   QUIZ_QUESTION_BANK,
   getQuizVerdict,
+  normalizeQuizPrompt,
+  pickFreshQuizTemplates,
   resolveQuizTemplateOptions,
   scoreQuizAttempt,
 } from './quiz.js';
@@ -69,5 +71,32 @@ describe('Wave 4 shared game engines', () => {
       'Никто',
     ]);
     expect(getQuizVerdict(100, 'sync')).toContain('синхронизация');
+  });
+
+  it('pickFreshQuizTemplates avoids recently used prompts and cycles when exhausted', () => {
+    const whoTemplates = QUIZ_QUESTION_BANK.filter((q) => q.category === 'who');
+    expect(whoTemplates).toHaveLength(18);
+
+    // Mark 15 of 18 as used -> picks the 3 fresh ones plus 2 cycled
+    const used = new Set(whoTemplates.slice(0, 15).map((q) => normalizeQuizPrompt(q.prompt)));
+    const expectedFresh = new Set(whoTemplates.slice(15).map((q) => q.id));
+
+    const picked = pickFreshQuizTemplates({
+      count: 5,
+      category: 'who',
+      usedPrompts: used,
+      rng: () => 0.42,
+    });
+    expect(picked).toHaveLength(5);
+    const pickedIds = new Set(picked.map((q) => q.id));
+    for (const id of expectedFresh) {
+      expect(pickedIds.has(id)).toBe(true);
+    }
+
+    // All 18 used -> still returns 5 unique templates (cycled)
+    const allUsed = new Set(whoTemplates.map((q) => normalizeQuizPrompt(q.prompt)));
+    const cycled = pickFreshQuizTemplates({ count: 5, category: 'who', usedPrompts: allUsed });
+    expect(cycled).toHaveLength(5);
+    expect(new Set(cycled.map((q) => q.id)).size).toBe(5);
   });
 });

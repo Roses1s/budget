@@ -230,14 +230,17 @@ export function generateRandomFleet(rng: () => number = Math.random): ShipPlacem
  * Generates a valid tactical "edge" fleet preset:
  * large ships (4, 3, 2) strongly hug the outer perimeter, while 1-cell ships scatter freely.
  */
-export function generateEdgeFleet(rng: () => number = Math.random): ShipPlacement[] {
+function generatePreferredFleet(
+  isPreferred: (cells: readonly Coord[], length: number) => boolean,
+  rng: () => number = Math.random,
+): ShipPlacement[] {
   for (let attempt = 0; attempt < 200; attempt++) {
     const placed: ShipPlacement[] = [];
     let ok = true;
 
     for (let idx = 0; idx < FLEET_SIZES.length; idx++) {
       const length = FLEET_SIZES[idx]!;
-      const edgeCandidates: ShipPlacement[] = [];
+      const preferredCandidates: ShipPlacement[] = [];
       const allCandidates: ShipPlacement[] = [];
       const orientations: ShipOrientation[] = length === 1 ? ['h'] : ['h', 'v'];
 
@@ -256,17 +259,14 @@ export function generateEdgeFleet(rng: () => number = Math.random): ShipPlacemen
             if (!canPlaceShip(placed, candidate)) continue;
             allCandidates.push(candidate);
             const cells = getShipCells(candidate);
-            const onEdge = cells.every(
-              (c) => c.x === 0 || c.x === BOARD_SIZE - 1 || c.y === 0 || c.y === BOARD_SIZE - 1,
-            );
-            if (onEdge) {
-              edgeCandidates.push(candidate);
+            if (isPreferred(cells, length)) {
+              preferredCandidates.push(candidate);
             }
           }
         }
       }
 
-      const pool = length >= 2 && edgeCandidates.length > 0 ? edgeCandidates : allCandidates;
+      const pool = preferredCandidates.length > 0 ? preferredCandidates : allCandidates;
       if (pool.length === 0) {
         ok = false;
         break;
@@ -280,6 +280,37 @@ export function generateEdgeFleet(rng: () => number = Math.random): ShipPlacemen
   }
 
   return generateRandomFleet(rng);
+}
+
+export function generateEdgeFleet(rng: () => number = Math.random): ShipPlacement[] {
+  return generatePreferredFleet(
+    (cells, length) =>
+      length >= 2 &&
+      cells.every(
+        (c) => c.x === 0 || c.x === BOARD_SIZE - 1 || c.y === 0 || c.y === BOARD_SIZE - 1,
+      ),
+    rng,
+  );
+}
+
+export function generateCornerFleet(rng: () => number = Math.random): ShipPlacement[] {
+  return generatePreferredFleet(
+    (cells) =>
+      cells.every((c) => {
+        const nearX = c.x <= 3 || c.x >= BOARD_SIZE - 4;
+        const nearY = c.y <= 3 || c.y >= BOARD_SIZE - 4;
+        return nearX && nearY;
+      }),
+    rng,
+  );
+}
+
+export function generateCenterFleet(rng: () => number = Math.random): ShipPlacement[] {
+  return generatePreferredFleet(
+    (cells) =>
+      cells.every((c) => c.x >= 2 && c.x <= BOARD_SIZE - 3 && c.y >= 2 && c.y <= BOARD_SIZE - 3),
+    rng,
+  );
 }
 
 export function isShipSunk(ship: ShipPlacement, shots: readonly ShotRecord[]): boolean {

@@ -1,17 +1,29 @@
 import {
+  createQuizCustomQuestionSchema,
   createQuizMatchSchema,
   gameReactionInputSchema,
   getQuizVerdict,
+  normalizeQuizPrompt,
+  QUIZ_CUSTOM_MAX_COUNT,
+  rematchQuizMatchSchema,
   scoreQuizAttempt,
   submitQuizAnswersSchema,
+  type QuizCategory,
+  type QuizCustomQuestionDto,
+  type QuizCustomQuestionsResponse,
   type QuizListResponse,
   type QuizMatchDto,
   type QuizMode,
   type QuizStatus,
 } from '@budget/shared';
-import { eq } from 'drizzle-orm';
+import { count, desc, eq } from 'drizzle-orm';
 import { type FastifyInstance } from 'fastify';
-import { gameMatches, type GameMatchRow } from '../db/schema.js';
+import {
+  gameMatches,
+  quizCustomQuestions,
+  type GameMatchRow,
+  type QuizCustomQuestionRow,
+} from '../db/schema.js';
 import { generateId } from '../lib/crypto.js';
 import { HttpError } from '../lib/errors.js';
 import {
@@ -56,11 +68,36 @@ interface QuizInternalState {
   percent: number | null;
   wager?: string | null;
   wagerCouponId?: string | null;
+  rematchMatchId?: string | null;
   lastReaction?: InternalGameReaction | null;
 }
 
 function parseState(row: GameMatchRow): QuizInternalState {
   return parseGameStateJson<QuizInternalState>(row.stateJson, SLUG);
+}
+
+function toCustomQuestionDto(
+  row: QuizCustomQuestionRow,
+  usersMap: PublicUsersMap,
+): QuizCustomQuestionDto {
+  let options: string[] = [];
+  try {
+    const parsed = JSON.parse(row.optionsJson) as unknown;
+    if (Array.isArray(parsed)) {
+      options = parsed.filter((v): v is string => typeof v === 'string');
+    }
+  } catch {
+    options = [];
+  }
+  return {
+    id: row.id,
+    authorId: row.authorId,
+    authorName: usersMap.get(row.authorId)?.name ?? null,
+    category: row.category as QuizCategory,
+    prompt: row.prompt,
+    options,
+    createdAt: row.createdAt,
+  };
 }
 
 function toQuizDto(row: GameMatchRow, viewerId: string, usersMap: PublicUsersMap): QuizMatchDto {
@@ -93,6 +130,7 @@ function toQuizDto(row: GameMatchRow, viewerId: string, usersMap: PublicUsersMap
     winnerId: resolveWinnerUserId(row),
     wager: state.wager ?? null,
     wagerCouponId: state.wagerCouponId ?? null,
+    rematchMatchId: state.rematchMatchId ?? null,
     lastReaction: toGameReactionDto(state.lastReaction, myRole, row, usersMap),
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
@@ -112,11 +150,19 @@ export function registerQuizRoutes(app: FastifyInstance, deps: GameRouteDeps): v
 
     const activeMatches: QuizMatchDto[] = [];
     const recentMatches: QuizMatchDto[] = [];
+    const usedPromptSet = new Set<string>();
     let completed = 0;
     let percentSum = 0;
 
-    for (const row of rows) {
+    for (let i = 0; i < rows.length; i += 1) {
+      const row = rows[i]!;
       const dto = toQuizDto(row, userId, usersMap);
+      if (i < 30 && row.status !== 'abandoned') {
+        for (const q of dto.questions) {
+          const norm = normalizeQuizPrompt(q.prompt);
+          if (norm) usedPromptSet.add(norm);
+        }
+      }
       if (row.status === 'playing') {
         activeMatches.push(dto);
       } else {
@@ -134,6 +180,7 @@ export function registerQuizRoutes(app: FastifyInstance, deps: GameRouteDeps): v
       activeMatches,
       recentMatches,
       pendingCount: activeMatches.filter((m) => m.canSubmit).length,
+      usedPrompts: Array.from(usedPromptSet),
       stats: {
         completed,
         avgPercent: completed > 0 ? Math.round(percentSum / completed) : 0,
@@ -344,6 +391,173 @@ export function registerQuizRoutes(app: FastifyInstance, deps: GameRouteDeps): v
         match: toQuizDto(updatedRow, request.currentUser.id, loadPublicUsersMap(db)),
         couponId,
       });
+    },
+  );
+
+  app.post(
+    `${routePrefix}/matches/:id/rematch`,
+    { preHandler: [requireAuth] },
+    async (request, reply) => {
+      const { id } = gameIdParamSchema.parse(request.params);
+      const userId = request.currentUser.id;
+      const usersMap = loadPublicUsersMap(db);
+      const authorName = usersMap.get(userId)?.name ?? 'Партнёр';
+      const ts = now();
+
+      const result = db.transaction((tx) => {
+        const { row } = loadParticipantGameMatch(tx, SLUG, id, userId);
+        if (row.status === 'playing') {
+          throw new HttpError(409, 'Сначала завершите текущую викторину');
+        }
+        const prevState = parseState(row);
+        if (prevState.rematchMatchId) {
+          const existing = tx
+            .select()
+            .from(gameMatches)
+            .where(eq(gameMatches.id, prevState.rematchMatchId))
+            .get();
+          if (existing) {
+            return { matchRow: existing, created: false as const };
+          }
+        }
+
+        const input = rematchQuizMatchSchema.parse(request.body);
+        const partnerId = row.player1Id === userId ? row.player2Id : row.player1Id;
+        const resolvedPartnerId = partnerId ?? requireGamePartnerId(tx, userId);
+        const quizMode: QuizMode = input.mode ?? (prevState.mode === 'sync' ? 'sync' : 'classic');
+
+        // Wager is uniformly reset to null on rematch across all games
+        const nextState: QuizInternalState = {
+          mode: quizMode,
+          title:
+            input.title?.trim() ||
+            (quizMode === 'sync'
+              ? `Реванш: Блиц от ${authorName}`
+              : `Реванш: Вопросы от ${authorName}`),
+          questions: input.questions.map((q) => ({
+            prompt: q.prompt,
+            options: q.options,
+            correctIndex: q.correctIndex,
+          })),
+          answers: null,
+          correctCount: null,
+          percent: null,
+          wager: null,
+          wagerCouponId: null,
+          rematchMatchId: null,
+          lastReaction: null,
+        };
+
+        const newId = generateId('gm');
+        const createdRow: GameMatchRow = {
+          id: newId,
+          gameId: SLUG,
+          mode: 'pvp',
+          status: 'playing',
+          player1Id: userId,
+          player2Id: resolvedPartnerId,
+          turnPlayer: 'p2',
+          winnerRole: null,
+          stateJson: JSON.stringify(nextState),
+          createdAt: ts,
+          updatedAt: ts,
+          finishedAt: null,
+        };
+        tx.insert(gameMatches).values(createdRow).run();
+
+        prevState.rematchMatchId = newId;
+        tx.update(gameMatches)
+          .set({ stateJson: JSON.stringify(prevState) })
+          .where(eq(gameMatches.id, row.id))
+          .run();
+
+        return { matchRow: createdRow, created: true as const };
+      });
+
+      if (result.created) {
+        broadcastGameSync(hub, { actorId: userId, mode: 'pvp' });
+        const nextState = parseState(result.matchRow);
+        notifyGamePartner(push, {
+          actorId: userId,
+          slug: SLUG,
+          matchId: result.matchRow.id,
+          body: `${authorName} зовёт на реванш в викторине: ${truncatePushText(nextState.title, 55)}`,
+        });
+      }
+
+      return reply
+        .code(result.created ? 201 : 200)
+        .send({ match: toQuizDto(result.matchRow, userId, usersMap) });
+    },
+  );
+
+  app.get(`${routePrefix}/custom-questions`, { preHandler: [requireAuth] }, async () => {
+    const usersMap = loadPublicUsersMap(db);
+    const rows = db
+      .select()
+      .from(quizCustomQuestions)
+      .orderBy(desc(quizCustomQuestions.createdAt))
+      .all();
+    const response: QuizCustomQuestionsResponse = {
+      items: rows.map((r) => toCustomQuestionDto(r, usersMap)),
+    };
+    return response;
+  });
+
+  app.post(
+    `${routePrefix}/custom-questions`,
+    { preHandler: [requireAuth] },
+    async (request, reply) => {
+      const input = createQuizCustomQuestionSchema.parse(request.body);
+      const userId = request.currentUser.id;
+      const ts = now();
+
+      const totalRow = db.select({ cnt: count() }).from(quizCustomQuestions).get();
+      if ((totalRow?.cnt ?? 0) >= QUIZ_CUSTOM_MAX_COUNT) {
+        throw new HttpError(409, `В банке уже максимум ${QUIZ_CUSTOM_MAX_COUNT} вопросов`);
+      }
+
+      const normNew = normalizeQuizPrompt(input.prompt);
+      const existingRows = db
+        .select({ prompt: quizCustomQuestions.prompt })
+        .from(quizCustomQuestions)
+        .all();
+      if (existingRows.some((r) => normalizeQuizPrompt(r.prompt) === normNew)) {
+        throw new HttpError(409, 'Такой вопрос уже сохранён в банке');
+      }
+
+      const row: QuizCustomQuestionRow = {
+        id: generateId('qcq'),
+        authorId: userId,
+        category: input.category,
+        prompt: input.prompt,
+        optionsJson: JSON.stringify(input.options),
+        createdAt: ts,
+      };
+      db.insert(quizCustomQuestions).values(row).run();
+
+      broadcastGameSync(hub, { actorId: userId, mode: 'pvp' });
+      const usersMap = loadPublicUsersMap(db);
+      return reply.code(201).send({ item: toCustomQuestionDto(row, usersMap) });
+    },
+  );
+
+  app.delete(
+    `${routePrefix}/custom-questions/:id`,
+    { preHandler: [requireAuth] },
+    async (request) => {
+      const { id } = gameIdParamSchema.parse(request.params);
+      const userId = request.currentUser.id;
+      const row = db.select().from(quizCustomQuestions).where(eq(quizCustomQuestions.id, id)).get();
+      if (!row) {
+        throw new HttpError(404, 'Вопрос не найден');
+      }
+      if (row.authorId !== userId) {
+        throw new HttpError(403, 'Удалить можно только свой вопрос');
+      }
+      db.delete(quizCustomQuestions).where(eq(quizCustomQuestions.id, id)).run();
+      broadcastGameSync(hub, { actorId: userId, mode: 'pvp' });
+      return { ok: true };
     },
   );
 }

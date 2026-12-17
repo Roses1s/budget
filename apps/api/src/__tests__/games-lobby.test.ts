@@ -594,4 +594,136 @@ describe('Games lobby v1.24.0: waiting list, nudge, unclaimed prizes & history/a
     });
     expect(again.json()).toEqual({ ok: true, removedCount: 0 });
   });
+
+  it('supports quiz custom questions CRUD, usedPrompts tracking, and idempotent rematch resetting wager to null', async () => {
+    const h = await setupLobbyHarness(false);
+    closers.push(h.close);
+    const vanya = await h.loginAs('vanya@tanyavanya.ru', 'Password123!');
+    const tanya = await h.loginAs('tanya@tanyavanya.ru', 'Password456!');
+
+    // 1. Custom question bank CRUD
+    const createdCustom = await h.app.inject({
+      method: 'POST',
+      url: '/api/games/quiz/custom-questions',
+      headers: { cookie: vanya },
+      payload: {
+        category: 'romance',
+        prompt: 'Где мы впервые пили какао зимой?',
+        options: ['В парке', 'Дома', 'В кофейне у метро', 'На катке'],
+      },
+    });
+    expect(createdCustom.statusCode).toBe(201);
+    const customId = (createdCustom.json() as { item: { id: string } }).item.id;
+
+    // Duplicate (case/whitespace-insensitive) -> 409
+    const dupCustom = await h.app.inject({
+      method: 'POST',
+      url: '/api/games/quiz/custom-questions',
+      headers: { cookie: tanya },
+      payload: {
+        category: 'romance',
+        prompt: '  где мы впервые   пили какао зимой? ',
+        options: ['А', 'Б'],
+      },
+    });
+    expect(dupCustom.statusCode).toBe(409);
+
+    // List returns saved question to partner as well
+    const listCustom = await h.app.inject({
+      method: 'GET',
+      url: '/api/games/quiz/custom-questions',
+      headers: { cookie: tanya },
+    });
+    expect(listCustom.statusCode).toBe(200);
+    expect((listCustom.json() as { items: Array<{ id: string }> }).items).toHaveLength(1);
+
+    // Partner cannot delete Vanya's question -> 403
+    const forbiddenDel = await h.app.inject({
+      method: 'DELETE',
+      url: `/api/games/quiz/custom-questions/${customId}`,
+      headers: { cookie: tanya },
+    });
+    expect(forbiddenDel.statusCode).toBe(403);
+
+    // Author deletes -> 200
+    const okDel = await h.app.inject({
+      method: 'DELETE',
+      url: `/api/games/quiz/custom-questions/${customId}`,
+      headers: { cookie: vanya },
+    });
+    expect(okDel.statusCode).toBe(200);
+
+    // 2. Create quiz with wager, finish it, check usedPrompts and rematch
+    const sampleQuestions = [
+      { prompt: 'Уникальный вопрос один?', options: ['Да', 'Нет'], correctIndex: 0 },
+      { prompt: 'Уникальный вопрос два?', options: ['Да', 'Нет'], correctIndex: 1 },
+      { prompt: 'Уникальный вопрос три?', options: ['Да', 'Нет'], correctIndex: 0 },
+    ];
+    const mRes = await h.app.inject({
+      method: 'POST',
+      url: '/api/games/quiz/matches',
+      headers: { cookie: vanya },
+      payload: { mode: 'classic', wager: 'Массаж плеч', questions: sampleQuestions },
+    });
+    expect(mRes.statusCode).toBe(201);
+    const matchId = (mRes.json() as { match: { id: string; wager: string } }).match.id;
+    expect((mRes.json() as { match: { wager: string } }).match.wager).toBe('Массаж плеч');
+
+    // Rematch while playing -> 409
+    const earlyRematch = await h.app.inject({
+      method: 'POST',
+      url: `/api/games/quiz/matches/${matchId}/rematch`,
+      headers: { cookie: tanya },
+      payload: { questions: sampleQuestions },
+    });
+    expect(earlyRematch.statusCode).toBe(409);
+
+    // Tanya submits answers -> finished
+    const subRes = await h.app.inject({
+      method: 'POST',
+      url: `/api/games/quiz/matches/${matchId}/submit`,
+      headers: { cookie: tanya },
+      payload: { answers: [0, 1, 0] },
+    });
+    expect(subRes.statusCode).toBe(200);
+
+    // usedPrompts contains normalized prompts
+    const listRes = await h.app.inject({
+      method: 'GET',
+      url: '/api/games/quiz/matches',
+      headers: { cookie: tanya },
+    });
+    const usedPrompts = (listRes.json() as { usedPrompts: string[] }).usedPrompts;
+    expect(usedPrompts).toContain('уникальный вопрос один?');
+    expect(usedPrompts).toContain('уникальный вопрос два?');
+
+    // Rematch created -> wager MUST be reset to null even if client tried to pass wager
+    const rematch1 = await h.app.inject({
+      method: 'POST',
+      url: `/api/games/quiz/matches/${matchId}/rematch`,
+      headers: { cookie: tanya },
+      payload: {
+        mode: 'classic',
+        wager: 'Не должно сохраниться',
+        questions: [
+          { prompt: 'Новый вопрос реванша 1?', options: ['А', 'Б'], correctIndex: 0 },
+          { prompt: 'Новый вопрос реванша 2?', options: ['А', 'Б'], correctIndex: 0 },
+          { prompt: 'Новый вопрос реванша 3?', options: ['А', 'Б'], correctIndex: 0 },
+        ],
+      },
+    });
+    expect(rematch1.statusCode).toBe(201);
+    const rematchMatch = (rematch1.json() as { match: { id: string; wager: string | null } }).match;
+    expect(rematchMatch.wager).toBeNull();
+
+    // Idempotent second rematch call returns the same match
+    const rematch2 = await h.app.inject({
+      method: 'POST',
+      url: `/api/games/quiz/matches/${matchId}/rematch`,
+      headers: { cookie: vanya },
+      payload: { questions: sampleQuestions },
+    });
+    expect(rematch2.statusCode).toBe(200);
+    expect((rematch2.json() as { match: { id: string } }).match.id).toBe(rematchMatch.id);
+  });
 });

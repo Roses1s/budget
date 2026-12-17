@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest';
 import {
   chooseBotShot,
   formatCoord,
+  generateCenterFleet,
+  generateCornerFleet,
   generateEdgeFleet,
   generateRandomFleet,
   getFleetTierCounts,
@@ -137,5 +139,17 @@ describe('Battleship pure engine & Bot AI', () => {
       { length: 2, total: 3, alive: 3 },
       { length: 1, total: 4, alive: 4 },
     ]);
+  });
+
+  it('generates valid corner and center preset fleets reliably', () => {
+    for (let i = 0; i < 15; i += 1) {
+      const corner = generateCornerFleet();
+      expect(corner).toHaveLength(10);
+      expect(validateFleetPlacement(corner)).toEqual({ valid: true });
+
+      const center = generateCenterFleet();
+      expect(center).toHaveLength(10);
+      expect(validateFleetPlacement(center)).toEqual({ valid: true });
+    }
   });
 });

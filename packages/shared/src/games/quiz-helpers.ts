@@ -1,5 +1,6 @@
 export const QUIZ_MIN_QUESTIONS = 3;
 export const QUIZ_MAX_QUESTIONS = 7;
+export const QUIZ_CUSTOM_MAX_COUNT = 100;
 
 export const QUIZ_STATUSES = ['playing', 'finished', 'abandoned'] as const;
 export type QuizStatus = (typeof QUIZ_STATUSES)[number];
@@ -714,4 +715,52 @@ export function getQuizVerdict(percent: number, mode: QuizMode = 'classic'): str
   if (percent >= 60) return 'Отличный результат — почти в точку!';
   if (percent >= 40) return 'Есть повод поболтать за чаем и узнать пару секретов';
   return 'Сколько ещё интересного предстоит узнать друг о друге!';
+}
+
+export function normalizeQuizPrompt(prompt: string): string {
+  return prompt.trim().toLowerCase().replace(/\s+/g, ' ');
+}
+
+function shuffleInPlace<T>(items: T[], rng: () => number): T[] {
+  for (let i = items.length - 1; i > 0; i -= 1) {
+    const j = Math.floor(rng() * (i + 1));
+    [items[i], items[j]] = [items[j]!, items[i]!];
+  }
+  return items;
+}
+
+/**
+ * Подбирает `count` шаблонов викторины, отдавая приоритет ещё не встречавшимся вопросам (`usedPrompts`).
+ * Когда свежих не хватает, автоматически добирает из оставшихся (новый круг).
+ */
+export function pickFreshQuizTemplates(params: {
+  count: number;
+  category: QuizCategory | 'all';
+  usedPrompts: ReadonlySet<string>;
+  excludePrompts?: ReadonlySet<string>;
+  rng?: () => number;
+}): QuizQuestionTemplate[] {
+  const { count, category, usedPrompts, excludePrompts, rng = Math.random } = params;
+  const basePool =
+    category === 'all'
+      ? [...QUIZ_QUESTION_BANK]
+      : QUIZ_QUESTION_BANK.filter((q) => q.category === category);
+  const pool = basePool.length >= count ? basePool : [...QUIZ_QUESTION_BANK];
+
+  const isExcluded = (q: QuizQuestionTemplate) =>
+    excludePrompts ? excludePrompts.has(normalizeQuizPrompt(q.prompt)) : false;
+
+  const eligible = pool.filter((q) => !isExcluded(q));
+  const source = eligible.length >= count ? eligible : pool;
+
+  const fresh = shuffleInPlace(
+    source.filter((q) => !usedPrompts.has(normalizeQuizPrompt(q.prompt))),
+    rng,
+  );
+  const seen = shuffleInPlace(
+    source.filter((q) => usedPrompts.has(normalizeQuizPrompt(q.prompt))),
+    rng,
+  );
+
+  return [...fresh, ...seen].slice(0, count);
 }

@@ -193,6 +193,21 @@ export const gameMatches = sqliteTable(
   ],
 );
 
+export const quizCustomQuestions = sqliteTable(
+  'quiz_custom_questions',
+  {
+    id: text('id').primaryKey(),
+    authorId: text('author_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'restrict' }),
+    category: text('category').notNull().default('everyday'),
+    prompt: text('prompt').notNull(),
+    optionsJson: text('options_json').notNull(),
+    createdAt: integer('created_at').notNull(),
+  },
+  (table) => [index('idx_quiz_custom_questions_created').on(table.createdAt)],
+);
+
 export const fridgeNotes = sqliteTable(
   'fridge_notes',
   {
@@ -510,6 +525,7 @@ export type BudgetRow = typeof budgets.$inferSelect;
 export type GoalRow = typeof goals.$inferSelect;
 export type GoalContributionRow = typeof goalContributions.$inferSelect;
 export type GameMatchRow = typeof gameMatches.$inferSelect;
+export type QuizCustomQuestionRow = typeof quizCustomQuestions.$inferSelect;
 export type FridgeNoteRow = typeof fridgeNotes.$inferSelect;
 export type ShoppingItemRow = typeof shoppingItems.$inferSelect;
 export type ImportantDateRow = typeof importantDates.$inferSelect;

@@ -11,6 +11,7 @@ import {
   QUIZ_MIN_QUESTIONS,
   QUIZ_MODES,
   QUIZ_STATUSES,
+  type QuizCategory,
   type QuizMode,
   type QuizStatus,
 } from './quiz-helpers.js';
@@ -49,6 +50,24 @@ export const submitQuizAnswersSchema = z.object({
   answers: z.array(z.number().int().min(0).max(3)).min(QUIZ_MIN_QUESTIONS).max(QUIZ_MAX_QUESTIONS),
 });
 
+export const createQuizCustomQuestionSchema = z.object({
+  category: quizCategorySchema.optional().default('everyday'),
+  prompt: z.string().trim().min(3, 'Минимум 3 символа').max(140, 'До 140 символов'),
+  options: z
+    .array(z.string().trim().min(1, 'Заполните вариант').max(70, 'До 70 символов'))
+    .min(2)
+    .max(4),
+});
+
+export const rematchQuizMatchSchema = z.object({
+  mode: quizModeSchema.optional(),
+  title: z.string().trim().min(1).max(60).optional(),
+  questions: z
+    .array(quizQuestionInputSchema)
+    .min(QUIZ_MIN_QUESTIONS, `Минимум ${QUIZ_MIN_QUESTIONS} вопроса`)
+    .max(QUIZ_MAX_QUESTIONS, `Максимум ${QUIZ_MAX_QUESTIONS} вопросов`),
+});
+
 export interface QuizQuestionDto {
   prompt: string;
   options: string[];
@@ -74,16 +93,32 @@ export interface QuizMatchDto {
   winnerId: string | null;
   wager: string | null;
   wagerCouponId: string | null;
+  rematchMatchId: string | null;
   lastReaction: GameReactionDto | null;
   createdAt: number;
   updatedAt: number;
   finishedAt: number | null;
 }
 
+export interface QuizCustomQuestionDto {
+  id: string;
+  authorId: string;
+  authorName: string | null;
+  category: QuizCategory;
+  prompt: string;
+  options: string[];
+  createdAt: number;
+}
+
+export interface QuizCustomQuestionsResponse {
+  items: QuizCustomQuestionDto[];
+}
+
 export interface QuizListResponse {
   activeMatches: QuizMatchDto[];
   recentMatches: QuizMatchDto[];
   pendingCount: number;
+  usedPrompts: string[];
   stats: {
     completed: number;
     avgPercent: number;
@@ -92,3 +127,5 @@ export interface QuizListResponse {
 
 export type CreateQuizMatchInput = z.infer<typeof createQuizMatchSchema>;
 export type SubmitQuizAnswersInput = z.infer<typeof submitQuizAnswersSchema>;
+export type CreateQuizCustomQuestionInput = z.infer<typeof createQuizCustomQuestionSchema>;
+export type RematchQuizMatchInput = z.infer<typeof rematchQuizMatchSchema>;
