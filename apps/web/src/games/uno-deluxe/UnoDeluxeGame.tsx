@@ -1490,6 +1490,34 @@ export function UnoDeluxeGame() {
     const isLargeHand = displayedHand.length > 8;
     const myName = meData?.user.name ?? 'Вы';
 
+    const selectedCards =
+      match && selectedCardIds.length > 0
+        ? selectedCardIds
+            .map((id) => match.myHand.find((c) => c.id === id))
+            .filter((c): c is UnoCard => Boolean(c))
+        : [];
+    const comboRemainingIds =
+      comboCompatibleIds.size > 0
+        ? displayedHand.filter((c) => comboCompatibleIds.has(c.id)).map((c) => c.id)
+        : [];
+    const firstSelectedCard = selectedCards[0] ?? null;
+    const lastSelectedCard = selectedCards[selectedCards.length - 1] ?? null;
+    const comboTargetColor: UnoColor | null =
+      lastSelectedCard && lastSelectedCard.color !== 'wild' ? lastSelectedCard.color : null;
+    const showComboBar = Boolean(
+      isPlayerTurn &&
+      !drawnCardObj &&
+      selectedCards.length > 0 &&
+      (comboRemainingIds.length > 0 || selectedCards.length > 1),
+    );
+    const totalComboCount = selectedCards.length + comboRemainingIds.length;
+    const handleSelectAllCombo = () => {
+      if (comboRemainingIds.length === 0 || busy) return;
+      setSelectedCardIds([...selectedCardIds, ...comboRemainingIds]);
+      playDeluxeSound('select', soundEnabled);
+      triggerHaptic(10);
+    };
+
     const handleTableSurfaceClick = (e: React.MouseEvent<HTMLDivElement>) => {
       const target = e.target as HTMLElement | null;
       if (!target) return;
@@ -2148,7 +2176,9 @@ export function UnoDeluxeGame() {
                     : tableNotice
                       ? tableNotice
                       : match.playableCardIds.length > 0
-                        ? `Перебейте +2/+4 или заберите ${displayedPendingDraw} карт`
+                        ? match.pendingDrawType === 'wild4'
+                          ? `Перебейте +4 или заберите ${displayedPendingDraw} карт`
+                          : `Перебейте +2 или +4, либо заберите ${displayedPendingDraw} карт`
                         : `Нет защиты — нажмите на колоду, чтобы взять ${displayedPendingDraw} карт`}
                 </div>
               ) : null}
@@ -2225,6 +2255,41 @@ export function UnoDeluxeGame() {
                 </div>
               ) : null}
 
+              {/* Compact combo helper bar (separate row so toolbar stays uncrowded on 360px) */}
+              {showComboBar ? (
+                <div
+                  data-uno-popover
+                  className="animate-fade-in mx-1 mb-1.5 flex min-w-0 items-center justify-between gap-2 rounded-2xl border border-amber-300/35 bg-amber-400/15 px-3 py-1 text-[11px] font-semibold text-amber-100 shadow-sm backdrop-blur-md"
+                >
+                  <div className="flex min-w-0 items-center gap-1.5">
+                    {selectedCards.length > 1 && comboTargetColor ? (
+                      <span
+                        aria-hidden="true"
+                        className="h-2.5 w-2.5 shrink-0 rounded-full ring-1 ring-white/50"
+                        style={{ backgroundColor: DELUXE_COLORS[comboTargetColor].top }}
+                      />
+                    ) : null}
+                    <span className="truncate">
+                      {selectedCards.length > 1
+                        ? comboTargetColor
+                          ? `Комбо (${selectedCards.length}) · цвет: ${UNO_COLOR_LABELS[comboTargetColor]}`
+                          : `Комбо (${selectedCards.length})`
+                        : `Есть ещё ${comboRemainingIds.length} «${firstSelectedCard?.value ?? ''}» для комбо`}
+                    </span>
+                  </div>
+                  {comboRemainingIds.length > 0 ? (
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={handleSelectAllCombo}
+                      className="no-select shrink-0 rounded-full bg-amber-300 px-2.5 py-0.5 text-[11px] font-extrabold text-zinc-950 shadow-sm active:scale-95 disabled:opacity-50"
+                    >
+                      + Все ({totalComboCount})
+                    </button>
+                  ) : null}
+                </div>
+              ) : null}
+
               {/* Compact player toolbar: sort toggle + combo play button */}
               <div className="mb-1.5 flex items-center justify-between gap-2 px-1">
                 <div className="flex items-center gap-1.5">
@@ -2255,7 +2320,7 @@ export function UnoDeluxeGame() {
                     type="button"
                     disabled={busy}
                     onClick={() => triggerPlaySelection(selectedCardIds)}
-                    className="no-select inline-flex h-8 items-center gap-1.5 rounded-full bg-white px-3.5 text-xs font-extrabold text-zinc-900 shadow-lg active:scale-95"
+                    className="no-select inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full bg-white px-3.5 text-xs font-extrabold text-zinc-900 shadow-lg active:scale-95"
                   >
                     <Play className="h-3 w-3 fill-current" />
                     <span>
@@ -2263,6 +2328,13 @@ export function UnoDeluxeGame() {
                         ? `Кинуть комбо (${selectedCardIds.length})`
                         : 'Положить'}
                     </span>
+                    {selectedCardIds.length > 1 && comboTargetColor ? (
+                      <span
+                        aria-hidden="true"
+                        className="h-2.5 w-2.5 shrink-0 rounded-full ring-1 ring-black/20"
+                        style={{ backgroundColor: DELUXE_COLORS[comboTargetColor].top }}
+                      />
+                    ) : null}
                   </button>
                 ) : match.status === 'finished' ? (
                   <button
