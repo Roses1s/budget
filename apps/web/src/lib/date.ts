@@ -76,3 +76,25 @@ export function formatRuShortMonth(monthIso: string): string {
   const formatted = shortMonthFmt.format(new Date(Date.UTC(y, m - 1, 1))).replace(/\.$/, '');
   return formatted.charAt(0).toUpperCase() + formatted.slice(1);
 }
+
+export function formatRelativeAgo(ts: number, nowMs: number = Date.now()): string {
+  const diffSec = Math.max(0, Math.floor((nowMs - ts) / 1000));
+  if (diffSec < 60) return 'только что';
+  const diffMin = Math.floor(diffSec / 60);
+  if (diffMin < 60) return `${diffMin} мин назад`;
+  const diffHours = Math.floor(diffMin / 60);
+  if (diffHours < 24) return `${diffHours} ч назад`;
+  const diffDays = Math.floor(diffHours / 24);
+  if (diffDays === 1) return 'вчера';
+  if (diffDays < 30) return `${diffDays} дн назад`;
+  return formatRuShortDate(currentMoscowDate(ts));
+}
+
+export function formatDurationShort(remainingMs: number): string {
+  const totalMin = Math.max(1, Math.ceil(remainingMs / 60_000));
+  const hours = Math.floor(totalMin / 60);
+  const mins = totalMin % 60;
+  if (hours > 0 && mins > 0) return `${hours} ч ${mins} мин`;
+  if (hours > 0) return `${hours} ч`;
+  return `${mins} мин`;
+}
