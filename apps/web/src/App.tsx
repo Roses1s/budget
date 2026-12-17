@@ -548,7 +548,9 @@ export function App() {
                 const targetMatchId = turnToast.matchId;
                 setTurnToast(null);
                 navigate(
-                  targetGameId === 'battleship' || targetGameId === 'uno'
+                  targetGameId === 'battleship' ||
+                    targetGameId === 'uno' ||
+                    targetGameId === 'uno-deluxe'
                     ? `/games/${targetGameId}?match=${targetMatchId}`
                     : `/games/${targetGameId}`,
                 );

@@ -146,6 +146,17 @@ export function buildApp({
   registerGomokuRoutes(app, { db, env, hub, push, now });
   registerQuizRoutes(app, { db, env, hub, push, now });
   registerUnoRoutes(app, { db, env, hub, push, now });
+  registerUnoRoutes(
+    app,
+    { db, env, hub, push, now },
+    {
+      gameId: 'uno-deluxe',
+      routePrefix: '/api/games/uno-deluxe',
+      gameTitle: 'УНО Deluxe',
+      urlBase: '/games/uno-deluxe',
+      previousTopLimit: 4,
+    },
+  );
   registerTogetherRoutes(app, { db, env, hub, push, now });
 
   app.setNotFoundHandler(async (_request, reply) => {

@@ -1,4 +1,4 @@
-import { Grid3x3, HeartHandshake, Layers, Ship, WholeWord } from 'lucide-react';
+import { Grid3x3, HeartHandshake, Layers, Ship, Sparkles, WholeWord } from 'lucide-react';
 import { lazy } from 'react';
 import { type GameModule } from './types';
 
@@ -15,6 +15,15 @@ export const GAME_MODULES: readonly GameModule[] = [
     icon: Ship,
     accentColor: '#2563eb',
     Component: lazy(() => import('./battleship/BattleshipGame')),
+  },
+  {
+    id: 'uno-deluxe',
+    title: 'УНО Deluxe',
+    subtitle: 'Полноэкранный графический стол, веер карт со свайпом, 3D-переворот и спецэффекты',
+    playersLabel: '1–2 игрока',
+    icon: Sparkles,
+    accentColor: '#7c3aed',
+    Component: lazy(() => import('./uno-deluxe/UnoDeluxeGame')),
   },
   {
     id: 'uno',

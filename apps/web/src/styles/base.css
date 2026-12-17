@@ -202,6 +202,146 @@
   animation: card-drop 220ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
+@keyframes uno-fly-from-player {
+  0% {
+    transform: translateY(110px) scale(0.92) rotate(-10deg);
+    opacity: 0.35;
+  }
+  55% {
+    transform: translateY(-10px) scale(1.09) rotate(3deg);
+    opacity: 1;
+  }
+  100% {
+    transform: translateY(0) scale(1) rotate(0deg);
+    opacity: 1;
+  }
+}
+
+@keyframes uno-fly-from-opponent {
+  0% {
+    transform: translateY(-110px) scale(0.86) rotate(12deg);
+    opacity: 0.35;
+  }
+  60% {
+    transform: translateY(8px) scale(1.07) rotate(-2deg);
+    opacity: 1;
+  }
+  100% {
+    transform: translateY(0) scale(1) rotate(0deg);
+    opacity: 1;
+  }
+}
+
+@keyframes uno-flip-reveal {
+  0% {
+    transform: perspective(680px) translateY(-38px) scale(0.82) rotateY(175deg);
+    opacity: 0.4;
+  }
+  55% {
+    transform: perspective(680px) translateY(-6px) scale(1.06) rotateY(18deg);
+    opacity: 1;
+  }
+  100% {
+    transform: perspective(680px) translateY(0) scale(1) rotateY(0deg);
+    opacity: 1;
+  }
+}
+
+@keyframes uno-table-shake {
+  0%,
+  100% {
+    transform: translate3d(0, 0, 0);
+  }
+  18% {
+    transform: translate3d(-5px, 2px, 0);
+  }
+  36% {
+    transform: translate3d(5px, -2px, 0);
+  }
+  54% {
+    transform: translate3d(-4px, -1px, 0);
+  }
+  72% {
+    transform: translate3d(3px, 1px, 0);
+  }
+}
+
+@keyframes uno-orbit-cw {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes uno-orbit-ccw {
+  from {
+    transform: rotate(360deg);
+  }
+  to {
+    transform: rotate(0deg);
+  }
+}
+
+@keyframes uno-bubble-pop {
+  0% {
+    transform: scale(0.75) translateY(6px);
+    opacity: 0;
+  }
+  65% {
+    transform: scale(1.04) translateY(-1px);
+    opacity: 1;
+  }
+  100% {
+    transform: scale(1) translateY(0);
+    opacity: 1;
+  }
+}
+
+@keyframes uno-wheel-in {
+  0% {
+    transform: scale(0.65) rotate(-25deg);
+    opacity: 0;
+  }
+  100% {
+    transform: scale(1) rotate(0deg);
+    opacity: 1;
+  }
+}
+
+.animate-uno-fly-player {
+  animation: uno-fly-from-player 340ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.animate-uno-fly-opponent {
+  animation: uno-fly-from-opponent 380ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.animate-uno-flip-reveal {
+  animation: uno-flip-reveal 440ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.animate-uno-table-shake {
+  animation: uno-table-shake 340ms ease-out;
+}
+
+.animate-uno-orbit-cw {
+  animation: uno-orbit-cw 14s linear infinite;
+}
+
+.animate-uno-orbit-ccw {
+  animation: uno-orbit-ccw 14s linear infinite;
+}
+
+.animate-uno-bubble-pop {
+  animation: uno-bubble-pop 240ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.animate-uno-wheel-in {
+  animation: uno-wheel-in 240ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .animate-sheet-in,
   .animate-modal-in,
@@ -210,7 +350,15 @@
   .animate-shot-pop,
   .animate-card-drop,
   .animate-wordle-flip,
-  .animate-wordle-shake {
+  .animate-wordle-shake,
+  .animate-uno-fly-player,
+  .animate-uno-fly-opponent,
+  .animate-uno-flip-reveal,
+  .animate-uno-table-shake,
+  .animate-uno-orbit-cw,
+  .animate-uno-orbit-ccw,
+  .animate-uno-bubble-pop,
+  .animate-uno-wheel-in {
     animation: none !important;
   }
 

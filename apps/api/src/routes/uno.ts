@@ -139,7 +139,7 @@ function createInitialUnoState(rules: UnoRuleSet, wager: string | null): Interna
 }
 
 function parseState(row: GameMatchRow): InternalUnoState {
-  return parseGameStateJson<InternalUnoState>(row.stateJson, 'uno');
+  return parseGameStateJson<InternalUnoState>(row.stateJson, row.gameId);
 }
 
 function getUserRole(row: GameMatchRow, userId: string): PlayerRole | null {
@@ -174,6 +174,7 @@ function sanitizeUnoStateForUser(
   row: GameMatchRow,
   userId: string,
   usersMap: Map<string, UserRow>,
+  previousTopLimit = 2,
 ): UnoMatchStateDto {
   const role = getUserRole(row, userId);
   if (!role) throw new HttpError(403, 'Вы не участвуете в этом матче');
@@ -222,7 +223,7 @@ function sanitizeUnoStateForUser(
     moveCount: state.moveCount,
     topCard,
     previousTopCards: state.discardPile.slice(
-      Math.max(0, state.discardPile.length - 3),
+      Math.max(0, state.discardPile.length - 1 - previousTopLimit),
       state.discardPile.length - 1,
     ),
     activeColor: state.activeColor,
@@ -705,13 +706,29 @@ function executeBotTurns(
   return { nextTurn: turn, finished: false, botSteps: steps };
 }
 
+export interface UnoRouteVariantOptions {
+  gameId?: 'uno' | 'uno-deluxe';
+  routePrefix?: string;
+  gameTitle?: string;
+  urlBase?: string;
+  previousTopLimit?: number;
+}
+
 export function registerUnoRoutes(
   app: FastifyInstance,
   deps: { db: AppDb; env: AppEnv; hub: RealtimeHub; push: PushService; now?: () => number },
+  variant: UnoRouteVariantOptions = {},
 ): void {
   const { db, env, hub, push } = deps;
   const now = deps.now ?? (() => Date.now());
   const requireAuth = createRequireAuth(db, env, now);
+  const gameId = variant.gameId ?? 'uno';
+  const routePrefix = variant.routePrefix ?? '/api/games/uno';
+  const gameTitle = variant.gameTitle ?? 'УНО';
+  const urlBase = variant.urlBase ?? '/games/uno';
+  const previousTopLimit = variant.previousTopLimit ?? (gameId === 'uno-deluxe' ? 4 : 2);
+  const sanitizeForUser = (row: GameMatchRow, uid: string, map: Map<string, UserRow>) =>
+    sanitizeUnoStateForUser(row, uid, map, previousTopLimit);
 
   const loadUsersMap = (): Map<string, UserRow> => {
     const map = new Map<string, UserRow>();
@@ -725,9 +742,9 @@ export function registerUnoRoutes(
     const row = conn
       .select()
       .from(gameMatches)
-      .where(and(eq(gameMatches.id, matchId), eq(gameMatches.gameId, 'uno')))
+      .where(and(eq(gameMatches.id, matchId), eq(gameMatches.gameId, gameId)))
       .get();
-    if (!row) throw new HttpError(404, 'Партия УНО не найдена');
+    if (!row) throw new HttpError(404, `Партия ${gameTitle} не найдена`);
     return row;
   };
 
@@ -750,7 +767,7 @@ export function registerUnoRoutes(
 
     const row: GameMatchRow = {
       id: randomUUID(),
-      gameId: 'uno',
+      gameId,
       mode: params.mode,
       status: 'playing',
       player1Id: params.creatorId,
@@ -770,7 +787,7 @@ export function registerUnoRoutes(
           .from(gameMatches)
           .where(
             and(
-              eq(gameMatches.gameId, 'uno'),
+              eq(gameMatches.gameId, gameId),
               eq(gameMatches.mode, 'pvp'),
               inArray(gameMatches.status, ['setup', 'playing']),
             ),
@@ -789,8 +806,8 @@ export function registerUnoRoutes(
     return row;
   };
 
-  // GET /api/games/uno/matches
-  app.get('/api/games/uno/matches', { preHandler: [requireAuth] }, async (request) => {
+  // GET <routePrefix>/matches
+  app.get(`${routePrefix}/matches`, { preHandler: [requireAuth] }, async (request) => {
     const userId = request.currentUser.id;
     const usersMap = loadUsersMap();
 
@@ -799,7 +816,7 @@ export function registerUnoRoutes(
       .from(gameMatches)
       .where(
         and(
-          eq(gameMatches.gameId, 'uno'),
+          eq(gameMatches.gameId, gameId),
           or(eq(gameMatches.player1Id, userId), eq(gameMatches.player2Id, userId)),
         ),
       )
@@ -850,8 +867,8 @@ export function registerUnoRoutes(
     return payload;
   });
 
-  // POST /api/games/uno/matches
-  app.post('/api/games/uno/matches', { preHandler: [requireAuth] }, async (request, reply) => {
+  // POST <routePrefix>/matches
+  app.post(`${routePrefix}/matches`, { preHandler: [requireAuth] }, async (request, reply) => {
     const body = createUnoMatchSchema.parse(request.body);
     const userId = request.currentUser.id;
     const usersMap = loadUsersMap();
@@ -881,36 +898,36 @@ export function registerUnoRoutes(
       push.notifyPartner({
         actorId: userId,
         category: 'games',
-        title: `УНО${rulesText}`,
+        title: `${gameTitle}${rulesText}`,
         body: wager
-          ? `${request.currentUser.name} приглашает в УНО на желание: «${wager}»`
-          : `${request.currentUser.name} начал(а) партию в УНО!`,
-        url: `/games/uno?match=${row.id}`,
-        tag: `game:uno:${row.id}`,
+          ? `${request.currentUser.name} приглашает в ${gameTitle} на желание: «${wager}»`
+          : `${request.currentUser.name} начал(а) партию в ${gameTitle}!`,
+        url: `${urlBase}?match=${row.id}`,
+        tag: `game:${gameId}:${row.id}`,
       });
     }
 
     return reply.code(201).send({
-      match: sanitizeUnoStateForUser(row, userId, usersMap),
+      match: sanitizeForUser(row, userId, usersMap),
     });
   });
 
-  // GET /api/games/uno/matches/:id
+  // GET <routePrefix>/matches/:id
   app.get<{ Params: { id: string } }>(
-    '/api/games/uno/matches/:id',
+    `${routePrefix}/matches/:id`,
     { preHandler: [requireAuth] },
     async (request) => {
       const row = loadUnoMatch(request.params.id);
       const usersMap = loadUsersMap();
       return {
-        match: sanitizeUnoStateForUser(row, request.currentUser.id, usersMap),
+        match: sanitizeForUser(row, request.currentUser.id, usersMap),
       };
     },
   );
 
-  // POST /api/games/uno/matches/:id/play
+  // POST <routePrefix>/matches/:id/play
   app.post<{ Params: { id: string } }>(
-    '/api/games/uno/matches/:id/play',
+    `${routePrefix}/matches/:id/play`,
     { preHandler: [requireAuth] },
     async (request) => {
       const body = playUnoCardSchema.parse(request.body);
@@ -993,10 +1010,10 @@ export function registerUnoRoutes(
           push.notifyPartner({
             actorId: userId,
             category: 'games',
-            title: 'УНО — партия завершена',
-            body: `${request.currentUser.name} выиграл(а) партию в УНО!`,
-            url: `/games/uno?match=${updated.id}`,
-            tag: `game:uno:${updated.id}`,
+            title: `${gameTitle} — партия завершена`,
+            body: `${request.currentUser.name} выиграл(а) партию в ${gameTitle}!`,
+            url: `${urlBase}?match=${updated.id}`,
+            tag: `game:${gameId}:${updated.id}`,
           });
         } else if (nextTurn !== role) {
           const myLeft = getHand(state, role).length;
@@ -1004,24 +1021,24 @@ export function registerUnoRoutes(
           push.notifyPartner({
             actorId: userId,
             category: 'games',
-            title: 'Ваш ход в УНО',
+            title: `Ваш ход в ${gameTitle}`,
             body: `${request.currentUser.name} сделал(а) ход${unoHint} — активный цвет: ${UNO_COLOR_LABELS[state.activeColor]}`,
-            url: `/games/uno?match=${updated.id}`,
-            tag: `game:uno:${updated.id}`,
+            url: `${urlBase}?match=${updated.id}`,
+            tag: `game:${gameId}:${updated.id}`,
           });
         }
       }
 
       return {
         botSteps,
-        match: sanitizeUnoStateForUser(updated, userId, usersMap),
+        match: sanitizeForUser(updated, userId, usersMap),
       };
     },
   );
 
-  // POST /api/games/uno/matches/:id/draw
+  // POST <routePrefix>/matches/:id/draw
   app.post<{ Params: { id: string } }>(
-    '/api/games/uno/matches/:id/draw',
+    `${routePrefix}/matches/:id/draw`,
     { preHandler: [requireAuth] },
     async (request) => {
       const userId = request.currentUser.id;
@@ -1167,10 +1184,10 @@ export function registerUnoRoutes(
         push.notifyPartner({
           actorId: userId,
           category: 'games',
-          title: 'Ваш ход в УНО',
+          title: `Ваш ход в ${gameTitle}`,
           body: `${request.currentUser.name} добрал(а) карты — теперь ваш ход!`,
-          url: `/games/uno?match=${updated.id}`,
-          tag: `game:uno:${updated.id}`,
+          url: `${urlBase}?match=${updated.id}`,
+          tag: `game:${gameId}:${updated.id}`,
         });
       }
 
@@ -1178,14 +1195,14 @@ export function registerUnoRoutes(
         drawnCard,
         canPlayDrawn,
         botSteps,
-        match: sanitizeUnoStateForUser(updated, userId, usersMap),
+        match: sanitizeForUser(updated, userId, usersMap),
       };
     },
   );
 
-  // POST /api/games/uno/matches/:id/pass
+  // POST <routePrefix>/matches/:id/pass
   app.post<{ Params: { id: string } }>(
-    '/api/games/uno/matches/:id/pass',
+    `${routePrefix}/matches/:id/pass`,
     { preHandler: [requireAuth] },
     async (request) => {
       const userId = request.currentUser.id;
@@ -1262,23 +1279,23 @@ export function registerUnoRoutes(
         push.notifyPartner({
           actorId: userId,
           category: 'games',
-          title: 'Ваш ход в УНО',
+          title: `Ваш ход в ${gameTitle}`,
           body: `${request.currentUser.name} спасовал(а) — теперь ваш ход!`,
-          url: `/games/uno?match=${updated.id}`,
-          tag: `game:uno:${updated.id}`,
+          url: `${urlBase}?match=${updated.id}`,
+          tag: `game:${gameId}:${updated.id}`,
         });
       }
 
       return {
         botSteps,
-        match: sanitizeUnoStateForUser(updated, userId, usersMap),
+        match: sanitizeForUser(updated, userId, usersMap),
       };
     },
   );
 
-  // POST /api/games/uno/matches/:id/uno — declare UNO or catch opponent (+2)
+  // POST <routePrefix>/matches/:id/uno — declare UNO or catch opponent (+2)
   app.post<{ Params: { id: string } }>(
-    '/api/games/uno/matches/:id/uno',
+    `${routePrefix}/matches/:id/uno`,
     { preHandler: [requireAuth] },
     async (request) => {
       const body = unoCallSchema.parse(request.body);
@@ -1348,25 +1365,26 @@ export function registerUnoRoutes(
         push.notifyPartner({
           actorId: userId,
           category: 'games',
-          title: body.action === 'declare' ? 'УНО!' : 'Поймали на УНО! (+2)',
+          title:
+            body.action === 'declare' ? `${gameTitle}: УНО!` : `${gameTitle}: поймали на УНО! (+2)`,
           body:
             body.action === 'declare'
               ? `${request.currentUser.name} крикнул(а) «УНО!» — осталась 1 карта`
               : `${request.currentUser.name} поймал(а) вас на «УНО!» — штраф +2 карты`,
-          url: `/games/uno?match=${updated.id}`,
-          tag: `game:uno:${updated.id}`,
+          url: `${urlBase}?match=${updated.id}`,
+          tag: `game:${gameId}:${updated.id}`,
         });
       }
 
       return {
-        match: sanitizeUnoStateForUser(updated, userId, usersMap),
+        match: sanitizeForUser(updated, userId, usersMap),
       };
     },
   );
 
-  // POST /api/games/uno/matches/:id/reaction
+  // POST <routePrefix>/matches/:id/reaction
   app.post<{ Params: { id: string } }>(
-    '/api/games/uno/matches/:id/reaction',
+    `${routePrefix}/matches/:id/reaction`,
     { preHandler: [requireAuth] },
     async (request) => {
       const body = unoReactionSchema.parse(request.body);
@@ -1399,14 +1417,14 @@ export function registerUnoRoutes(
       notifyUnoUpdate(userId);
 
       return {
-        match: sanitizeUnoStateForUser(updated, userId, usersMap),
+        match: sanitizeForUser(updated, userId, usersMap),
       };
     },
   );
 
-  // POST /api/games/uno/matches/:id/surrender
+  // POST <routePrefix>/matches/:id/surrender
   app.post<{ Params: { id: string } }>(
-    '/api/games/uno/matches/:id/surrender',
+    `${routePrefix}/matches/:id/surrender`,
     { preHandler: [requireAuth] },
     async (request) => {
       const userId = request.currentUser.id;
@@ -1453,14 +1471,14 @@ export function registerUnoRoutes(
       }
 
       return {
-        match: sanitizeUnoStateForUser(updated, userId, usersMap),
+        match: sanitizeForUser(updated, userId, usersMap),
       };
     },
   );
 
-  // POST /api/games/uno/matches/:id/rematch
+  // POST <routePrefix>/matches/:id/rematch
   app.post<{ Params: { id: string } }>(
-    '/api/games/uno/matches/:id/rematch',
+    `${routePrefix}/matches/:id/rematch`,
     { preHandler: [requireAuth] },
     async (request, reply) => {
       const userId = request.currentUser.id;
@@ -1480,7 +1498,7 @@ export function registerUnoRoutes(
           const existing = tx
             .select()
             .from(gameMatches)
-            .where(and(eq(gameMatches.id, state.rematchMatchId), eq(gameMatches.gameId, 'uno')))
+            .where(and(eq(gameMatches.id, state.rematchMatchId), eq(gameMatches.gameId, gameId)))
             .get();
           if (existing) {
             return {
@@ -1501,7 +1519,7 @@ export function registerUnoRoutes(
             .from(gameMatches)
             .where(
               and(
-                eq(gameMatches.gameId, 'uno'),
+                eq(gameMatches.gameId, gameId),
                 eq(gameMatches.mode, 'pvp'),
                 inArray(gameMatches.status, ['setup', 'playing']),
               ),
@@ -1520,7 +1538,7 @@ export function registerUnoRoutes(
         const rematchState = createInitialUnoState(state.rules, null);
         const rematchRow: GameMatchRow = {
           id: randomUUID(),
-          gameId: 'uno',
+          gameId,
           mode: row.mode as UnoMode,
           status: 'playing',
           player1Id: userId,
@@ -1550,7 +1568,7 @@ export function registerUnoRoutes(
 
       if (!result.createdNew) {
         return reply.code(200).send({
-          match: sanitizeUnoStateForUser(result.match, userId, usersMap),
+          match: sanitizeForUser(result.match, userId, usersMap),
         });
       }
 
@@ -1560,22 +1578,22 @@ export function registerUnoRoutes(
         push.notifyPartner({
           actorId: userId,
           category: 'games',
-          title: 'Реванш в УНО!',
-          body: `${request.currentUser.name} предлагает реванш в УНО`,
-          url: `/games/uno?match=${result.match.id}`,
-          tag: `game:uno:${result.match.id}`,
+          title: `Реванш в ${gameTitle}!`,
+          body: `${request.currentUser.name} предлагает реванш в ${gameTitle}`,
+          url: `${urlBase}?match=${result.match.id}`,
+          tag: `game:${gameId}:${result.match.id}`,
         });
       }
 
       return reply.code(201).send({
-        match: sanitizeUnoStateForUser(result.match, userId, usersMap),
+        match: sanitizeForUser(result.match, userId, usersMap),
       });
     },
   );
 
-  // POST /api/games/uno/matches/:id/claim-wager — Winner creates real coupon in Together -> Coupons
+  // POST <routePrefix>/matches/:id/claim-wager — Winner creates real coupon in Together -> Coupons
   app.post<{ Params: { id: string } }>(
-    '/api/games/uno/matches/:id/claim-wager',
+    `${routePrefix}/matches/:id/claim-wager`,
     { preHandler: [requireAuth] },
     async (request, reply) => {
       const userId = request.currentUser.id;
@@ -1606,9 +1624,9 @@ export function registerUnoRoutes(
         const fresh = tx
           .select()
           .from(gameMatches)
-          .where(and(eq(gameMatches.id, row.id), eq(gameMatches.gameId, 'uno')))
+          .where(and(eq(gameMatches.id, row.id), eq(gameMatches.gameId, gameId)))
           .get();
-        if (!fresh) throw new HttpError(404, 'Партия УНО не найдена');
+        if (!fresh) throw new HttpError(404, `Партия ${gameTitle} не найдена`);
         const freshState = parseState(fresh);
         if (!freshState.wager) {
           throw new HttpError(400, 'Эта партия была без желания на кону');
@@ -1622,7 +1640,7 @@ export function registerUnoRoutes(
           .values({
             id: couponId,
             title: wagerText,
-            description: 'Выиграно в «УНО»',
+            description: `Выиграно в «${gameTitle}»`,
             icon: pickCouponIconForWager(wagerText),
             fromUserId: loserId,
             toUserId: userId,
@@ -1652,7 +1670,7 @@ export function registerUnoRoutes(
       push.notifyPartner({
         actorId: userId,
         category: 'notesAndCoupons',
-        title: 'Купон за победу в УНО',
+        title: `Купон за победу в ${gameTitle}`,
         body: `${request.currentUser.name} забрал(а) купон: «${wagerText}»`,
         url: '/together?tab=coupons',
         tag: `coupon:${couponId}`,
@@ -1660,7 +1678,7 @@ export function registerUnoRoutes(
 
       return reply.code(201).send({
         couponId,
-        match: sanitizeUnoStateForUser(updatedRow, userId, usersMap),
+        match: sanitizeForUser(updatedRow, userId, usersMap),
       });
     },
   );

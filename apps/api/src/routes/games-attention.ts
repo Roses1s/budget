@@ -18,7 +18,14 @@ import { type AppEnv } from '../env.js';
 import { currentMoscowDate } from '../lib/date.js';
 import { createRequireAuth } from '../plugins/auth.js';
 
-const ALL_SLUGS: readonly GameSlug[] = ['battleship', 'uno', 'wordle', 'gomoku', 'quiz'];
+const ALL_SLUGS: readonly GameSlug[] = [
+  'battleship',
+  'uno',
+  'uno-deluxe',
+  'wordle',
+  'gomoku',
+  'quiz',
+];
 
 const GAME_TITLES: Record<GameSlug, string> = {
   battleship: 'Морской бой',
@@ -26,6 +33,7 @@ const GAME_TITLES: Record<GameSlug, string> = {
   gomoku: '5 в ряд',
   quiz: 'Викторина для двоих',
   uno: 'УНО',
+  'uno-deluxe': 'УНО Deluxe',
 };
 
 function isKnownSlug(slug: string): slug is GameSlug {
@@ -34,7 +42,8 @@ function isKnownSlug(slug: string): slug is GameSlug {
     slug === 'wordle' ||
     slug === 'gomoku' ||
     slug === 'quiz' ||
-    slug === 'uno'
+    slug === 'uno' ||
+    slug === 'uno-deluxe'
   );
 }
 
@@ -71,6 +80,7 @@ export function registerGamesAttentionRoutes(
       gomoku: 0,
       quiz: 0,
       uno: 0,
+      'uno-deluxe': 0,
     };
 
     const pvpPendingItems: GamesAttentionItem[] = [];
@@ -123,7 +133,7 @@ export function registerGamesAttentionRoutes(
           }
           actionLabel = isSync ? 'Ответьте на блиц на совпадение' : 'Пройдите викторину';
         }
-      } else if (row.gameId === 'uno') {
+      } else if (row.gameId === 'uno' || row.gameId === 'uno-deluxe') {
         if (row.status === 'playing') {
           let oppVulnerable = false;
           try {
@@ -162,7 +172,12 @@ export function registerGamesAttentionRoutes(
     }
 
     const pendingCount =
-      byGame.battleship + byGame.wordle + byGame.gomoku + byGame.quiz + byGame.uno;
+      byGame.battleship +
+      byGame.wordle +
+      byGame.gomoku +
+      byGame.quiz +
+      byGame.uno +
+      byGame['uno-deluxe'];
     const orderedItems = [
       ...pvpPendingItems,
       ...anyPendingItems.filter((item) => !pvpPendingItems.some((p) => p.matchId === item.matchId)),

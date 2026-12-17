@@ -406,4 +406,62 @@ describe('UNO API, Bot, PvP, Zero-Card-Leak & Wager Coupons (v1.15.0)', () => {
       await h.close();
     }
   });
+
+  it('supports isolated uno-deluxe variant with separate matches and attention badge', async () => {
+    const h = await createTestHarness(true);
+    try {
+      const vanyaCookie = await h.loginAs(VANYA.email, VANYA.password);
+
+      const classicRes = await h.app.inject({
+        method: 'POST',
+        url: '/api/games/uno/matches',
+        headers: { cookie: vanyaCookie },
+        payload: { mode: 'pvp', rules: 'classic' },
+      });
+      expect(classicRes.statusCode).toBe(201);
+
+      const deluxeRes = await h.app.inject({
+        method: 'POST',
+        url: '/api/games/uno-deluxe/matches',
+        headers: { cookie: vanyaCookie },
+        payload: { mode: 'pvp', rules: 'stack', wager: 'Кофе в постель' },
+      });
+      expect(deluxeRes.statusCode).toBe(201);
+      const deluxeMatch = deluxeRes.json<{ match: UnoMatchStateDto }>().match;
+      expect(deluxeMatch.wager).toBe('Кофе в постель');
+
+      // Classic endpoint must not leak deluxe match IDs and vice versa
+      const classicList = (
+        await h.app.inject({
+          method: 'GET',
+          url: '/api/games/uno/matches',
+          headers: { cookie: vanyaCookie },
+        })
+      ).json<{ activeMatches: Array<{ id: string }> }>();
+      expect(classicList.activeMatches.some((m) => m.id === deluxeMatch.id)).toBe(false);
+
+      const deluxeList = (
+        await h.app.inject({
+          method: 'GET',
+          url: '/api/games/uno-deluxe/matches',
+          headers: { cookie: vanyaCookie },
+        })
+      ).json<{ activeMatches: Array<{ id: string }> }>();
+      expect(deluxeList.activeMatches.some((m) => m.id === deluxeMatch.id)).toBe(true);
+
+      // Games attention tracks uno-deluxe independently
+      const att = (
+        await h.app.inject({
+          method: 'GET',
+          url: '/api/games/attention',
+          headers: { cookie: vanyaCookie },
+        })
+      ).json<{ byGame: Record<string, number>; pendingCount: number }>();
+      expect(att.byGame['uno-deluxe']).toBe(1);
+      expect(att.byGame.uno).toBe(1);
+      expect(att.pendingCount).toBeGreaterThanOrEqual(2);
+    } finally {
+      await h.close();
+    }
+  });
 });

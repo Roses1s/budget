@@ -26,6 +26,7 @@ const ROUTE_TITLES: Record<string, string> = {
   '/games': 'Игры',
   '/games/battleship': 'Морской бой',
   '/games/uno': 'УНО',
+  '/games/uno-deluxe': 'УНО Deluxe',
   '/games/wordle': '5 букв',
   '/games/gomoku': '5 в ряд',
   '/games/quiz': 'Викторина',

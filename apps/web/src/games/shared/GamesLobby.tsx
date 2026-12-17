@@ -50,7 +50,13 @@ export function GamesLobby({ compactHeading = false }: GamesLobbyProps) {
             {pendingItems.slice(0, 4).map((item) => (
               <Link
                 key={item.matchId}
-                to={`/games/${item.gameId}`}
+                to={
+                  item.gameId === 'battleship' ||
+                  item.gameId === 'uno' ||
+                  item.gameId === 'uno-deluxe'
+                    ? `/games/${item.gameId}?match=${item.matchId}`
+                    : `/games/${item.gameId}`
+                }
                 onClick={() => triggerHaptic(8)}
                 className="no-select flex items-center justify-between gap-3 rounded-xl border border-border bg-surface px-3 py-2.5 transition-colors hover:border-accent"
               >
