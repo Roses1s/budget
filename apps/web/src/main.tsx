@@ -4,10 +4,14 @@ import { createRoot } from 'react-dom/client';
 import { BrowserRouter } from 'react-router-dom';
 import { App } from './App';
 import { ErrorBoundary } from './components/ErrorBoundary';
+import { initPwaInstallCapture } from './lib/pwaInstall';
 import { shouldRetryQuery } from './lib/queryRetry';
 import './styles/fonts.css';
 import './styles/tokens.css';
 import './styles/base.css';
+
+// Capture Android `beforeinstallprompt` immediately, before lazy pages mount
+initPwaInstallCapture();
 
 const queryClient = new QueryClient({
   defaultOptions: {

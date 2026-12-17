@@ -1,7 +1,8 @@
 import { type TransactionType } from '@budget/shared';
 import { ArrowLeftRight, Minus, Plus } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useLocation } from 'react-router-dom';
+import { useHistoryDismiss } from '../hooks/useHistoryDismiss';
 import { triggerHaptic } from '../lib/haptics';
 
 interface QuickAddFabProps {
@@ -24,11 +25,10 @@ export function QuickAddFab({ onSelect, hidden = false }: QuickAddFabProps) {
   const { pathname } = useLocation();
   const [open, setOpen] = useState(false);
 
-  const tokenRef = useRef<string | null>(null);
-  const closedByPopRef = useRef(false);
-  const pendingActionRef = useRef<TransactionType | null>(null);
   const onSelectRef = useRef(onSelect);
   onSelectRef.current = onSelect;
+  const closeMenu = useCallback(() => setOpen(false), []);
+  const { dismiss } = useHistoryDismiss(open, closeMenu, 'fab');
 
   // Close menu when route changes or FAB becomes hidden
   useEffect(() => {
@@ -48,45 +48,6 @@ export function QuickAddFab({ onSelect, hidden = false }: QuickAddFabProps) {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [open]);
 
-  // History API integration so Android Back button/gesture closes the FAB menu cleanly
-  // and selecting an action pops the FAB entry BEFORE opening the TransactionFormOverlay sheet.
-  useEffect(() => {
-    if (!open) return;
-
-    closedByPopRef.current = false;
-    pendingActionRef.current = null;
-    const token = `fab-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
-    tokenRef.current = token;
-
-    const prevState = (window.history.state as Record<string, unknown> | null) ?? {};
-    window.history.pushState({ ...prevState, __tvOverlay: token }, '');
-
-    const handlePopState = () => {
-      if (tokenRef.current !== token) return;
-      tokenRef.current = null;
-      closedByPopRef.current = true;
-      const nextAction = pendingActionRef.current;
-      pendingActionRef.current = null;
-      setOpen(false);
-      if (nextAction) {
-        onSelectRef.current(nextAction);
-      }
-    };
-
-    window.addEventListener('popstate', handlePopState);
-
-    return () => {
-      window.removeEventListener('popstate', handlePopState);
-      if (tokenRef.current === token && !closedByPopRef.current) {
-        tokenRef.current = null;
-        const current = window.history.state as { __tvOverlay?: string } | null;
-        if (current?.__tvOverlay === token) {
-          window.history.back();
-        }
-      }
-    };
-  }, [open]);
-
   if (hidden) return null;
 
   const handleToggle = () => {
@@ -96,14 +57,7 @@ export function QuickAddFab({ onSelect, hidden = false }: QuickAddFabProps) {
 
   const handleChoose = (type: TransactionType) => {
     triggerHaptic(12);
-    const current = window.history.state as { __tvOverlay?: string } | null;
-    if (tokenRef.current && current?.__tvOverlay === tokenRef.current) {
-      pendingActionRef.current = type;
-      window.history.back();
-    } else {
-      setOpen(false);
-      onSelect(type);
-    }
+    dismiss(() => onSelectRef.current(type));
   };
 
   return (

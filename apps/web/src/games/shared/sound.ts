@@ -35,6 +35,9 @@ export function getSharedAudioContext(): AudioContext | null {
     window.AudioContext ||
     (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
   if (!Ctor) return null;
+  if (audioCtx && audioCtx.state === 'closed') {
+    audioCtx = null;
+  }
   if (!audioCtx) {
     try {
       audioCtx = new Ctor();
@@ -42,7 +45,9 @@ export function getSharedAudioContext(): AudioContext | null {
       return null;
     }
   }
-  if (audioCtx.state === 'suspended') {
+  // iOS Safari moves AudioContext to 'interrupted' after calls, Siri, or backgrounding
+  const state = audioCtx.state as AudioContextState | 'interrupted';
+  if (state === 'suspended' || state === 'interrupted') {
     void audioCtx.resume().catch(() => {});
   }
   return audioCtx;
