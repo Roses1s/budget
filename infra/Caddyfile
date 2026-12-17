@@ -16,12 +16,6 @@ tanyavanya.ru {
 		-Server
 	}
 
-	# Reject automated vulnerability scanners with 404 instead of serving SPA index.html
-	@scanner {
-		path *.php /.env /.env.* /.git /.git/* /wp-* /xmlrpc.php /sitemap*.xml /phpmyadmin* /cgi-bin/* /admin /admin/*
-	}
-	respond @scanner 404
-
 	# Backend API + WebSocket (/api/ws) — MUST stay before SPA fallback.
 	# Unknown /api/* routes return 404 JSON from Fastify (never index.html).
 	handle /api/* {
@@ -29,6 +23,15 @@ tanyavanya.ru {
 		reverse_proxy 127.0.0.1:3000 {
 			header_up X-Real-IP {remote_host}
 		}
+	}
+
+	# Reject automated vulnerability scanners with 404 instead of serving SPA index.html
+	# (MUST be inside `handle @scanner` so it runs before the catch-all SPA `handle`.)
+	@scanner {
+		path *.php /.env /.env.* /.git /.git/* /wp-* /xmlrpc.php /sitemap*.xml /phpmyadmin* /cgi-bin/* /admin /admin/*
+	}
+	handle @scanner {
+		respond 404
 	}
 
 	# Static SPA (App Shell)
