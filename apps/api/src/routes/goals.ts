@@ -5,7 +5,7 @@ import {
   type GoalContributionDto,
   type GoalDto,
 } from '@budget/shared';
-import { and, asc, desc, eq, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray, sql } from 'drizzle-orm';
 import { type FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { type AppDb } from '../db/index.js';
@@ -60,7 +60,16 @@ function buildGoalDto(row: GoalRow, contributions: GoalContributionDto[]): GoalD
   };
 }
 
-function loadGoalContributions(db: AppDb, goalId?: string): Map<string, GoalContributionDto[]> {
+function loadGoalContributions(
+  db: AppDb,
+  goalIds?: string | readonly string[],
+): Map<string, GoalContributionDto[]> {
+  const idList =
+    goalIds === undefined ? undefined : typeof goalIds === 'string' ? [goalIds] : goalIds;
+  if (idList && idList.length === 0) {
+    return new Map();
+  }
+
   const baseQuery = db
     .select({
       id: goalContributions.id,
@@ -76,7 +85,14 @@ function loadGoalContributions(db: AppDb, goalId?: string): Map<string, GoalCont
     .from(goalContributions)
     .innerJoin(users, eq(goalContributions.userId, users.id));
 
-  const rows = (goalId ? baseQuery.where(eq(goalContributions.goalId, goalId)) : baseQuery)
+  const filteredQuery =
+    idList === undefined
+      ? baseQuery
+      : idList.length === 1
+        ? baseQuery.where(eq(goalContributions.goalId, idList[0]!))
+        : baseQuery.where(inArray(goalContributions.goalId, [...idList]));
+
+  const rows = filteredQuery
     .orderBy(desc(goalContributions.date), desc(goalContributions.createdAt))
     .all();
 
@@ -117,7 +133,10 @@ export function registerGoalRoutes(
       .orderBy(asc(goals.isArchived), desc(goals.createdAt))
       .all();
 
-    const contribMap = loadGoalContributions(db);
+    const contribMap = loadGoalContributions(
+      db,
+      rows.map((r) => r.id),
+    );
     const result: GoalDto[] = rows.map((row) => buildGoalDto(row, contribMap.get(row.id) ?? []));
 
     return { goals: result };
@@ -277,6 +296,14 @@ export function registerGoalRoutes(
       const timestamp = now();
 
       db.transaction((tx) => {
+        const existingGoal = tx.select().from(goals).where(eq(goals.id, goalId)).get();
+        if (!existingGoal) {
+          throw new HttpError(404, 'Цель не найдена');
+        }
+        if (existingGoal.isArchived) {
+          throw new HttpError(400, 'Нельзя изменять операции в архивной цели');
+        }
+
         const existing = tx
           .select()
           .from(goalContributions)

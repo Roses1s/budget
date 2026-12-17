@@ -248,7 +248,11 @@ export function registerGomokuRoutes(
       })
       .run();
 
-    hub?.broadcastSync({ entities: ['games'], actorId: userId });
+    hub?.broadcastSync({
+      entities: ['games'],
+      actorId: userId,
+      onlyUserId: input.mode === 'pvp' ? undefined : userId,
+    });
 
     if (input.mode === 'pvp') {
       push?.notifyPartner({
@@ -372,6 +376,7 @@ export function registerGomokuRoutes(
     hub?.broadcastSync({
       entities: nextStatus === 'finished' ? ['games', 'analytics'] : ['games'],
       actorId: userId,
+      onlyUserId: updated.mode === 'pvp' ? undefined : userId,
     });
 
     if (updated.mode === 'pvp') {
@@ -415,7 +420,11 @@ export function registerGomokuRoutes(
         .where(eq(gameMatches.id, id))
         .run();
 
-      hub?.broadcastSync({ entities: ['games'], actorId: userId });
+      hub?.broadcastSync({
+        entities: ['games'],
+        actorId: userId,
+        onlyUserId: row.mode === 'pvp' ? undefined : userId,
+      });
 
       const updated = db.select().from(gameMatches).where(eq(gameMatches.id, id)).get()!;
       const usersMap = loadUsersMap(db);
@@ -610,7 +619,11 @@ export function registerGomokuRoutes(
         return reply.code(200).send({ match: toGomokuDto(result.match, userId, usersMap) });
       }
 
-      hub?.broadcastSync({ entities: ['games'], actorId: userId });
+      hub?.broadcastSync({
+        entities: ['games'],
+        actorId: userId,
+        onlyUserId: result.mode === 'pvp' ? undefined : userId,
+      });
 
       if (result.mode === 'pvp') {
         push?.notifyPartner({

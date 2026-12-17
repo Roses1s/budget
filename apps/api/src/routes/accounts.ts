@@ -124,7 +124,7 @@ export function registerAccountRoutes(
     if (!updated) throw new HttpError(404, 'Счёт не найден');
 
     hub?.broadcastSync({
-      entities: ['accounts', 'overview', 'transactions'],
+      entities: ['accounts', 'overview', 'transactions', 'recurring'],
       actorId: request.currentUser.id,
       onlyUserId: updated.isPersonal ? request.currentUser.id : undefined,
     });

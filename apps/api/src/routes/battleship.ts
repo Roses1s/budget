@@ -936,7 +936,7 @@ export function registerBattleshipRoutes(
       });
 
       hub?.broadcastSync({
-        entities: ['games'],
+        entities: updatedRow.status === 'finished' ? ['games', 'analytics'] : ['games'],
         actorId: userId,
         onlyUserId: updatedRow.mode === 'pvp' ? undefined : userId,
       });
@@ -1166,7 +1166,7 @@ export function registerBattleshipRoutes(
       });
 
       hub?.broadcastSync({
-        entities: ['games'],
+        entities: updatedRow.status === 'finished' ? ['games', 'analytics'] : ['games'],
         actorId: userId,
         onlyUserId: updatedRow.mode === 'pvp' ? undefined : userId,
       });

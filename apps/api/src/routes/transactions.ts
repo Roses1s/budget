@@ -6,6 +6,7 @@ import {
   type OverviewBudgetSummaryDto,
   type OverviewResponse,
   type QuickTransactionTemplateDto,
+  type SyncEntity,
   type TransactionDto,
   type TransactionsListResponse,
 } from '@budget/shared';
@@ -25,7 +26,7 @@ import {
 } from '../db/schema.js';
 import { type AppEnv } from '../env.js';
 import { generateId } from '../lib/crypto.js';
-import { currentMoscowMonth, getMonthDateRange } from '../lib/date.js';
+import { currentMoscowDate, currentMoscowMonth, getMonthDateRange } from '../lib/date.js';
 import { HttpError } from '../lib/errors.js';
 import { createRequireAuth } from '../plugins/auth.js';
 import { formatPushMoney, type PushService } from '../push/service.js';
@@ -386,8 +387,18 @@ export function registerTransactionRoutes(
       return dto;
     });
 
+    const createEntities: SyncEntity[] = [
+      'transactions',
+      'accounts',
+      'overview',
+      'budgets',
+      'analytics',
+    ];
+    if (!created.accountIsPersonal) {
+      createEntities.push('challenges');
+    }
     hub?.broadcastSync({
-      entities: ['transactions', 'accounts', 'overview', 'budgets', 'analytics'],
+      entities: createEntities,
       actorId: userId,
       onlyUserId: created.accountIsPersonal ? userId : undefined,
     });
@@ -495,8 +506,18 @@ export function registerTransactionRoutes(
       return { dto, onlyPersonal: Boolean(oldAcc?.isPersonal) && dto.accountIsPersonal };
     });
 
+    const updateEntities: SyncEntity[] = [
+      'transactions',
+      'accounts',
+      'overview',
+      'budgets',
+      'analytics',
+    ];
+    if (!onlyPersonal) {
+      updateEntities.push('challenges');
+    }
     hub?.broadcastSync({
-      entities: ['transactions', 'accounts', 'overview', 'budgets', 'analytics'],
+      entities: updateEntities,
       actorId: userId,
       onlyUserId: onlyPersonal ? userId : undefined,
     });
@@ -521,8 +542,18 @@ export function registerTransactionRoutes(
       return Boolean(acc?.isPersonal);
     });
 
+    const deleteEntities: SyncEntity[] = [
+      'transactions',
+      'accounts',
+      'overview',
+      'budgets',
+      'analytics',
+    ];
+    if (!wasPersonal) {
+      deleteEntities.push('challenges');
+    }
     hub?.broadcastSync({
-      entities: ['transactions', 'accounts', 'overview', 'budgets', 'analytics'],
+      entities: deleteEntities,
       actorId: userId,
       onlyUserId: wasPersonal ? userId : undefined,
     });
@@ -728,7 +759,7 @@ export function registerTransactionRoutes(
   app.get('/api/transactions/quick-templates', { preHandler: [requireAuth] }, async (request) => {
     const userId = request.currentUser.id;
     const cutoffMs = now() - 90 * 86_400_000;
-    const cutoffDate = new Date(cutoffMs).toISOString().slice(0, 10);
+    const cutoffDate = currentMoscowDate(cutoffMs);
 
     const rows = db
       .select({

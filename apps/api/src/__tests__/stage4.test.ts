@@ -3,11 +3,15 @@ import {
   type BudgetsMonthResponse,
   type CategoryDto,
   type CopyPreviousBudgetsResponse,
+  type GamesOverviewResponse,
   type GoalDto,
+  type QuickTransactionTemplateDto,
   type WsServerMessage,
 } from '@budget/shared';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { WebSocket } from 'ws';
+import { gameMatches } from '../db/schema.js';
+import { RealtimeHub } from '../realtime/hub.js';
 import { createTestHarness } from './test-helpers.js';
 
 const VANYA = { email: 'vanya@tanyavanya.ru', password: 'Password123!' };
@@ -592,6 +596,452 @@ describe('Stage 4: Budgets, Goals, Analytics & Realtime WebSocket', () => {
       });
       expect(updateExistingBudget.statusCode).toBe(200);
     } finally {
+      await h.close();
+    }
+  });
+
+  it('skips archived categories in copy-previous/hasPreviousBudgets, blocks deleting contributions on archived goals, and handles empty active goals', async () => {
+    const h = await createTestHarness(true);
+    try {
+      const cookie = await h.loginAs(VANYA.email, VANYA.password);
+
+      // Empty active goals returns [] cleanly
+      const emptyGoals = await h.app.inject({
+        method: 'GET',
+        url: '/api/goals?includeArchived=false',
+        headers: { cookie },
+      });
+      expect(emptyGoals.statusCode).toBe(200);
+      expect(emptyGoals.json<{ goals: GoalDto[] }>().goals).toEqual([]);
+
+      // Goal with contribution -> archived -> DELETE contribution returns 400 -> unarchived -> 200
+      const goal = (
+        await h.app.inject({
+          method: 'POST',
+          url: '/api/goals',
+          headers: { cookie },
+          payload: { title: 'Отпуск', targetAmount: 200_000 },
+        })
+      ).json<{ goal: GoalDto }>().goal;
+
+      const added = (
+        await h.app.inject({
+          method: 'POST',
+          url: `/api/goals/${goal.id}/contributions`,
+          headers: { cookie },
+          payload: { amount: 25_000, date: '2026-12-05', kind: 'deposit' },
+        })
+      ).json<{ goal: GoalDto }>().goal;
+      const contribId = added.contributions[0]!.id;
+
+      await h.app.inject({
+        method: 'PATCH',
+        url: `/api/goals/${goal.id}`,
+        headers: { cookie },
+        payload: { isArchived: true },
+      });
+
+      const delArchived = await h.app.inject({
+        method: 'DELETE',
+        url: `/api/goals/${goal.id}/contributions/${contribId}`,
+        headers: { cookie },
+      });
+      expect(delArchived.statusCode).toBe(400);
+
+      // Active list hides archived goal and still returns []
+      const activeOnly = await h.app.inject({
+        method: 'GET',
+        url: '/api/goals?includeArchived=false',
+        headers: { cookie },
+      });
+      expect(activeOnly.json<{ goals: GoalDto[] }>().goals).toEqual([]);
+
+      await h.app.inject({
+        method: 'PATCH',
+        url: `/api/goals/${goal.id}`,
+        headers: { cookie },
+        payload: { isArchived: false },
+      });
+      const delOk = await h.app.inject({
+        method: 'DELETE',
+        url: `/api/goals/${goal.id}/contributions/${contribId}`,
+        headers: { cookie },
+      });
+      expect(delOk.statusCode).toBe(200);
+      expect(delOk.json<{ goal: GoalDto }>().goal.currentAmount).toBe(0);
+
+      // Budgets: archived category is excluded from hasPreviousBudgets & copy-previous
+      const archivedCat = (
+        await h.app.inject({
+          method: 'POST',
+          url: '/api/categories',
+          headers: { cookie },
+          payload: { name: 'Разовая', type: 'expense', icon: 'Tag', color: '#ef4444' },
+        })
+      ).json<{ category: CategoryDto }>().category;
+      const activeCat = (
+        await h.app.inject({
+          method: 'POST',
+          url: '/api/categories',
+          headers: { cookie },
+          payload: { name: 'Кофе', type: 'expense', icon: 'Tag', color: '#8b5cf6' },
+        })
+      ).json<{ category: CategoryDto }>().category;
+
+      await h.app.inject({
+        method: 'PUT',
+        url: '/api/budgets',
+        headers: { cookie },
+        payload: { month: '2026-10', categoryId: archivedCat.id, limitAmount: 10_000 },
+      });
+      await h.app.inject({
+        method: 'PATCH',
+        url: `/api/categories/${archivedCat.id}`,
+        headers: { cookie },
+        payload: { isArchived: true },
+      });
+
+      const novOnlyArchived = (
+        await h.app.inject({
+          method: 'GET',
+          url: '/api/budgets?month=2026-11',
+          headers: { cookie },
+        })
+      ).json<BudgetsMonthResponse>();
+      expect(novOnlyArchived.hasPreviousBudgets).toBe(false);
+
+      // Add an active category budget in 2026-10 -> copy-previous copies only the active one
+      await h.app.inject({
+        method: 'PUT',
+        url: '/api/budgets',
+        headers: { cookie },
+        payload: { month: '2026-10', categoryId: activeCat.id, limitAmount: 15_000 },
+      });
+      const copyRes = (
+        await h.app.inject({
+          method: 'POST',
+          url: '/api/budgets/copy-previous',
+          headers: { cookie },
+          payload: { month: '2026-11', overwrite: false },
+        })
+      ).json<CopyPreviousBudgetsResponse>();
+      expect(copyRes.copiedCount).toBe(1);
+
+      const novAfter = (
+        await h.app.inject({
+          method: 'GET',
+          url: '/api/budgets?month=2026-11',
+          headers: { cookie },
+        })
+      ).json<BudgetsMonthResponse>();
+      expect(novAfter.items.map((i) => i.categoryId)).toEqual([activeCat.id]);
+    } finally {
+      await h.close();
+    }
+  });
+
+  it('uses Moscow date for quick-templates, derives analytics totals from dynamics, omits stateJson in games overview, and scopes WS broadcasts', async () => {
+    const h = await createTestHarness(true);
+    const broadcastSpy = vi.spyOn(RealtimeHub.prototype, 'broadcastSync');
+    try {
+      const vanyaCookie = await h.loginAs(VANYA.email, VANYA.password);
+      const tanyaCookie = await h.loginAs(TANYA.email, TANYA.password);
+      const vanyaId = (
+        await h.app.inject({ method: 'GET', url: '/api/auth/me', headers: { cookie: vanyaCookie } })
+      ).json<{ user: { id: string } }>().user.id;
+      const tanyaId = (
+        await h.app.inject({ method: 'GET', url: '/api/auth/me', headers: { cookie: tanyaCookie } })
+      ).json<{ user: { id: string } }>().user.id;
+
+      const sharedAcc = (
+        await h.app.inject({
+          method: 'POST',
+          url: '/api/accounts',
+          headers: { cookie: vanyaCookie },
+          payload: { name: 'Общий', type: 'card', initialBalance: 1_000_000, isPersonal: false },
+        })
+      ).json<{ account: { id: string } }>().account;
+      const personalAcc = (
+        await h.app.inject({
+          method: 'POST',
+          url: '/api/accounts',
+          headers: { cookie: vanyaCookie },
+          payload: { name: 'Личный', type: 'card', initialBalance: 500_000, isPersonal: true },
+        })
+      ).json<{ account: { id: string } }>().account;
+      const expCat = (
+        await h.app.inject({
+          method: 'POST',
+          url: '/api/categories',
+          headers: { cookie: vanyaCookie },
+          payload: { name: 'Еда', type: 'expense', icon: 'Tag', color: '#10b981' },
+        })
+      ).json<{ category: CategoryDto }>().category;
+      const incCat = (
+        await h.app.inject({
+          method: 'POST',
+          url: '/api/categories',
+          headers: { cookie: vanyaCookie },
+          payload: { name: 'Зарплата', type: 'income', icon: 'Tag', color: '#3b82f6' },
+        })
+      ).json<{ category: CategoryDto }>().category;
+
+      // Advance clock to 2026-12-15 22:00 UTC = 2026-12-16 01:00 MSK -> 90d cutoff MSK = 2026-09-17 (UTC would be 2026-09-16)
+      h.advanceTime(12 * 3_600_000);
+
+      broadcastSpy.mockClear();
+      await h.app.inject({
+        method: 'POST',
+        url: '/api/transactions',
+        headers: { cookie: vanyaCookie },
+        payload: {
+          type: 'expense',
+          amount: 10_000,
+          accountId: sharedAcc.id,
+          categoryId: expCat.id,
+          date: '2026-09-16',
+          comment: 'СтарыйUTC',
+        },
+      });
+      // Shared transaction broadcast includes 'challenges'
+      expect(broadcastSpy).toHaveBeenCalledWith(
+        expect.objectContaining({
+          entities: expect.arrayContaining(['transactions', 'challenges']),
+          onlyUserId: undefined,
+        }),
+      );
+
+      broadcastSpy.mockClear();
+      await h.app.inject({
+        method: 'POST',
+        url: '/api/transactions',
+        headers: { cookie: vanyaCookie },
+        payload: {
+          type: 'expense',
+          amount: 12_000,
+          accountId: personalAcc.id,
+          categoryId: expCat.id,
+          date: '2026-09-17',
+          comment: 'СвежийMSK',
+        },
+      });
+      // Personal transaction is scoped to userId and does not include 'challenges'
+      const personalCall = broadcastSpy.mock.calls.at(-1)?.[0];
+      expect(personalCall?.onlyUserId).toBe(vanyaId);
+      expect(personalCall?.entities).not.toContain('challenges');
+
+      const qt = (
+        await h.app.inject({
+          method: 'GET',
+          url: '/api/transactions/quick-templates',
+          headers: { cookie: vanyaCookie },
+        })
+      ).json<{ templates: QuickTransactionTemplateDto[] }>().templates;
+      expect(qt.map((t) => t.comment)).toContain('СвежийMSK');
+      expect(qt.map((t) => t.comment)).not.toContain('СтарыйUTC');
+
+      // Analytics 3->1 equivalence across current & previous month
+      await h.app.inject({
+        method: 'POST',
+        url: '/api/transactions',
+        headers: { cookie: vanyaCookie },
+        payload: {
+          type: 'income',
+          amount: 300_000,
+          accountId: sharedAcc.id,
+          categoryId: incCat.id,
+          date: '2026-11-10',
+        },
+      });
+      await h.app.inject({
+        method: 'POST',
+        url: '/api/transactions',
+        headers: { cookie: vanyaCookie },
+        payload: {
+          type: 'expense',
+          amount: 70_000,
+          accountId: sharedAcc.id,
+          categoryId: expCat.id,
+          date: '2026-11-20',
+        },
+      });
+      await h.app.inject({
+        method: 'POST',
+        url: '/api/transactions',
+        headers: { cookie: vanyaCookie },
+        payload: {
+          type: 'income',
+          amount: 400_000,
+          accountId: sharedAcc.id,
+          categoryId: incCat.id,
+          date: '2026-12-01',
+        },
+      });
+      const analytics = (
+        await h.app.inject({
+          method: 'GET',
+          url: '/api/analytics?month=2026-12&scope=shared',
+          headers: { cookie: vanyaCookie },
+        })
+      ).json<AnalyticsResponse>();
+      expect(analytics.monthIncome).toBe(400_000);
+      expect(analytics.monthExpense).toBe(0);
+      expect(analytics.prevMonthIncome).toBe(300_000);
+      expect(analytics.prevMonthExpense).toBe(70_000);
+      const novPoint = analytics.monthlyDynamics.find((p) => p.month === '2026-11');
+      const decPoint = analytics.monthlyDynamics.find((p) => p.month === '2026-12');
+      expect(novPoint).toEqual({
+        month: '2026-11',
+        incomeAmount: 300_000,
+        expenseAmount: 70_000,
+        netAmount: 230_000,
+      });
+      expect(decPoint).toEqual({
+        month: '2026-12',
+        incomeAmount: 400_000,
+        expenseAmount: 0,
+        netAmount: 400_000,
+      });
+
+      // Private profile update (theme) -> onlyUserId; public (name) -> broadcast to partner
+      broadcastSpy.mockClear();
+      await h.app.inject({
+        method: 'PATCH',
+        url: '/api/profile',
+        headers: { cookie: vanyaCookie },
+        payload: { theme: 'amoled' },
+      });
+      expect(broadcastSpy).toHaveBeenLastCalledWith({
+        entities: ['profile'],
+        actorId: vanyaId,
+        onlyUserId: vanyaId,
+      });
+
+      broadcastSpy.mockClear();
+      await h.app.inject({
+        method: 'PATCH',
+        url: '/api/profile',
+        headers: { cookie: vanyaCookie },
+        payload: { name: 'Иван' },
+      });
+      expect(broadcastSpy).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          actorId: vanyaId,
+          entities: expect.arrayContaining(['profile', 'together', 'games', 'analytics']),
+        }),
+      );
+      expect(broadcastSpy.mock.calls.at(-1)?.[0]?.onlyUserId).toBeUndefined();
+
+      // Changing email is private -> onlyUserId
+      broadcastSpy.mockClear();
+      const emailRes = await h.app.inject({
+        method: 'POST',
+        url: '/api/profile/email',
+        headers: { cookie: vanyaCookie },
+        payload: { currentPassword: VANYA.password, newEmail: 'ivan@tanyavanya.ru' },
+      });
+      expect(emailRes.statusCode).toBe(200);
+      expect(broadcastSpy).toHaveBeenLastCalledWith({
+        entities: ['profile'],
+        actorId: vanyaId,
+        onlyUserId: vanyaId,
+      });
+
+      // Planned purchase transactional vote: two yes -> approved, withdraw -> discussing
+      const createPurchaseRes = await h.app.inject({
+        method: 'POST',
+        url: '/api/purchases',
+        headers: { cookie: vanyaCookie },
+        payload: { title: 'Кофемолка', amountKopecks: 80_000 },
+      });
+      expect(createPurchaseRes.statusCode).toBe(201);
+      const createdPurchases = createPurchaseRes.json<{
+        items: Array<{ id: string; status: string }>;
+      }>().items;
+      const purchaseId = createdPurchases[0]!.id;
+      await h.app.inject({
+        method: 'POST',
+        url: `/api/purchases/${purchaseId}/vote`,
+        headers: { cookie: vanyaCookie },
+        payload: { vote: 'yes' },
+      });
+      const approved = (
+        await h.app.inject({
+          method: 'POST',
+          url: `/api/purchases/${purchaseId}/vote`,
+          headers: { cookie: tanyaCookie },
+          payload: { vote: 'yes' },
+        })
+      ).json<{ items: Array<{ id: string; status: string }> }>().items[0]!;
+      expect(approved.status).toBe('approved');
+      const reverted = (
+        await h.app.inject({
+          method: 'POST',
+          url: `/api/purchases/${purchaseId}/vote`,
+          headers: { cookie: tanyaCookie },
+          payload: { vote: null },
+        })
+      ).json<{ items: Array<{ id: string; status: string }> }>().items[0]!;
+      expect(reverted.status).toBe('discussing');
+
+      // Games overview works without reading/parsing stateJson
+      const ts = h.getTime();
+      h.dbCtx.db
+        .insert(gameMatches)
+        .values({
+          id: 'corrupt-finished-pvp',
+          gameId: 'gomoku',
+          mode: 'pvp',
+          status: 'finished',
+          player1Id: vanyaId,
+          player2Id: tanyaId,
+          turnPlayer: 'p1',
+          winnerRole: 'p1',
+          stateJson: '{not-valid-json',
+          createdAt: ts,
+          updatedAt: ts,
+          finishedAt: ts,
+        })
+        .run();
+      const overview = (
+        await h.app.inject({
+          method: 'GET',
+          url: '/api/games/overview',
+          headers: { cookie: vanyaCookie },
+        })
+      ).json<GamesOverviewResponse>();
+      expect(overview.allTime.myWins).toBe(1);
+      expect(overview.byGame.gomoku.myWins).toBe(1);
+
+      // Gomoku bot match creation & abandon stay scoped via onlyUserId
+      broadcastSpy.mockClear();
+      const gomokuCreate = await h.app.inject({
+        method: 'POST',
+        url: '/api/games/gomoku/matches',
+        headers: { cookie: vanyaCookie },
+        payload: { mode: 'bot', difficulty: 'easy', boardSize: 15 },
+      });
+      expect(gomokuCreate.statusCode).toBe(201);
+      expect(broadcastSpy).toHaveBeenLastCalledWith({
+        entities: ['games'],
+        actorId: vanyaId,
+        onlyUserId: vanyaId,
+      });
+      const gomokuId = gomokuCreate.json<{ match: { id: string } }>().match.id;
+      broadcastSpy.mockClear();
+      const gomokuAbandon = await h.app.inject({
+        method: 'POST',
+        url: `/api/games/gomoku/matches/${gomokuId}/abandon`,
+        headers: { cookie: vanyaCookie },
+      });
+      expect(gomokuAbandon.statusCode).toBe(200);
+      expect(broadcastSpy).toHaveBeenLastCalledWith({
+        entities: ['games'],
+        actorId: vanyaId,
+        onlyUserId: vanyaId,
+      });
+    } finally {
+      broadcastSpy.mockRestore();
       await h.close();
     }
   });

@@ -132,7 +132,16 @@ export function registerCategoryRoutes(
     if (!updated) throw new HttpError(404, 'Категория не найдена');
 
     hub?.broadcastSync({
-      entities: ['categories', 'budgets', 'transactions', 'overview', 'analytics'],
+      entities: [
+        'categories',
+        'budgets',
+        'transactions',
+        'overview',
+        'analytics',
+        'challenges',
+        'purchases',
+        'recurring',
+      ],
       actorId: request.currentUser.id,
     });
 

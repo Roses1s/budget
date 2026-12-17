@@ -267,10 +267,29 @@ export function registerAuthRoutes(app: FastifyInstance, deps: AuthRoutesDeps): 
       throw new HttpError(404, 'Пользователь не найден');
     }
 
-    hub?.broadcastSync({
-      entities: ['profile', 'overview', 'transactions', 'goals'],
-      actorId: request.currentUser.id,
-    });
+    const changedPublicProfile = input.name !== undefined || input.avatarColor !== undefined;
+    hub?.broadcastSync(
+      changedPublicProfile
+        ? {
+            entities: [
+              'profile',
+              'overview',
+              'transactions',
+              'goals',
+              'together',
+              'games',
+              'analytics',
+              'purchases',
+              'recurring',
+            ],
+            actorId: request.currentUser.id,
+          }
+        : {
+            entities: ['profile'],
+            actorId: request.currentUser.id,
+            onlyUserId: request.currentUser.id,
+          },
+    );
 
     return { user: toUserDto(updated, getUserPasskeyCount(db, updated.id)) };
   });
@@ -412,6 +431,7 @@ export function registerAuthRoutes(app: FastifyInstance, deps: AuthRoutesDeps): 
     hub?.broadcastSync({
       entities: ['profile'],
       actorId: request.currentUser.id,
+      onlyUserId: request.currentUser.id,
     });
 
     return { user: toUserDto(updated, getUserPasskeyCount(db, updated.id)) };
