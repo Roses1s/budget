@@ -8,7 +8,7 @@ import {
   type ShipPlacement,
   type ShotRecord,
 } from '@budget/shared';
-import { useMemo, useRef } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { ShipSvg } from './ShipSvg';
 
 interface BattleshipBoardProps {
@@ -16,6 +16,7 @@ interface BattleshipBoardProps {
   shots?: readonly ShotRecord[];
   interactive?: boolean;
   disabled?: boolean;
+  allowShotClick?: boolean;
   compact?: boolean;
   lastShotCoord?: Coord | null;
   selectedShipId?: string | null;
@@ -78,6 +79,7 @@ export function BattleshipBoard({
   shots = [],
   interactive = false,
   disabled = false,
+  allowShotClick = false,
   compact = false,
   lastShotCoord = null,
   selectedShipId = null,
@@ -98,6 +100,7 @@ export function BattleshipBoard({
   const gridRef = useRef<HTMLDivElement | null>(null);
   const dragRef = useRef<ActiveDragSession | null>(null);
   const suppressClickUntilRef = useRef<number>(0);
+  const [focusedCell, setFocusedCell] = useState<Coord>({ x: 0, y: 0 });
 
   const shipCellMap = useMemo(() => {
     const map = new Map<string, ShipPlacement>();
@@ -117,6 +120,18 @@ export function BattleshipBoard({
     return map;
   }, [shots]);
 
+  const tabStopCell = useMemo<Coord | null>(() => {
+    if (!interactive || disabled) return null;
+    const isAvailable = (x: number, y: number) => allowShotClick || !shotMap.has(coordKey(x, y));
+    if (isAvailable(focusedCell.x, focusedCell.y)) return focusedCell;
+    for (let y = 0; y < BOARD_SIZE; y += 1) {
+      for (let x = 0; x < BOARD_SIZE; x += 1) {
+        if (isAvailable(x, y)) return { x, y };
+      }
+    }
+    return null;
+  }, [allowShotClick, disabled, focusedCell, interactive, shotMap]);
+
   const sunkShipIds = useMemo(() => {
     const ids = new Set<string>();
     for (const ship of ships) {
@@ -126,6 +141,23 @@ export function BattleshipBoard({
     }
     return ids;
   }, [ships, shots]);
+
+  const prevSunkIdsRef = useRef<Set<string> | null>(null);
+  const [justSunkIds, setJustSunkIds] = useState<Set<string>>(() => new Set());
+
+  useEffect(() => {
+    const prev = prevSunkIdsRef.current;
+    prevSunkIdsRef.current = sunkShipIds;
+    if (!prev || sunkShipIds.size <= prev.size) return;
+    const newlySunk: string[] = [];
+    for (const id of sunkShipIds) {
+      if (!prev.has(id)) newlySunk.push(id);
+    }
+    if (newlySunk.length === 0) return;
+    setJustSunkIds(new Set(newlySunk));
+    const timer = window.setTimeout(() => setJustSunkIds(new Set()), 600);
+    return () => window.clearTimeout(timer);
+  }, [sunkShipIds]);
 
   const previewSet = useMemo(
     () => new Set(previewCells.map((c) => coordKey(c.x, c.y))),
@@ -258,6 +290,7 @@ export function BattleshipBoard({
           {COL_LABELS.map((lbl) => (
             <div
               key={lbl}
+              aria-hidden="true"
               className={`flex items-center justify-center border-b border-r font-semibold italic tabular-nums ${
                 compact ? 'text-[9px] leading-none' : 'text-[11px] sm:text-xs'
               }`}
@@ -275,6 +308,7 @@ export function BattleshipBoard({
           {Array.from({ length: BOARD_SIZE }, (_, y) => (
             <div
               key={`row-lbl-${y}`}
+              aria-hidden="true"
               style={{
                 gridColumn: 1,
                 gridRow: y + 2,
@@ -311,11 +345,12 @@ export function BattleshipBoard({
                     const isPreview = previewSet.has(key);
                     const isLast = lastKey === key;
                     const isMarked = Boolean(!shot && markedKeys?.has(key));
+                    const isSelectedCell = Boolean(selectedShipId && ship?.id === selectedShipId);
 
                     const alreadyShot = Boolean(shot);
-                    const canTap = interactive && !disabled && (!alreadyShot || markMode);
+                    const canTap = interactive && !disabled && !alreadyShot;
                     const isDisabledBtn =
-                      !interactive || disabled || (alreadyShot && !ship && !onCellClick);
+                      !interactive || disabled || (alreadyShot && !allowShotClick);
 
                     let inlineBg: string | undefined;
                     if (isPreview) {
@@ -329,7 +364,9 @@ export function BattleshipBoard({
                         key={x}
                         type="button"
                         role="gridcell"
+                        data-grid-cell={`${x}-${y}`}
                         disabled={isDisabledBtn}
+                        tabIndex={tabStopCell?.x === x && tabStopCell.y === y ? 0 : -1}
                         aria-label={`${COL_LABELS[x]}${y + 1}${
                           shot
                             ? shot.result === 'sunk'
@@ -342,7 +379,42 @@ export function BattleshipBoard({
                               : isMarked
                                 ? ' пометка'
                                 : ' вода'
+                        }${isLast ? ' · последний выстрел' : ''}${isSelectedCell ? ' · выбранный корабль' : ''}${
+                          isPreview
+                            ? ` · ${previewValid ? 'предпросмотр расстановки' : 'недопустимое положение'}`
+                            : ''
                         }`}
+                        onFocus={() => setFocusedCell({ x, y })}
+                        onKeyDown={(event) => {
+                          const directions: Record<string, Coord> = {
+                            ArrowUp: { x: 0, y: -1 },
+                            ArrowDown: { x: 0, y: 1 },
+                            ArrowLeft: { x: -1, y: 0 },
+                            ArrowRight: { x: 1, y: 0 },
+                          };
+                          const direction = directions[event.key];
+                          if (!direction) return;
+                          event.preventDefault();
+                          let nextX = x + direction.x;
+                          let nextY = y + direction.y;
+                          while (
+                            nextX >= 0 &&
+                            nextX < BOARD_SIZE &&
+                            nextY >= 0 &&
+                            nextY < BOARD_SIZE
+                          ) {
+                            const nextButton = gridRef.current?.querySelector<HTMLButtonElement>(
+                              `[data-grid-cell="${nextX}-${nextY}"]`,
+                            );
+                            if (nextButton && !nextButton.disabled) {
+                              setFocusedCell({ x: nextX, y: nextY });
+                              nextButton.focus();
+                              return;
+                            }
+                            nextX += direction.x;
+                            nextY += direction.y;
+                          }
+                        }}
                         onClick={() => {
                           if (Date.now() < suppressClickUntilRef.current) return;
                           if (!interactive || disabled) return;
@@ -374,12 +446,20 @@ export function BattleshipBoard({
                       >
                         {shot?.result === 'hit' || shot?.result === 'sunk' ? (
                           <span
-                            className={
-                              isLast
-                                ? 'flex h-full w-full items-center justify-center animate-shot-pop'
-                                : 'flex h-full w-full items-center justify-center'
-                            }
+                            className={`relative flex h-full w-full items-center justify-center ${
+                              isLast ? 'animate-shot-pop' : ''
+                            }`}
                           >
+                            {isLast ? (
+                              <span
+                                aria-hidden="true"
+                                className="animate-hit-ring pointer-events-none absolute inset-0 rounded-full border-2"
+                                style={{
+                                  borderColor:
+                                    shot.result === 'sunk' ? '#ef4444' : 'var(--paper-hit)',
+                                }}
+                              />
+                            ) : null}
                             <PenCross compact={compact} />
                           </span>
                         ) : shot?.result === 'miss' ? (
@@ -434,7 +514,7 @@ export function BattleshipBoard({
                     }}
                     className={`absolute flex items-center justify-center transition-opacity ${
                       isDragging ? 'opacity-25' : 'opacity-100'
-                    }`}
+                    } ${justSunkIds.has(ship.id) ? 'animate-ship-sink' : ''}`}
                   >
                     <ShipSvg
                       length={ship.length}
@@ -480,7 +560,10 @@ export function BattleshipBoard({
       {/* Optional handwritten wager note along the bottom of the notebook sheet */}
       {footerNote && !compact ? (
         <div className="relative flex items-center justify-between gap-2 px-3 py-2 text-xs">
-          <span className="truncate font-medium italic" style={{ color: 'var(--paper-ink)' }}>
+          <span
+            className="min-w-0 flex-1 whitespace-pre-wrap break-words font-medium italic"
+            style={{ color: 'var(--paper-ink)' }}
+          >
             На кону: {footerNote}
           </span>
           <div

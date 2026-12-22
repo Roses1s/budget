@@ -9,7 +9,6 @@ export const DELUXE_COLORS: Record<
     glow: string;
     ring: string;
     accent: string;
-    label: string;
   }
 > = {
   red: {
@@ -18,7 +17,6 @@ export const DELUXE_COLORS: Record<
     glow: 'rgba(239, 68, 68, 0.45)',
     ring: '#fca5a5',
     accent: '#dc2626',
-    label: 'Красный',
   },
   yellow: {
     top: '#facc15',
@@ -26,7 +24,6 @@ export const DELUXE_COLORS: Record<
     glow: 'rgba(250, 204, 21, 0.45)',
     ring: '#fef08a',
     accent: '#d97706',
-    label: 'Жёлтый',
   },
   green: {
     top: '#22c55e',
@@ -34,7 +31,6 @@ export const DELUXE_COLORS: Record<
     glow: 'rgba(34, 197, 94, 0.45)',
     ring: '#86efac',
     accent: '#16a34a',
-    label: 'Зелёный',
   },
   blue: {
     top: '#3b82f6',
@@ -42,7 +38,6 @@ export const DELUXE_COLORS: Record<
     glow: 'rgba(59, 130, 246, 0.48)',
     ring: '#93c5fd',
     accent: '#2563eb',
-    label: 'Синий',
   },
   wild: {
     top: '#27272a',
@@ -50,7 +45,6 @@ export const DELUXE_COLORS: Record<
     glow: 'rgba(168, 85, 247, 0.45)',
     ring: '#e4e4e7',
     accent: '#18181b',
-    label: 'Любой',
   },
 };
 
@@ -71,14 +65,12 @@ function getCornerText(value: UnoCard['value']): string {
   }
 }
 
-export type DeluxeCardSize = 'xs' | 'sm' | 'md' | 'lg' | 'xl';
+type DeluxeCardSize = 'xs' | 'md' | 'lg';
 
 const DIMENSIONS: Record<DeluxeCardSize, { cls: string }> = {
   xs: { cls: 'h-[58px] w-[40px]' },
-  sm: { cls: 'h-[82px] w-[56px]' },
   md: { cls: 'h-[112px] w-[76px]' },
   lg: { cls: 'h-[132px] w-[90px]' },
-  xl: { cls: 'h-[148px] w-[100px]' },
 };
 
 interface UnoDeluxeCardProps {

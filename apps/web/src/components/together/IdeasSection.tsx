@@ -18,14 +18,13 @@ import {
   Layers,
   MapPin,
   Pencil,
-  Plus,
   Receipt,
   RotateCcw,
   Sparkles,
   Trash2,
   X,
 } from 'lucide-react';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import {
   useCreateIdeaMutation,
@@ -34,7 +33,6 @@ import {
   useVoteIdeaMutation,
 } from '../../hooks/useTogether';
 import { triggerHaptic } from '../../lib/haptics';
-import { AdaptiveOverlay } from '../AdaptiveOverlay';
 import { type TransactionDraft } from '../TransactionFormOverlay';
 import {
   BUDGET_OPTIONS,
@@ -46,6 +44,8 @@ import {
 } from './dateMeta';
 import { DatePresetsOverlay } from './DatePresetsOverlay';
 import { DateSwipeOverlay } from './DateSwipeOverlay';
+import { IdeaAddForm, IdeaEditOverlay } from './IdeaForms';
+import { IdeasRouletteCard } from './IdeasRouletteCard';
 
 interface IdeasSectionProps {
   ideas: IdeaItemDto[];
@@ -86,56 +86,21 @@ export function IdeasSection({ ideas, onRecordExpense }: IdeasSectionProps) {
   // Date scenario filters
   const [placeFilter, setPlaceFilter] = useState<IdeaPlaceType | null>(null);
   const [budgetFilter, setBudgetFilter] = useState<IdeaBudgetTier | null>(null);
-
-  // Add form state
-  const [title, setTitle] = useState('');
-  const [note, setNote] = useState('');
-  const [newPlaceType, setNewPlaceType] = useState<IdeaPlaceType | null>(null);
-  const [newBudgetTier, setNewBudgetTier] = useState<IdeaBudgetTier | null>(null);
-  const [error, setError] = useState<string | null>(null);
   const [matchesOnlySpin, setMatchesOnlySpin] = useState(false);
 
   // Overlays & quick random generator ("Подкинь идею")
   const [swipeOpen, setSwipeOpen] = useState(false);
   const [catalogOpen, setCatalogOpen] = useState(false);
   const [suggestedPreset, setSuggestedPreset] = useState<DateIdeaPreset | null>(null);
-
-  // Edit overlay state
   const [editingIdea, setEditingIdea] = useState<IdeaItemDto | null>(null);
-  const [editTitle, setEditTitle] = useState('');
-  const [editNote, setEditNote] = useState('');
-  const [editPlace, setEditPlace] = useState<IdeaPlaceType | null>(null);
-  const [editBudget, setEditBudget] = useState<IdeaBudgetTier | null>(null);
-  const [editError, setEditError] = useState<string | null>(null);
-
-  // Roulette state
-  const [isSpinning, setIsSpinning] = useState(false);
-  const [spinCandidateId, setSpinCandidateId] = useState<string | null>(null);
-  const [pickedIdeaId, setPickedIdeaId] = useState<string | null>(null);
-  const spinTimersRef = useRef<ReturnType<typeof setTimeout>[]>([]);
 
   const createMut = useCreateIdeaMutation();
   const updateMut = useUpdateIdeaMutation();
   const voteMut = useVoteIdeaMutation();
   const deleteMut = useDeleteIdeaMutation();
 
-  useEffect(() => {
-    return () => {
-      for (const t of spinTimersRef.current) clearTimeout(t);
-    };
-  }, []);
-
-  const clearSpinTimers = () => {
-    for (const t of spinTimersRef.current) clearTimeout(t);
-    spinTimersRef.current = [];
-  };
-
   const handleCategoryChange = (next: IdeaCategory) => {
     triggerHaptic(6);
-    clearSpinTimers();
-    setIsSpinning(false);
-    setSpinCandidateId(null);
-    setPickedIdeaId(null);
     setSuggestedPreset(null);
     setCategory(next);
     if (searchParams.get('cat')) {
@@ -191,17 +156,6 @@ export function IdeasSection({ ideas, onRecordExpense }: IdeasSectionProps) {
 
   const matchedIdeas = useMemo(() => activeIdeas.filter((i) => i.isMatch), [activeIdeas]);
 
-  const spinPool = useMemo(() => {
-    if (matchesOnlySpin && matchedIdeas.length > 0) return matchedIdeas;
-    return activeIdeas;
-  }, [matchesOnlySpin, matchedIdeas, activeIdeas]);
-
-  const displayedRouletteIdea = useMemo(() => {
-    const id = isSpinning ? spinCandidateId : pickedIdeaId;
-    if (!id) return null;
-    return activeIdeas.find((i) => i.id === id) ?? null;
-  }, [isSpinning, spinCandidateId, pickedIdeaId, activeIdeas]);
-
   // Available presets for "Подкинь идею" (excluding already added date ideas, honoring filters)
   const availablePresets = useMemo(() => {
     const existing = new Set(dateIdeasAll.map((i) => normalizeIdeaTitle(i.title)));
@@ -243,108 +197,6 @@ export function IdeasSection({ ideas, onRecordExpense }: IdeasSectionProps) {
       setSuggestedPreset(null);
     } catch {
       // Keep card visible on error
-    }
-  };
-
-  const handleSpin = () => {
-    if (spinPool.length === 0 || isSpinning) return;
-    triggerHaptic(12);
-    clearSpinTimers();
-
-    if (spinPool.length === 1) {
-      setPickedIdeaId(spinPool[0]!.id);
-      return;
-    }
-
-    setIsSpinning(true);
-    setPickedIdeaId(null);
-
-    const steps = 8;
-    const candidates = spinPool.filter((i) => i.id !== pickedIdeaId);
-    const winnerPool = candidates.length > 0 ? candidates : spinPool;
-    const winner = winnerPool[Math.floor(Math.random() * winnerPool.length)]!;
-
-    for (let i = 0; i < steps; i++) {
-      const delay = i * 75;
-      const t = setTimeout(() => {
-        const preview = spinPool[Math.floor(Math.random() * spinPool.length)]!;
-        setSpinCandidateId(preview.id);
-      }, delay);
-      spinTimersRef.current.push(t);
-    }
-
-    const finishTimer = setTimeout(
-      () => {
-        setIsSpinning(false);
-        setSpinCandidateId(null);
-        setPickedIdeaId(winner.id);
-        triggerHaptic(15);
-      },
-      steps * 75 + 40,
-    );
-    spinTimersRef.current.push(finishTimer);
-  };
-
-  const handleAdd = async (e: React.FormEvent) => {
-    e.preventDefault();
-    const trimmed = title.trim();
-    if (!trimmed) {
-      setError('Введите название идеи');
-      return;
-    }
-    setError(null);
-    try {
-      await createMut.mutateAsync({
-        category,
-        title: trimmed,
-        note: note.trim(),
-        placeType: category === 'date' ? newPlaceType : null,
-        budgetTier: category === 'date' ? newBudgetTier : null,
-      });
-      triggerHaptic(10);
-      setTitle('');
-      setNote('');
-      setNewPlaceType(null);
-      setNewBudgetTier(null);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Не удалось добавить идею');
-    }
-  };
-
-  const openEdit = (idea: IdeaItemDto) => {
-    triggerHaptic(6);
-    setEditingIdea(idea);
-    setEditTitle(idea.title);
-    setEditNote(idea.note);
-    setEditPlace(idea.placeType);
-    setEditBudget(idea.budgetTier);
-    setEditError(null);
-  };
-
-  const handleSaveEdit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!editingIdea) return;
-    const trimmed = editTitle.trim();
-    if (!trimmed) {
-      setEditError('Введите название идеи');
-      return;
-    }
-    setEditError(null);
-    try {
-      await updateMut.mutateAsync({
-        id: editingIdea.id,
-        input: {
-          title: trimmed,
-          note: editNote.trim(),
-          ...(editingIdea.category === 'date'
-            ? { placeType: editPlace, budgetTier: editBudget }
-            : {}),
-        },
-      });
-      triggerHaptic(10);
-      setEditingIdea(null);
-    } catch (err) {
-      setEditError(err instanceof Error ? err.message : 'Не удалось сохранить изменения');
     }
   };
 
@@ -569,174 +421,25 @@ export function IdeasSection({ ideas, onRecordExpense }: IdeasSectionProps) {
 
       {/* Roulette panel */}
       {activeIdeas.length > 0 ? (
-        <section className="rounded-card border border-accent/35 bg-surface p-4">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div>
-              <div className="flex items-center gap-1.5 text-sm font-semibold text-text">
-                <Dices className="h-4 w-4 text-accent" />
-                <span>{category === 'date' ? 'Рулетка свиданий' : 'Рулетка идей'}</span>
-              </div>
-              <p className="text-xs text-text-muted">
-                {matchedIdeas.length > 0
-                  ? `Совпадений: ${matchedIdeas.length} · вариантов: ${activeIdeas.length}`
-                  : `Вариантов${hasDateFilters ? ' по фильтрам' : ''}: ${activeIdeas.length}`}
-              </p>
-            </div>
-
-            <div className="flex flex-wrap items-center gap-2">
-              {matchedIdeas.length > 0 ? (
-                <button
-                  type="button"
-                  onClick={() => {
-                    triggerHaptic(6);
-                    setMatchesOnlySpin((v) => !v);
-                  }}
-                  className={`no-select min-h-[36px] rounded-xl border px-2.5 text-xs font-medium transition-colors ${
-                    matchesOnlySpin
-                      ? 'border-accent bg-accent-soft text-accent'
-                      : 'border-border bg-bg text-text-secondary'
-                  }`}
-                >
-                  Только совпадения
-                </button>
-              ) : null}
-
-              <button
-                type="button"
-                disabled={isSpinning}
-                onClick={handleSpin}
-                className="no-select inline-flex min-h-[38px] items-center gap-1.5 rounded-xl bg-accent px-3.5 text-xs font-medium text-accent-fg active:scale-95 disabled:opacity-70"
-              >
-                <Dices className={`h-4 w-4 ${isSpinning ? 'animate-spin' : ''}`} />
-                <span>{isSpinning ? 'Выбираем...' : 'Выбрать случайно'}</span>
-              </button>
-            </div>
-          </div>
-
-          {displayedRouletteIdea ? (
-            <div
-              className={`mt-3 rounded-xl border px-3.5 py-3 transition-colors ${
-                isSpinning
-                  ? 'border-border bg-surface-subtle/60'
-                  : 'border-accent bg-accent-soft/70'
-              }`}
-            >
-              <div className="flex items-start justify-between gap-2">
-                <div className="min-w-0">
-                  <div className="text-[11px] font-semibold uppercase tracking-wide text-accent">
-                    {isSpinning ? 'Крутим...' : 'Выбор рулетки'}
-                  </div>
-                  <div className="mt-0.5 break-words text-base font-semibold text-text">
-                    {displayedRouletteIdea.title}
-                  </div>
-                  {displayedRouletteIdea.note ? (
-                    <p className="mt-0.5 text-xs text-text-secondary">
-                      {displayedRouletteIdea.note}
-                    </p>
-                  ) : null}
-                </div>
-                {!isSpinning ? (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      triggerHaptic(10);
-                      updateMut.mutate({
-                        id: displayedRouletteIdea.id,
-                        input: { isDone: true },
-                      });
-                      setPickedIdeaId(null);
-                    }}
-                    className="no-select inline-flex min-h-[34px] shrink-0 items-center gap-1 rounded-lg bg-surface px-2.5 text-xs font-medium text-text shadow-sm active:opacity-80"
-                  >
-                    <Check className="h-3.5 w-3.5 text-income" />
-                    <span>{category === 'date' ? 'Сходили' : 'Готово'}</span>
-                  </button>
-                ) : null}
-              </div>
-            </div>
-          ) : null}
-        </section>
+        <IdeasRouletteCard
+          key={category}
+          category={category}
+          activeIdeas={activeIdeas}
+          matchedIdeas={matchedIdeas}
+          hasDateFilters={hasDateFilters}
+          matchesOnlySpin={matchesOnlySpin}
+          onToggleMatchesOnly={() => setMatchesOnlySpin((v) => !v)}
+          onMarkDone={(id) => updateMut.mutate({ id, input: { isDone: true } })}
+        />
       ) : null}
 
       {/* Add idea form */}
-      <section className="rounded-card border border-border bg-surface p-3.5 sm:p-4">
-        <form onSubmit={handleAdd} className="space-y-2.5">
-          <div className="flex gap-2">
-            <input
-              type="text"
-              value={title}
-              onChange={(e) => setTitle(e.target.value)}
-              placeholder={currentMeta.placeholder}
-              aria-label="Название идеи"
-              maxLength={120}
-              className="min-w-0 flex-1 rounded-xl border border-border bg-bg px-3 py-2.5 text-base text-text outline-none placeholder:text-text-muted focus:border-accent"
-            />
-            <button
-              type="submit"
-              disabled={createMut.isPending}
-              aria-label="Добавить идею"
-              className="no-select flex h-[46px] w-[46px] shrink-0 items-center justify-center rounded-xl bg-accent text-accent-fg active:opacity-90 disabled:opacity-50"
-            >
-              <Plus className="h-5 w-5" />
-            </button>
-          </div>
-          <input
-            type="text"
-            value={note}
-            onChange={(e) => setNote(e.target.value)}
-            placeholder={
-              category === 'date'
-                ? 'Заметка (необязательно: адрес, что взять, идея)'
-                : 'Заметка (необязательно: жанр, адрес, время)'
-            }
-            aria-label="Заметка к идее"
-            maxLength={300}
-            className="w-full rounded-xl border border-border bg-bg px-3 py-2 text-base text-text outline-none placeholder:text-text-muted focus:border-accent sm:text-sm"
-          />
-
-          {category === 'date' ? (
-            <div className="flex flex-wrap items-center gap-1.5">
-              {PLACE_OPTIONS.map((opt) => (
-                <button
-                  key={opt.id}
-                  type="button"
-                  onClick={() => {
-                    triggerHaptic(6);
-                    setNewPlaceType(newPlaceType === opt.id ? null : opt.id);
-                  }}
-                  className={`no-select rounded-full px-2.5 py-1 text-[11px] font-medium transition-colors ${
-                    newPlaceType === opt.id
-                      ? 'bg-accent-soft text-accent ring-1 ring-accent/40'
-                      : 'border border-border bg-bg text-text-muted'
-                  }`}
-                >
-                  {opt.label}
-                </button>
-              ))}
-              <span className="mx-0.5 text-border">·</span>
-              {BUDGET_OPTIONS.map((opt) => (
-                <button
-                  key={opt.id}
-                  type="button"
-                  onClick={() => {
-                    triggerHaptic(6);
-                    setNewBudgetTier(newBudgetTier === opt.id ? null : opt.id);
-                  }}
-                  className={`no-select rounded-full px-2.5 py-1 text-[11px] font-medium transition-colors ${
-                    newBudgetTier === opt.id
-                      ? 'bg-accent-soft text-accent ring-1 ring-accent/40'
-                      : 'border border-border bg-bg text-text-muted'
-                  }`}
-                >
-                  {opt.label}
-                </button>
-              ))}
-            </div>
-          ) : null}
-
-          {error ? <p className="text-xs text-expense">{error}</p> : null}
-        </form>
-      </section>
+      <IdeaAddForm
+        category={category}
+        placeholder={currentMeta.placeholder}
+        isPending={createMut.isPending}
+        onAdd={(payload) => createMut.mutateAsync(payload)}
+      />
 
       {/* Active ideas list */}
       {activeIdeas.length === 0 ? (
@@ -818,7 +521,10 @@ export function IdeasSection({ ideas, onRecordExpense }: IdeasSectionProps) {
                   <div className="flex shrink-0 items-center gap-0.5">
                     <button
                       type="button"
-                      onClick={() => openEdit(idea)}
+                      onClick={() => {
+                        triggerHaptic(6);
+                        setEditingIdea(idea);
+                      }}
                       aria-label={`Редактировать «${idea.title}»`}
                       className="no-select flex h-8 w-8 items-center justify-center rounded-lg text-text-muted hover:bg-surface-subtle hover:text-text"
                     >
@@ -964,7 +670,7 @@ export function IdeasSection({ ideas, onRecordExpense }: IdeasSectionProps) {
                       aria-label={`Удалить «${idea.title}»`}
                       className="no-select flex h-8 w-8 items-center justify-center rounded-lg text-text-muted hover:bg-surface-subtle hover:text-expense"
                     >
-                      <Trash2 className="h-3.5 w-3.5" />
+                      <Trash2 className="h-4 w-4" />
                     </button>
                   </div>
                 </div>
@@ -993,94 +699,12 @@ export function IdeasSection({ ideas, onRecordExpense }: IdeasSectionProps) {
       />
 
       {/* Edit Idea Overlay */}
-      <AdaptiveOverlay
-        open={editingIdea !== null}
-        onOpenChange={(next) => {
-          if (!next) setEditingIdea(null);
-        }}
-        title="Редактировать идею"
-      >
-        <form onSubmit={handleSaveEdit} className="space-y-3">
-          <div>
-            <label className="mb-1 block text-xs font-medium text-text-secondary">Название</label>
-            <input
-              type="text"
-              value={editTitle}
-              onChange={(e) => setEditTitle(e.target.value)}
-              maxLength={120}
-              className="w-full rounded-xl border border-border bg-bg px-3 py-2.5 text-base text-text outline-none focus:border-accent"
-            />
-          </div>
-          <div>
-            <label className="mb-1 block text-xs font-medium text-text-secondary">Заметка</label>
-            <textarea
-              value={editNote}
-              onChange={(e) => setEditNote(e.target.value)}
-              maxLength={300}
-              rows={3}
-              className="w-full rounded-xl border border-border bg-bg px-3 py-2 text-base text-text outline-none focus:border-accent sm:text-sm"
-            />
-          </div>
-
-          {editingIdea?.category === 'date' ? (
-            <div className="space-y-2">
-              <div className="flex flex-wrap items-center gap-1.5">
-                <span className="text-xs text-text-muted">Где:</span>
-                {PLACE_OPTIONS.map((opt) => (
-                  <button
-                    key={opt.id}
-                    type="button"
-                    onClick={() => setEditPlace(editPlace === opt.id ? null : opt.id)}
-                    className={`no-select rounded-full px-2.5 py-1 text-xs font-medium ${
-                      editPlace === opt.id
-                        ? 'bg-accent text-accent-fg'
-                        : 'border border-border bg-bg text-text-secondary'
-                    }`}
-                  >
-                    {opt.label}
-                  </button>
-                ))}
-              </div>
-              <div className="flex flex-wrap items-center gap-1.5">
-                <span className="text-xs text-text-muted">Бюджет:</span>
-                {BUDGET_OPTIONS.map((opt) => (
-                  <button
-                    key={opt.id}
-                    type="button"
-                    onClick={() => setEditBudget(editBudget === opt.id ? null : opt.id)}
-                    className={`no-select rounded-full px-2.5 py-1 text-xs font-medium ${
-                      editBudget === opt.id
-                        ? 'bg-accent text-accent-fg'
-                        : 'border border-border bg-bg text-text-secondary'
-                    }`}
-                  >
-                    {opt.label}
-                  </button>
-                ))}
-              </div>
-            </div>
-          ) : null}
-
-          {editError ? <p className="text-xs text-expense">{editError}</p> : null}
-
-          <div className="flex gap-2 pt-1">
-            <button
-              type="button"
-              onClick={() => setEditingIdea(null)}
-              className="no-select min-h-[42px] flex-1 rounded-xl border border-border bg-surface-subtle text-sm font-medium text-text-secondary"
-            >
-              Отмена
-            </button>
-            <button
-              type="submit"
-              disabled={updateMut.isPending}
-              className="no-select min-h-[42px] flex-1 rounded-xl bg-accent text-sm font-semibold text-accent-fg disabled:opacity-60"
-            >
-              Сохранить
-            </button>
-          </div>
-        </form>
-      </AdaptiveOverlay>
+      <IdeaEditOverlay
+        idea={editingIdea}
+        isPending={updateMut.isPending}
+        onClose={() => setEditingIdea(null)}
+        onSave={(id, input) => updateMut.mutateAsync({ id, input })}
+      />
     </div>
   );
 }

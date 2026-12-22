@@ -212,6 +212,8 @@ export function reportServerVersion(serverVersion: string | null | undefined): v
 export async function checkForAppUpdate(options?: {
   force?: boolean;
   silent?: boolean;
+  /** Skip fetching `/api/health` when the caller already invalidated the health query. */
+  skipHealth?: boolean;
 }): Promise<CheckResultStatus> {
   const now = Date.now();
   if (!options?.force && now - lastCheckAt < CHECK_THROTTLE_MS) {
@@ -229,7 +231,7 @@ export async function checkForAppUpdate(options?: {
     if (swRegistration) {
       try {
         await withTimeout(swRegistration.update(), 4_000);
-        if (swRegistration.waiting) {
+        if (swRegistration.waiting && navigator.serviceWorker?.controller) {
           useAppUpdateStore.getState().markSwWaiting();
         }
       } catch {
@@ -237,9 +239,11 @@ export async function checkForAppUpdate(options?: {
       }
     }
 
-    const serverVersion = await withTimeout(fetchServerHealthVersion(), 4_000);
-    if (serverVersion) {
-      useAppUpdateStore.getState().recordServerVersion(serverVersion);
+    if (!options?.skipHealth) {
+      const serverVersion = await withTimeout(fetchServerHealthVersion(), 4_000);
+      if (serverVersion) {
+        useAppUpdateStore.getState().recordServerVersion(serverVersion);
+      }
     }
 
     const found = useAppUpdateStore.getState().updateKey !== null;

@@ -31,54 +31,10 @@ import {
   useSessionsQuery,
   useUpdateProfileMutation,
 } from '../hooks/useAuth';
+import { parseDeviceFromUserAgent } from '@budget/shared';
 import { triggerHaptic } from '../lib/haptics';
 import { COLOR_PALETTE } from '../lib/icons';
 import { useRealtimeStore } from '../store/realtime';
-
-function parseDeviceLabel(ua: string): { label: string; isMobile: boolean } {
-  const raw = ua || '';
-  const isIphone = /iPhone/i.test(raw);
-  const isIpad = /iPad/i.test(raw);
-  const isAndroid = /Android/i.test(raw);
-  const isWindows = /Windows/i.test(raw);
-  const isMac = /Macintosh|Mac OS X/i.test(raw) && !isIphone && !isIpad;
-  const isLinux = /Linux/i.test(raw) && !isAndroid;
-
-  const os = isIphone
-    ? 'iPhone'
-    : isIpad
-      ? 'iPad'
-      : isAndroid
-        ? 'Android'
-        : isWindows
-          ? 'Windows'
-          : isMac
-            ? 'macOS'
-            : isLinux
-              ? 'Linux'
-              : 'Устройство';
-
-  const browser = /SamsungBrowser/i.test(raw)
-    ? 'Samsung Internet'
-    : /YaBrowser/i.test(raw)
-      ? 'Яндекс Браузер'
-      : /Edg\//i.test(raw)
-        ? 'Edge'
-        : /OPR\/|Opera/i.test(raw)
-          ? 'Opera'
-          : /Firefox|FxiOS/i.test(raw)
-            ? 'Firefox'
-            : /Chrome|CriOS/i.test(raw)
-              ? 'Chrome'
-              : /Safari/i.test(raw)
-                ? 'Safari'
-                : '';
-
-  return {
-    label: browser ? `${os} · ${browser}` : os,
-    isMobile: isIphone || isAndroid || /Mobile/i.test(raw),
-  };
-}
 
 function formatSessionTime(ts: number): string {
   const date = new Date(ts);
@@ -379,7 +335,7 @@ export function ProfileSecurityPage() {
               <div className="py-2 text-xs text-text-muted">Загрузка устройств...</div>
             ) : sessionsQuery.data && sessionsQuery.data.sessions.length > 0 ? (
               sessionsQuery.data.sessions.map((session) => {
-                const { label, isMobile } = parseDeviceLabel(session.userAgent);
+                const { label, isMobile } = parseDeviceFromUserAgent(session.userAgent);
                 const DeviceIcon = isMobile ? Smartphone : Monitor;
                 return (
                   <div

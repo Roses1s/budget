@@ -1,21 +1,21 @@
 /**
  * Игра «УНО» (`/games/uno-deluxe`):
- * полноэкранный графический стол, веер карт со свайпом вверх, 3D-переворот, 3 темы стола,
+ * полноэкранный графический стол, веер карт со свайпом вверх, 3D-переворот, 4 темы стола,
  * история ходов, предзарядка «УНО!», комбо-сброс и подтверждение сдачи через `ConfirmDialog`.
  */
 import {
   canPlayUnoCombo,
   formatUnoCardLabel,
   formatUnoComboLabel,
-  sortUnoHand,
+  GAME_REACTION_MAX_LENGTH,
+  GAME_WAGER_MAX_LENGTH,
   UNO_COLOR_LABELS,
   UNO_QUICK_PHRASES,
-  type UnoBotStep,
+  type UnoBotReplayStart,
   type UnoCard,
+  type UnoEventEntry,
+  type UnoMatchStateDto,
   type UnoColor,
-  type UnoMatchSummaryDto,
-  type UnoMode,
-  type UnoRuleSet,
 } from '@budget/shared';
 import {
   AlertTriangle,
@@ -23,8 +23,6 @@ import {
   ArrowUpDown,
   Bot,
   Check,
-  ChevronDown,
-  ChevronUp,
   Flame,
   Gift,
   HelpCircle,
@@ -36,26 +34,30 @@ import {
   MoreVertical,
   Palette,
   Play,
+  RefreshCw,
   Send,
-  Sparkles,
+  SkipForward,
   Trophy,
-  Users,
   Volume2,
   VolumeX,
-  X,
+  Zap,
 } from 'lucide-react';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { ConfirmDialog } from '../../components/ConfirmDialog';
 import { useMeQuery } from '../../hooks/useAuth';
+import { useHistoryDismiss } from '../../hooks/useHistoryDismiss';
+import './uno-deluxe.css';
+import { ApiError } from '../../lib/api';
 import { triggerHaptic } from '../../lib/haptics';
+import { readGameSoundEnabled, saveGameSoundEnabled } from '../shared/sound';
+import { isStandalonePwa } from '../../lib/pwaInstall';
 import { useRealtimeStore } from '../../store/realtime';
+import { formatMovesCount } from '../shared/format';
 import { GameSummaryModal } from '../shared/GameSummaryModal';
-import { GameWagerPicker } from '../shared/GameWagerPicker';
 import {
   useCallUnoDeluxeMutation,
   useClaimUnoDeluxeWagerMutation,
-  useCreateUnoDeluxeMatchMutation,
   useDrawUnoDeluxeCardMutation,
   usePassUnoDeluxeTurnMutation,
   usePlayUnoDeluxeCardsMutation,
@@ -65,7 +67,7 @@ import {
   useUnoDeluxeMatchQuery,
   useUnoDeluxeReactionMutation,
 } from './hooks';
-import { playDeluxeSound, readDeluxeSoundEnabled, saveDeluxeSoundEnabled } from './sound';
+import { playDeluxeSound } from './sound';
 import { DELUXE_COLORS, UnoDeluxeCard, UnoDeluxeCardBack } from './UnoDeluxeCard';
 import { UnoDeluxeColorWheel } from './UnoDeluxeColorWheel';
 import {
@@ -73,251 +75,76 @@ import {
   type DeluxeEffectOrigin,
   type UnoDeluxeEffectsHandle,
 } from './UnoDeluxeEffectsCanvas';
-import { UnoDeluxeFlightLayer, type FlightBox, type FlightItem } from './UnoDeluxeFlightLayer';
+import { UnoDeluxeFlightLayer, type FlightItem } from './UnoDeluxeFlightLayer';
 
-type TableTheme = 'felt' | 'neon' | 'wood';
-type HandSortMode = 'color' | 'value';
+import { UnoDeluxeHistoryPopover } from './UnoDeluxeHistoryPopover';
+import { UnoDeluxeLobby } from './UnoDeluxeLobby';
+import { UnoDeluxeRulesModal } from './UnoDeluxeRulesModal';
+import { useUnoTimers } from './useUnoTimers';
+import {
+  AURA_COLORS,
+  cycleComboFinalColor,
+  formatCardCount,
+  getBotReplayDisplayState,
+  getComboColorVariants,
+  getSpecialCallout,
+  PREV_CARD_TRANSFORMS,
+  readBotSpeed,
+  readHandSortMode,
+  readTableTheme,
+  rectToFlightBox,
+  resolveSmartComboStart,
+  saveBotSpeed,
+  saveHandSortMode,
+  saveTableTheme,
+  scaleBotDelay,
+  sortHandByMode,
+  TABLE_THEMES,
+  THEME_ORDER,
+  type ActionCallout,
+  type ActiveDragState,
+  type BotReplayState,
+  type BotSpeed,
+  type HandSortMode,
+  type OptimisticFlight,
+  type TableTheme,
+} from './utils';
 
-const THEME_STORAGE_KEY = 'budget:uno-deluxe:theme';
-const THEME_ORDER: readonly TableTheme[] = ['felt', 'neon', 'wood'];
-
-const TABLE_THEMES: Record<
-  TableTheme,
-  {
-    label: string;
-    bgStyle: React.CSSProperties;
-    ringOpacity: number;
-    hudBg: string;
+function clearUnoDragStyles(drag: ActiveDragState) {
+  for (const property of [
+    '--uno-drag-x',
+    '--uno-drag-y',
+    '--uno-drag-rotate',
+    '--uno-drag-scale',
+  ]) {
+    drag.dragLayer.style.removeProperty(property);
   }
-> = {
-  felt: {
-    label: 'Сукно',
-    bgStyle: {
-      background:
-        'radial-gradient(ellipse 85% 65% at 50% 42%, #166534 0%, #0f4c2a 48%, #072617 100%)',
-    },
-    ringOpacity: 0.34,
-    hudBg: 'bg-black/30 border-white/12',
-  },
-  neon: {
-    label: 'Неон',
-    bgStyle: {
-      background:
-        'radial-gradient(ellipse 80% 62% at 50% 42%, #1e1b4b 0%, #0f1024 52%, #05050a 100%)',
-    },
-    ringOpacity: 0.5,
-    hudBg: 'bg-white/6 border-white/12',
-  },
-  wood: {
-    label: 'Дерево',
-    bgStyle: {
-      background:
-        'radial-gradient(ellipse 85% 65% at 50% 42%, #78350f 0%, #451a03 52%, #1c0c04 100%)',
-    },
-    ringOpacity: 0.32,
-    hudBg: 'bg-black/35 border-amber-200/15',
-  },
-};
-
-const PREV_CARD_TRANSFORMS = [
-  'translate(-11px, 3px) rotate(-13deg)',
-  'translate(10px, -2px) rotate(11deg)',
-  'translate(-6px, -4px) rotate(-6deg)',
-  'translate(6px, 3px) rotate(6deg)',
-] as const;
-
-const VALUE_SORT_ORDER: Record<UnoCard['value'], number> = {
-  '0': 0,
-  '1': 1,
-  '2': 2,
-  '3': 3,
-  '4': 4,
-  '5': 5,
-  '6': 6,
-  '7': 7,
-  '8': 8,
-  '9': 9,
-  skip: 10,
-  reverse: 11,
-  draw2: 12,
-  wild: 13,
-  wild4: 14,
-};
-
-function sortHandByMode(hand: readonly UnoCard[], mode: HandSortMode): UnoCard[] {
-  if (mode === 'color') return sortUnoHand(hand);
-  return [...hand].sort((a, b) => {
-    const diff = VALUE_SORT_ORDER[a.value] - VALUE_SORT_ORDER[b.value];
-    if (diff !== 0) return diff;
-    return a.color.localeCompare(b.color);
-  });
+  drag.dragLayer.style.removeProperty('transition');
+  drag.dragLayer.style.removeProperty('filter');
 }
 
-function readTableTheme(): TableTheme {
-  try {
-    const saved = window.localStorage.getItem(THEME_STORAGE_KEY);
-    if (saved === 'felt' || saved === 'neon' || saved === 'wood') return saved;
-  } catch {
-    // ignore
-  }
-  return 'felt';
-}
-
-function saveTableTheme(theme: TableTheme): void {
-  try {
-    window.localStorage.setItem(THEME_STORAGE_KEY, theme);
-  } catch {
-    // ignore
-  }
-}
-
-const AURA_COLORS: readonly UnoColor[] = ['red', 'blue', 'green', 'yellow'];
-
-interface BotReplayState {
-  steps: UnoBotStep[];
-  currentIndex: number;
-  previousTopCard: UnoCard | null;
-  handBeforeBot: UnoCard[] | null;
-}
-
-interface OptimisticFlight {
-  cardIds: string[];
-  card: UnoCard;
-  color: UnoColor;
-  landed: boolean;
-  /** Keep showing previous top card underneath until flying card reaches discard pile */
-  previousTopCard: UnoCard | null;
-}
-
-interface ActionCallout {
-  label: string;
-  tone: 'red' | 'blue' | 'green' | 'yellow' | 'amber';
-  key: number;
-}
-
-interface ActiveDragState {
-  card: UnoCard;
-  el: HTMLButtonElement;
-  pointerId: number;
-  startX: number;
-  startY: number;
-  lastY: number;
-  lastTime: number;
-  vy: number;
-  baseTransform: string;
-  baseZIndex: string;
-  engaged: boolean;
-  swiped: boolean;
-  rafId: number | null;
-  dx: number;
-  dy: number;
-}
-
-function rectToFlightBox(rect: DOMRect, rotate = 0): FlightBox {
-  return {
-    cx: rect.left + rect.width / 2,
-    cy: rect.top + rect.height / 2,
-    width: rect.width,
-    height: rect.height,
-    rotate,
-  };
-}
-
-function getSpecialCallout(
-  card: UnoCard | undefined,
-  activeColor: UnoColor,
-): {
-  label: string;
-  tone: ActionCallout['tone'];
-} | null {
-  if (!card) return null;
-  if (card.value === 'wild4') return { label: '+4 карты!', tone: 'red' };
-  if (card.value === 'draw2') return { label: '+2 карты!', tone: activeColor };
-  if (card.value === 'skip') return { label: 'Пропуск!', tone: activeColor };
-  if (card.value === 'reverse') return { label: 'Разворот!', tone: activeColor };
-  return null;
-}
-
-function RulesModal({ open, onClose }: { open: boolean; onClose: () => void }) {
-  if (!open) return null;
-  return (
-    <div
-      role="dialog"
-      aria-modal="true"
-      aria-label="Правила УНО"
-      onClick={(e) => {
-        if (e.target === e.currentTarget) onClose();
-      }}
-      className="animate-fade-in fixed inset-0 z-50 flex items-center justify-center bg-black/65 p-4 backdrop-blur-[3px]"
-    >
-      <div className="animate-modal-in max-h-[84dvh] w-full max-w-md overflow-y-auto rounded-3xl border border-border bg-surface p-5 text-text shadow-2xl">
-        <div className="flex items-center justify-between gap-2">
-          <h3 className="text-base font-semibold">Правила «УНО»</h3>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Закрыть"
-            className="no-select flex h-8 w-8 items-center justify-center rounded-xl text-text-muted hover:bg-surface-subtle hover:text-text"
-          >
-            <X className="h-4 w-4" />
-          </button>
-        </div>
-        <div className="mt-3 space-y-2.5 text-xs leading-relaxed text-text-secondary">
-          <p>
-            <strong className="text-text">Управление на столе:</strong> 1-й тап по карте
-            приподнимает её и подсвечивает дубли для комбо. <strong>2-й тап</strong> или{' '}
-            <strong>свайп вверх с карты</strong> сразу кидает карту в центр стола!
-          </p>
-          <p>
-            <strong className="text-text">Базовые правила:</strong> 108 карт, на старте по 7 карт.
-            Кладите карту того же цвета или номинала, либо чёрную <strong>Wild / +4</strong>. В
-            дуэли вдвоём карты <strong>⊘ (Пропуск)</strong> и <strong>⇄ (Реверс)</strong> дают
-            дополнительный ход!
-          </p>
-          <p>
-            <strong className="text-text">Комбо:</strong> можно выбрать сразу несколько карт одного
-            номинала (например, две «7» или два «+2») и сбросить их за один ход — цвет задаёт
-            последняя выбранная.
-          </p>
-          <p>
-            <strong className="text-text">Цепочка +2/+4 (если выбрана):</strong> штраф можно
-            перевести дальше картой +2 (на +2) или +4 (на +2/+4), увеличивая сумму добора.
-          </p>
-          <p>
-            <strong className="text-text">УНО!:</strong> когда после хода останется 1 карта, нажмите
-            кнопку <strong>«Сказать УНО!»</strong> перед броском предпоследней карты — иначе
-            соперник или бот сможет поймать вас и выдать +2 карты!
-          </p>
-        </div>
-      </div>
-    </div>
-  );
-}
-
-export function UnoDeluxeGame() {
+function UnoDeluxeGame() {
   const [searchParams, setSearchParams] = useSearchParams();
   const matchId = searchParams.get('match');
+  const activeMatchIdRef = useRef(matchId);
+  activeMatchIdRef.current = matchId;
   const { data: meData } = useMeQuery();
   const partnerOnline = useRealtimeStore((s) => s.partnerOnline);
-
-  // Lobby state
-  const [selectedMode, setSelectedMode] = useState<UnoMode>('pvp');
-  const [selectedRules, setSelectedRules] = useState<UnoRuleSet>('stack');
-  const [wager, setWager] = useState('');
-  const [lobbyError, setLobbyError] = useState<string | null>(null);
-  const [historyFilter, setHistoryFilter] = useState<'all' | 'pvp' | 'bot'>('all');
-  const [showAllFinished, setShowAllFinished] = useState(false);
+  const partnerMatchKey = useRealtimeStore((s) => s.partnerMatchKey);
 
   // Table preferences & UI state
   const [tableTheme, setTableTheme] = useState<TableTheme>(() => readTableTheme());
-  const [soundEnabled, setSoundEnabled] = useState<boolean>(() => readDeluxeSoundEnabled());
-  const [sortMode, setSortMode] = useState<HandSortMode>('color');
+  const [soundEnabled, setSoundEnabled] = useState<boolean>(() => readGameSoundEnabled());
+  const [sortMode, setSortMode] = useState<HandSortMode>(() => readHandSortMode());
+  const [botSpeed, setBotSpeed] = useState<BotSpeed>(() => readBotSpeed());
   const [selectedCardIds, setSelectedCardIds] = useState<string[]>([]);
   const [preArmedUno, setPreArmedUno] = useState(false);
   const [wildPickerCardIds, setWildPickerCardIds] = useState<string[] | null>(null);
   const [tableNotice, setTableNotice] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
+  const [summaryError, setSummaryError] = useState<string | null>(null);
   const [showPhrases, setShowPhrases] = useState(false);
+  const [customPhrase, setCustomPhrase] = useState('');
   const [showHistory, setShowHistory] = useState(false);
   const [showMenu, setShowMenu] = useState(false);
   const [showRules, setShowRules] = useState(false);
@@ -334,9 +161,12 @@ export function UnoDeluxeGame() {
   const [recentDrawnHandCardId, setRecentDrawnHandCardId] = useState<string | null>(null);
   const [botReplay, setBotReplay] = useState<BotReplayState | null>(null);
   const [isBotTransitioning, setIsBotTransitioning] = useState(false);
+  const botReplayActiveRef = useRef(false);
+  botReplayActiveRef.current = Boolean(botReplay || isBotTransitioning);
   const [drawnOverlayReady, setDrawnOverlayReady] = useState(true);
   const [isDealing, setIsDealing] = useState(false);
   const [handScrollHints, setHandScrollHints] = useState({ left: false, right: false });
+  const [draggingCardId, setDraggingCardId] = useState<string | null>(null);
 
   const fxRef = useRef<UnoDeluxeEffectsHandle | null>(null);
   const tableRootRef = useRef<HTMLDivElement | null>(null);
@@ -345,38 +175,42 @@ export function UnoDeluxeGame() {
   const opponentFanRef = useRef<HTMLDivElement | null>(null);
   const handScrollRef = useRef<HTMLDivElement | null>(null);
   const cardButtonRefs = useRef<Map<string, HTMLButtonElement>>(new Map());
+  const cardDragLayerRefs = useRef<Map<string, HTMLDivElement>>(new Map());
   const cardInnerRefs = useRef<Map<string, HTMLDivElement>>(new Map());
   const prevSortLeftsRef = useRef<Map<string, number> | null>(null);
   const dragRef = useRef<ActiveDragState | null>(null);
   const suppressNextClickRef = useRef(false);
   const fliedTopCardIdsRef = useRef<Set<string>>(new Set());
-  const pendingBotHandRef = useRef<UnoCard[] | null>(null);
+  const pendingBotReplayStartRef = useRef<UnoBotReplayStart | null>(null);
+  const suppressBotDeckEffectsRef = useRef(false);
   const dealtMatchIdRef = useRef<string | null>(null);
   const wildPickerOriginRef = useRef<DOMRect | null>(null);
   const prevDeckRef = useRef<{ matchId: string; deckCount: number; moveCount: number } | null>(
     null,
   );
 
-  const shakeTimerRef = useRef<number | null>(null);
-  const deckShuffleTimerRef = useRef<number | null>(null);
-  const botStartTimerRef = useRef<number | null>(null);
-  const drawnHighlightTimerRef = useRef<number | null>(null);
-  const drawnOverlayTimerRef = useRef<number | null>(null);
-  const calloutTimerRef = useRef<number | null>(null);
-  const dealTimerRef = useRef<number | null>(null);
-  const lastSeenMoveRef = useRef<{ matchId: string; moveCount: number } | null>(null);
+  const timers = useUnoTimers();
+  const lastSeenEventsRef = useRef<{ matchId: string; keys: string[]; status: string } | null>(
+    null,
+  );
   const lastReactionAtRef = useRef<number>(0);
+  const soundEnabledRef = useRef(soundEnabled);
+  soundEnabledRef.current = soundEnabled;
   const [visibleBubble, setVisibleBubble] = useState<{
     by: 'me' | 'opponent';
     text: string;
     key: number;
   } | null>(null);
-  const summaryOpenedForRef = useRef<string | null>(null);
+  const prevMatchStatusRef = useRef<{ id: string; status: string } | null>(null);
+  const pendingAutoSummaryMatchRef = useRef<string | null>(null);
+  const [initialWager, setInitialWager] = useState(() =>
+    (searchParams.get('wager') ?? '').trim().slice(0, GAME_WAGER_MAX_LENGTH),
+  );
+  const lastMatchIdRef = useRef(matchId);
 
   // Queries & mutations
-  const listQuery = useUnoDeluxeMatchesQuery();
+  const listQuery = useUnoDeluxeMatchesQuery(!matchId);
   const matchQuery = useUnoDeluxeMatchQuery(matchId);
-  const createMut = useCreateUnoDeluxeMatchMutation();
   const playMut = usePlayUnoDeluxeCardsMutation();
   const drawMut = useDrawUnoDeluxeCardMutation();
   const passMut = usePassUnoDeluxeTurnMutation();
@@ -386,11 +220,147 @@ export function UnoDeluxeGame() {
   const rematchMut = useRematchUnoDeluxeMutation();
   const claimWagerMut = useClaimUnoDeluxeWagerMutation();
 
-  const match = matchQuery.data?.match ?? null;
+  const match = matchQuery.data ?? null;
+  const matchRef = useRef(match);
+  matchRef.current = match;
 
   const canBrowserFullscreen =
     typeof document !== 'undefined' &&
-    typeof document.documentElement.requestFullscreen === 'function';
+    typeof document.documentElement.requestFullscreen === 'function' &&
+    document.fullscreenEnabled !== false &&
+    !isStandalonePwa();
+
+  const closeMenu = useCallback(() => setShowMenu(false), []);
+  const closePhrases = useCallback(() => setShowPhrases(false), []);
+  const closeHistory = useCallback(() => setShowHistory(false), []);
+  const closeWildPicker = useCallback(() => {
+    wildPickerOriginRef.current = null;
+    setWildPickerCardIds(null);
+  }, []);
+  const closeRules = useCallback(() => setShowRules(false), []);
+
+  const botSpeedRef = useRef(botSpeed);
+  useEffect(() => {
+    botSpeedRef.current = botSpeed;
+  }, [botSpeed]);
+
+  const isTableActive = Boolean(matchId);
+  useEffect(() => {
+    if (!matchId) return;
+    const root = tableRootRef.current;
+    const appRoot = document.getElementById('root');
+    if (!root || !appRoot) return;
+
+    const previousFocus =
+      document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    const previousOverflow = document.body.style.overflow;
+    const inertedElements: Array<{
+      element: HTMLElement;
+      inert: boolean;
+      ariaHidden: string | null;
+    }> = [];
+
+    // Keep the table branch interactive while making shell siblings unavailable to AT and focus.
+    let activeNode: HTMLElement = root;
+    while (activeNode !== appRoot) {
+      const parent = activeNode.parentElement;
+      if (!parent) break;
+      for (const sibling of Array.from(parent.children)) {
+        if (sibling === activeNode || !(sibling instanceof HTMLElement)) continue;
+        inertedElements.push({
+          element: sibling,
+          inert: sibling.inert,
+          ariaHidden: sibling.getAttribute('aria-hidden'),
+        });
+        sibling.inert = true;
+        sibling.setAttribute('aria-hidden', 'true');
+      }
+      activeNode = parent;
+    }
+
+    document.body.style.overflow = 'hidden';
+    root.focus({ preventScroll: true });
+
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== 'Tab' || event.defaultPrevented) return;
+      const nestedModalIsOpen = Array.from(
+        document.querySelectorAll<HTMLElement>('[aria-modal="true"]'),
+      ).some((modal) => modal !== root);
+      if (nestedModalIsOpen) return;
+
+      const focusable = Array.from(
+        root.querySelectorAll<HTMLElement>(
+          'a[href], button:not([disabled]), input:not([disabled]), textarea:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])',
+        ),
+      ).filter((element) => element.getClientRects().length > 0);
+      if (focusable.length === 0) {
+        event.preventDefault();
+        root.focus();
+        return;
+      }
+      const first = focusable[0]!;
+      const last = focusable[focusable.length - 1]!;
+      if (event.shiftKey && (document.activeElement === first || document.activeElement === root)) {
+        event.preventDefault();
+        last.focus();
+      } else if (
+        !event.shiftKey &&
+        (document.activeElement === last || document.activeElement === root)
+      ) {
+        event.preventDefault();
+        first.focus();
+      }
+    };
+    document.addEventListener('keydown', onKeyDown);
+
+    return () => {
+      document.removeEventListener('keydown', onKeyDown);
+      for (const previous of inertedElements) {
+        previous.element.inert = previous.inert;
+        if (previous.ariaHidden === null) previous.element.removeAttribute('aria-hidden');
+        else previous.element.setAttribute('aria-hidden', previous.ariaHidden);
+      }
+      document.body.style.overflow = previousOverflow;
+      if (previousFocus?.isConnected) previousFocus.focus({ preventScroll: true });
+    };
+  }, [matchId]);
+  const menuDismiss = useHistoryDismiss(isTableActive && showMenu, closeMenu, 'uno-menu');
+  useHistoryDismiss(isTableActive && showPhrases, closePhrases, 'uno-phrases');
+  useHistoryDismiss(isTableActive && showHistory, closeHistory, 'uno-history');
+
+  useEffect(() => {
+    if (
+      !isTableActive ||
+      showSummary ||
+      surrenderConfirmOpen ||
+      showRules ||
+      wildPickerCardIds ||
+      (!showMenu && !showPhrases && !showHistory)
+    ) {
+      return;
+    }
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape' || e.defaultPrevented) return;
+      if (showMenu) {
+        setShowMenu(false);
+      } else if (showPhrases) {
+        setShowPhrases(false);
+      } else if (showHistory) {
+        setShowHistory(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [
+    isTableActive,
+    showMenu,
+    showPhrases,
+    showHistory,
+    showSummary,
+    surrenderConfirmOpen,
+    showRules,
+    wildPickerCardIds,
+  ]);
 
   // Keep fullscreen state synced
   useEffect(() => {
@@ -399,12 +369,34 @@ export function UnoDeluxeGame() {
     return () => document.removeEventListener('fullscreenchange', onFsChange);
   }, []);
 
-  // Exit browser fullscreen if user leaves table
+  // Consume ?wager= passed from the roulette overlay and clean it from the URL
   useEffect(() => {
+    const incomingWager = searchParams.get('wager');
+    if (!incomingWager) return;
+    setInitialWager(incomingWager.trim().slice(0, GAME_WAGER_MAX_LENGTH));
+    setSearchParams(
+      (prev) => {
+        const next = new URLSearchParams(prev);
+        next.delete('wager');
+        return next;
+      },
+      { replace: true },
+    );
+  }, [searchParams, setSearchParams]);
+
+  // Reset per-match reaction bubble & summary transition tracking and exit fullscreen when leaving table
+  useEffect(() => {
+    timers.clearNamedTimeout('reactionBubble');
+    timers.clearNamedTimeout('summary');
+    setVisibleBubble(null);
+    lastReactionAtRef.current = 0;
+    prevMatchStatusRef.current = null;
+    pendingAutoSummaryMatchRef.current = null;
+    setShowSummary(false);
     if (!matchId && document.fullscreenElement) {
       void document.exitFullscreen().catch(() => {});
     }
-  }, [matchId]);
+  }, [matchId, timers]);
 
   const toggleFullscreen = () => {
     if (!canBrowserFullscreen) return;
@@ -432,25 +424,21 @@ export function UnoDeluxeGame() {
   }, []);
 
   const triggerShake = useCallback(() => {
-    if (shakeTimerRef.current !== null) window.clearTimeout(shakeTimerRef.current);
+    timers.clearNamedTimeout('shake');
     setIsShaking(false);
-    window.requestAnimationFrame(() => {
+    timers.setNamedRaf('shake', () => {
       setIsShaking(true);
-      shakeTimerRef.current = window.setTimeout(() => {
-        setIsShaking(false);
-        shakeTimerRef.current = null;
-      }, 360);
+      timers.setNamedTimeout('shake', () => setIsShaking(false), 360);
     });
-  }, []);
+  }, [timers]);
 
-  const triggerCallout = useCallback((label: string, tone: ActionCallout['tone']) => {
-    if (calloutTimerRef.current !== null) window.clearTimeout(calloutTimerRef.current);
-    setActionCallout({ label, tone, key: Date.now() + Math.random() });
-    calloutTimerRef.current = window.setTimeout(() => {
-      setActionCallout(null);
-      calloutTimerRef.current = null;
-    }, 880);
-  }, []);
+  const triggerCallout = useCallback(
+    (label: string, tone: ActionCallout['tone']) => {
+      setActionCallout({ label, tone, key: Date.now() + Math.random() });
+      timers.setNamedTimeout('callout', () => setActionCallout(null), 880);
+    },
+    [timers],
+  );
 
   const launchDrawCascade = useCallback(
     (dir: 'player' | 'opponent', count = 1) => {
@@ -493,35 +481,103 @@ export function UnoDeluxeGame() {
     [enqueueFlights],
   );
 
-  const scheduleBotReplay = useCallback((nextReplay: BotReplayState, delayMs = 380) => {
-    if (botStartTimerRef.current !== null) window.clearTimeout(botStartTimerRef.current);
-    pendingBotHandRef.current = nextReplay.handBeforeBot;
-    setIsBotTransitioning(true);
-    botStartTimerRef.current = window.setTimeout(() => {
-      botStartTimerRef.current = null;
-      pendingBotHandRef.current = null;
-      setIsBotTransitioning(false);
-      setBotReplay(nextReplay);
-    }, delayMs);
-  }, []);
-
-  const highlightDrawnHandCard = useCallback((cardId: string | null) => {
-    if (!cardId) return;
-    if (drawnHighlightTimerRef.current !== null) {
-      window.clearTimeout(drawnHighlightTimerRef.current);
-    }
-    setRecentDrawnHandCardId(cardId);
-    window.requestAnimationFrame(() => {
-      const btn = cardButtonRefs.current.get(cardId);
-      if (btn && typeof btn.scrollIntoView === 'function') {
-        btn.scrollIntoView({ behavior: 'smooth', inline: 'center', block: 'nearest' });
+  const scheduleBotReplay = useCallback(
+    (
+      nextReplay: BotReplayState,
+      delayMs = 380,
+      minimumDelayMs = 0,
+      finalMatch?: UnoMatchStateDto,
+    ) => {
+      if (document.visibilityState === 'hidden') {
+        pendingBotReplayStartRef.current = null;
+        suppressBotDeckEffectsRef.current = false;
+        timers.clearNamedTimeout('callout');
+        timers.clearNamedTimeout('deckShuffle');
+        timers.clearNamedRaf('shake');
+        timers.clearNamedRaf('deckShuffle');
+        setIsBotTransitioning(false);
+        setBotReplay(null);
+        setFlights([]);
+        setOptimisticFlight(null);
+        setActionCallout(null);
+        setIsShaking(false);
+        setIsDeckShuffling(false);
+        const settledMatch = finalMatch ?? matchRef.current;
+        if (settledMatch) {
+          prevDeckRef.current = {
+            matchId: settledMatch.id,
+            deckCount: settledMatch.deckCount,
+            moveCount: settledMatch.moveCount,
+          };
+        }
+        return;
       }
-    });
-    drawnHighlightTimerRef.current = window.setTimeout(() => {
-      setRecentDrawnHandCardId(null);
-      drawnHighlightTimerRef.current = null;
-    }, 950);
-  }, []);
+
+      pendingBotReplayStartRef.current = nextReplay.stateBeforeBot;
+      suppressBotDeckEffectsRef.current = true;
+      setIsBotTransitioning(true);
+      timers.setNamedTimeout(
+        'botStart',
+        () => {
+          pendingBotReplayStartRef.current = null;
+          setIsBotTransitioning(false);
+          setBotReplay(nextReplay);
+        },
+        Math.max(scaleBotDelay(delayMs, botSpeed), minimumDelayMs),
+      );
+    },
+    [timers, botSpeed],
+  );
+
+  const skipBotReplay = useCallback(() => {
+    timers.clearNamedTimeout('botStart');
+    timers.clearNamedTimeout('callout');
+    timers.clearNamedTimeout('deckShuffle');
+    timers.clearNamedRaf('shake');
+    timers.clearNamedRaf('deckShuffle');
+    pendingBotReplayStartRef.current = null;
+    suppressBotDeckEffectsRef.current = false;
+    setBotReplay(null);
+    setIsBotTransitioning(false);
+    setFlights([]);
+    setOptimisticFlight(null);
+    setActionCallout(null);
+    setIsShaking(false);
+    setIsDeckShuffling(false);
+    if (match) {
+      prevDeckRef.current = {
+        matchId: match.id,
+        deckCount: match.deckCount,
+        moveCount: match.moveCount,
+      };
+    }
+  }, [timers, match]);
+
+  useEffect(() => {
+    if (!isTableActive) return;
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'hidden' && botReplayActiveRef.current) {
+        skipBotReplay();
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    return () => document.removeEventListener('visibilitychange', onVisibilityChange);
+  }, [isTableActive, skipBotReplay]);
+
+  const highlightDrawnHandCard = useCallback(
+    (cardId: string | null) => {
+      if (!cardId) return;
+      setRecentDrawnHandCardId(cardId);
+      timers.setNamedRaf('drawnHighlight', () => {
+        const btn = cardButtonRefs.current.get(cardId);
+        if (btn && typeof btn.scrollIntoView === 'function') {
+          btn.scrollIntoView({ behavior: 'smooth', inline: 'center', block: 'nearest' });
+        }
+      });
+      timers.setNamedTimeout('drawnHighlight', () => setRecentDrawnHandCardId(null), 950);
+    },
+    [timers],
+  );
 
   const syncHandScrollHints = useCallback(() => {
     const el = handScrollRef.current;
@@ -542,44 +598,36 @@ export function UnoDeluxeGame() {
     );
   }, []);
 
-  useEffect(() => {
-    return () => {
-      if (shakeTimerRef.current !== null) window.clearTimeout(shakeTimerRef.current);
-      if (deckShuffleTimerRef.current !== null) window.clearTimeout(deckShuffleTimerRef.current);
-      if (botStartTimerRef.current !== null) window.clearTimeout(botStartTimerRef.current);
-      if (drawnHighlightTimerRef.current !== null) {
-        window.clearTimeout(drawnHighlightTimerRef.current);
+  const clearActiveDrag = useCallback(
+    (updateState = true) => {
+      const drag = dragRef.current;
+      if (drag) {
+        if (drag.rafId !== null) window.cancelAnimationFrame(drag.rafId);
+        try {
+          if (drag.el.hasPointerCapture(drag.pointerId))
+            drag.el.releasePointerCapture(drag.pointerId);
+        } catch {
+          // The pointer may already have been released by the browser.
+        }
+        clearUnoDragStyles(drag);
       }
-      if (drawnOverlayTimerRef.current !== null) {
-        window.clearTimeout(drawnOverlayTimerRef.current);
-      }
-      if (calloutTimerRef.current !== null) window.clearTimeout(calloutTimerRef.current);
-      if (dealTimerRef.current !== null) window.clearTimeout(dealTimerRef.current);
-      if (dragRef.current?.rafId !== null && dragRef.current?.rafId !== undefined) {
-        window.cancelAnimationFrame(dragRef.current.rafId);
-      }
-    };
-  }, []);
+      dragRef.current = null;
+      suppressNextClickRef.current = false;
+      timers.clearNamedTimeout('dragSpring');
+      if (updateState) setDraggingCardId(null);
+    },
+    [timers],
+  );
 
-  // Soft deal cascade once when opening a fresh match (moveCount === 0)
-  useEffect(() => {
-    if (!match || match.moveCount !== 0 || dealtMatchIdRef.current === match.id) return;
-    dealtMatchIdRef.current = match.id;
-    setIsDealing(true);
-    if (dealTimerRef.current !== null) window.clearTimeout(dealTimerRef.current);
-    dealTimerRef.current = window.setTimeout(() => {
-      setIsDealing(false);
-      dealTimerRef.current = null;
-    }, 680);
-  }, [match]);
+  useEffect(() => () => clearActiveDrag(false), [clearActiveDrag]);
 
   const openMatch = useCallback(
     (id: string) => {
-      if (botStartTimerRef.current !== null) {
-        window.clearTimeout(botStartTimerRef.current);
-        botStartTimerRef.current = null;
-      }
-      pendingBotHandRef.current = null;
+      activeMatchIdRef.current = id;
+      clearActiveDrag();
+      timers.clearAll();
+      pendingBotReplayStartRef.current = null;
+      suppressBotDeckEffectsRef.current = false;
       fliedTopCardIdsRef.current.clear();
       wildPickerOriginRef.current = null;
       prevDeckRef.current = null;
@@ -596,21 +644,24 @@ export function UnoDeluxeGame() {
       setDrawnOverlayReady(true);
       setTableNotice(null);
       setActionError(null);
+      setSummaryError(null);
       setShowSummary(false);
+      setShowRules(false);
+      setSurrenderConfirmOpen(false);
       setShowPhrases(false);
       setShowHistory(false);
       setShowMenu(false);
-      setSearchParams({ match: id });
+      setSearchParams({ match: id }, { replace: true });
     },
-    [setSearchParams],
+    [clearActiveDrag, setSearchParams, timers],
   );
 
   const closeMatch = useCallback(() => {
-    if (botStartTimerRef.current !== null) {
-      window.clearTimeout(botStartTimerRef.current);
-      botStartTimerRef.current = null;
-    }
-    pendingBotHandRef.current = null;
+    activeMatchIdRef.current = null;
+    clearActiveDrag();
+    timers.clearAll();
+    pendingBotReplayStartRef.current = null;
+    suppressBotDeckEffectsRef.current = false;
     fliedTopCardIdsRef.current.clear();
     wildPickerOriginRef.current = null;
     prevDeckRef.current = null;
@@ -628,8 +679,63 @@ export function UnoDeluxeGame() {
     setShowPhrases(false);
     setShowHistory(false);
     setShowMenu(false);
-    setSearchParams({});
-  }, [setSearchParams]);
+    setShowRules(false);
+    setShowSummary(false);
+    setSurrenderConfirmOpen(false);
+    setActionError(null);
+    setSummaryError(null);
+    setTableNotice(null);
+    setSearchParams({}, { replace: true });
+  }, [clearActiveDrag, setSearchParams, timers]);
+
+  useEffect(() => {
+    if (lastMatchIdRef.current === matchId) return;
+    lastMatchIdRef.current = matchId;
+    clearActiveDrag();
+    timers.clearAll();
+    pendingBotReplayStartRef.current = null;
+    suppressBotDeckEffectsRef.current = false;
+    fliedTopCardIdsRef.current.clear();
+    wildPickerOriginRef.current = null;
+    prevDeckRef.current = null;
+    lastSeenEventsRef.current = null;
+    lastReactionAtRef.current = 0;
+    prevMatchStatusRef.current = null;
+    pendingAutoSummaryMatchRef.current = null;
+    setSelectedCardIds([]);
+    setPreArmedUno(false);
+    setWildPickerCardIds(null);
+    setOptimisticFlight(null);
+    setFlights([]);
+    setActionCallout(null);
+    setRecentDrawnHandCardId(null);
+    setVisibleBubble(null);
+    setIsBotTransitioning(false);
+    setIsDeckShuffling(false);
+    setIsShaking(false);
+    setOrbitClockwise(true);
+    prevSortLeftsRef.current = null;
+    setIsDealing(false);
+    setDrawnOverlayReady(true);
+    setBotReplay(null);
+    setShowPhrases(false);
+    setShowHistory(false);
+    setShowMenu(false);
+    setShowRules(false);
+    setShowSummary(false);
+    setSurrenderConfirmOpen(false);
+    setActionError(null);
+    setSummaryError(null);
+    setTableNotice(null);
+  }, [matchId, clearActiveDrag, timers]);
+
+  // Soft deal cascade once when opening a fresh match (moveCount === 0).
+  useEffect(() => {
+    if (!match || match.moveCount !== 0 || dealtMatchIdRef.current === match.id) return;
+    dealtMatchIdRef.current = match.id;
+    setIsDealing(true);
+    timers.setNamedTimeout('deal', () => setIsDealing(false), 680);
+  }, [match, timers]);
 
   const cycleTheme = () => {
     triggerHaptic(8);
@@ -643,9 +749,18 @@ export function UnoDeluxeGame() {
   const toggleSound = () => {
     const next = !soundEnabled;
     setSoundEnabled(next);
-    saveDeluxeSoundEnabled(next);
+    saveGameSoundEnabled(next);
     triggerHaptic(6);
     if (next) playDeluxeSound('select', true);
+  };
+
+  const toggleBotSpeed = () => {
+    const next: BotSpeed = botSpeed === 1 ? 2 : 1;
+    setBotSpeed(next);
+    saveBotSpeed(next);
+    setTableNotice(next === 2 ? 'Скорость бота: 2× (быстро)' : 'Скорость бота: 1× (обычная)');
+    playDeluxeSound('select', soundEnabled);
+    triggerHaptic(8);
   };
 
   // Auto-dismiss short notice after 3.2s
@@ -655,158 +770,180 @@ export function UnoDeluxeGame() {
     return () => window.clearTimeout(t);
   }, [tableNotice]);
 
-  // Detect automatic discard-to-deck reshuffle when deckCount jumps up mid-match
+  // Detect automatic discard-to-deck reshuffle, but never reveal it before a bot replay.
   useEffect(() => {
     if (!match) return;
+    const next = { matchId: match.id, deckCount: match.deckCount, moveCount: match.moveCount };
     const prev = prevDeckRef.current;
     if (!prev || prev.matchId !== match.id) {
-      prevDeckRef.current = {
-        matchId: match.id,
-        deckCount: match.deckCount,
-        moveCount: match.moveCount,
-      };
+      prevDeckRef.current = next;
+      return;
+    }
+    if (suppressBotDeckEffectsRef.current || botReplay || isBotTransitioning) {
+      prevDeckRef.current = next;
       return;
     }
     if (match.moveCount > prev.moveCount && match.deckCount - prev.deckCount >= 5) {
       setTableNotice('Колода перетасована');
-      playDeluxeSound('shuffle', soundEnabled);
+      playDeluxeSound('shuffle', soundEnabledRef.current);
+      timers.clearNamedTimeout('deckShuffle');
       setIsDeckShuffling(false);
-      window.requestAnimationFrame(() => {
+      timers.setNamedRaf('deckShuffle', () => {
         setIsDeckShuffling(true);
-        if (deckShuffleTimerRef.current !== null) {
-          window.clearTimeout(deckShuffleTimerRef.current);
-        }
-        deckShuffleTimerRef.current = window.setTimeout(() => {
-          setIsDeckShuffling(false);
-          deckShuffleTimerRef.current = null;
-        }, 480);
+        timers.setNamedTimeout('deckShuffle', () => setIsDeckShuffling(false), 480);
       });
     }
-    prevDeckRef.current = {
-      matchId: match.id,
-      deckCount: match.deckCount,
-      moveCount: match.moveCount,
-    };
-  }, [match, soundEnabled]);
+    prevDeckRef.current = next;
+  }, [match, botReplay, isBotTransitioning, timers]);
 
-  // Show speech bubble when new reaction arrives
+  // Show speech bubble when a new reaction arrives (background refetches never cancel dismissal).
   useEffect(() => {
-    const r = match?.lastReaction;
-    if (!r) return;
-    if (r.at === lastReactionAtRef.current) return;
-    lastReactionAtRef.current = r.at;
-    // Only pop bubble if reaction is fresh (< 25 seconds old)
-    if (Date.now() - r.at < 25_000) {
-      setVisibleBubble({ by: r.by, text: r.text, key: r.at });
-      const t = window.setTimeout(() => {
-        setVisibleBubble((prev) => (prev && prev.key === r.at ? null : prev));
-      }, 3600);
-      return () => window.clearTimeout(t);
+    const reaction = match?.lastReaction;
+    if (!reaction || reaction.at === lastReactionAtRef.current) return;
+    lastReactionAtRef.current = reaction.at;
+    // Only pop bubble if the reaction is fresh (< 25 seconds old).
+    if (Date.now() - reaction.at < 25_000) {
+      setVisibleBubble({ by: reaction.by, text: reaction.text, key: reaction.at });
+      timers.setNamedTimeout(
+        'reactionBubble',
+        () => {
+          setVisibleBubble((prev) => (prev && prev.key === reaction.at ? null : prev));
+        },
+        3600,
+      );
     }
-  }, [match?.lastReaction]);
+  }, [match?.lastReaction, timers]);
 
-  // Detect PvP opponent move (both on initial open after Push and live via WebSocket)
+  // Process every unseen PvP event (including UNO/catch, which do not increment moveCount).
   useEffect(() => {
-    if (!match || botReplay || isBotTransitioning) return;
-    const prev = lastSeenMoveRef.current;
-    const lastEv = match.recentEvents[match.recentEvents.length - 1] ?? null;
+    if (!match) return;
+    const events = match.recentEvents;
+    const keyOf = (event: UnoEventEntry) => `${event.at}|${event.by}|${event.type}|${event.text}`;
+    const currentKeys = events.map(keyOf);
 
-    if (!prev || prev.matchId !== match.id) {
-      lastSeenMoveRef.current = { matchId: match.id, moveCount: match.moveCount };
-      // On entering an active PvP match where opponent acted last, replay visual cue!
-      if (match.mode === 'pvp' && lastEv && lastEv.by === 'opponent' && match.moveCount > 0) {
-        setFlyOrigin('opponent');
-        setTableNotice(lastEv.text);
-        if (lastEv.card?.value === 'reverse') setOrbitClockwise((c) => !c);
-        if (lastEv.card && (lastEv.card.value === 'draw2' || lastEv.card.value === 'wild4')) {
-          fxRef.current?.emit(
-            'shockwave',
-            DELUXE_COLORS[match.activeColor].top,
-            getDiscardOrigin(),
-          );
-          triggerShake();
-        }
+    const playOpponentEvent = (event: UnoEventEntry) => {
+      setFlyOrigin('opponent');
+      setTableNotice(event.text);
+      const eventColor =
+        event.chosenColor ??
+        (event.card?.color && event.card.color !== 'wild' ? event.card.color : match.activeColor);
+      const colorHex = DELUXE_COLORS[eventColor].top;
+      const origin = getDiscardOrigin();
+
+      if (event.card?.value === 'reverse') setOrbitClockwise((clockwise) => !clockwise);
+      const callout = getSpecialCallout(event.card, eventColor);
+      if (callout) triggerCallout(callout.label, callout.tone);
+
+      if (event.card && (event.card.value === 'draw2' || event.card.value === 'wild4')) {
+        fxRef.current?.emit('shockwave', colorHex, origin);
+        playDeluxeSound('penalty', soundEnabledRef.current);
+        triggerShake();
+      } else if (event.card?.color === 'wild') {
+        fxRef.current?.emit('wild', colorHex, origin);
+        playDeluxeSound('wild', soundEnabledRef.current);
+      } else if (event.type === 'play') {
+        fxRef.current?.emit('play', colorHex, origin);
+        playDeluxeSound('play', soundEnabledRef.current);
+      } else if (event.type === 'uno') {
+        fxRef.current?.emit('uno', '#f59e0b', origin);
+        triggerCallout('УНО!', 'amber');
+        playDeluxeSound('uno', soundEnabledRef.current);
+      } else if (event.type === 'catch') {
+        fxRef.current?.emit('shockwave', '#ef4444', origin);
+        triggerCallout('Вас поймали! +2', 'red');
+        triggerShake();
+        triggerHaptic(26);
+        launchDrawCascade('player', event.count ?? 2);
+        playDeluxeSound('penalty', soundEnabledRef.current);
+      } else if (event.type === 'draw') {
+        launchDrawCascade('opponent', event.count ?? 1);
+        playDeluxeSound('draw', soundEnabledRef.current);
+      } else if (event.type === 'penalty') {
+        launchDrawCascade('opponent', event.count ?? 1);
+        playDeluxeSound('draw', soundEnabledRef.current);
+      }
+    };
+
+    const previous = lastSeenEventsRef.current;
+    if (!previous || previous.matchId !== match.id) {
+      lastSeenEventsRef.current = {
+        matchId: match.id,
+        keys: currentKeys.slice(-24),
+        status: match.status,
+      };
+      // Reopening an active table may replay only its latest opponent event; finished tables stay quiet.
+      const latestEvent = events[events.length - 1];
+      if (match.mode === 'pvp' && match.status === 'playing' && latestEvent?.by === 'opponent') {
+        playOpponentEvent(latestEvent);
       }
       return;
     }
 
-    if (match.moveCount > prev.moveCount) {
-      lastSeenMoveRef.current = { matchId: match.id, moveCount: match.moveCount };
-      if (lastEv && lastEv.by === 'opponent') {
-        setFlyOrigin('opponent');
-        setTableNotice(lastEv.text);
-        const colorHex = DELUXE_COLORS[match.activeColor].top;
-        const origin = getDiscardOrigin();
-        if (lastEv.card?.value === 'reverse') {
-          setOrbitClockwise((c) => !c);
-        }
-        const callout = getSpecialCallout(lastEv.card, match.activeColor);
-        if (callout) triggerCallout(callout.label, callout.tone);
+    const previousKeys = new Set(previous.keys);
+    const unseenEvents = events.filter((event) => !previousKeys.has(keyOf(event)));
+    lastSeenEventsRef.current = {
+      matchId: match.id,
+      keys: Array.from(new Set([...previous.keys, ...currentKeys])).slice(-24),
+      status: match.status,
+    };
 
-        if (lastEv.card && (lastEv.card.value === 'draw2' || lastEv.card.value === 'wild4')) {
-          fxRef.current?.emit('shockwave', colorHex, origin);
-          playDeluxeSound('penalty', soundEnabled);
-          triggerShake();
-        } else if (lastEv.card && lastEv.card.color === 'wild') {
-          fxRef.current?.emit('wild', colorHex, origin);
-          playDeluxeSound('wild', soundEnabled);
-        } else if (lastEv.type === 'play') {
-          fxRef.current?.emit('play', colorHex, origin);
-          playDeluxeSound('play', soundEnabled);
-        } else if (lastEv.type === 'uno') {
-          fxRef.current?.emit('uno', '#f59e0b', origin);
-          triggerCallout('УНО!', 'amber');
-          playDeluxeSound('uno', soundEnabled);
-        } else if (lastEv.type === 'catch') {
-          fxRef.current?.emit('shockwave', '#ef4444', origin);
-          triggerCallout('Вас поймали! +2', 'red');
-          triggerShake();
-          triggerHaptic(26);
-          launchDrawCascade('player', lastEv.count ?? 2);
-          playDeluxeSound('penalty', soundEnabled);
-        } else if (lastEv.type === 'draw') {
-          launchDrawCascade('opponent', 1);
-          playDeluxeSound('draw', soundEnabled);
-        }
-      }
+    if (match.mode !== 'pvp' || (previous.status !== 'playing' && match.status !== 'playing')) {
+      return;
     }
-  }, [
-    match,
-    botReplay,
-    isBotTransitioning,
-    soundEnabled,
-    getDiscardOrigin,
-    launchDrawCascade,
-    triggerCallout,
-    triggerShake,
-  ]);
+    for (const event of unseenEvents) {
+      if (event.by === 'opponent') playOpponentEvent(event);
+    }
+  }, [match, getDiscardOrigin, launchDrawCascade, triggerCallout, triggerShake]);
 
-  // Trigger summary modal & victory confetti when match finishes
+  // Trigger summary modal & victory confetti only on a live transition to finished
+  // (never when reopening an already finished match from history).
   useEffect(() => {
-    if (!match || botReplay || isBotTransitioning) return;
-    if (match.status === 'finished' && summaryOpenedForRef.current !== match.id) {
-      summaryOpenedForRef.current = match.id;
-      const t = window.setTimeout(() => {
-        setShowSummary(true);
-        if (match.didIWin === true) {
-          fxRef.current?.emit('confetti');
-          playDeluxeSound('win', soundEnabled);
-          triggerHaptic(30);
-        } else if (match.didIWin === false) {
-          playDeluxeSound('lose', soundEnabled);
-        }
-      }, 420);
-      return () => window.clearTimeout(t);
+    if (!match) return;
+    const prev = prevMatchStatusRef.current;
+    if (prev && prev.id === match.id && prev.status !== 'finished' && match.status === 'finished') {
+      pendingAutoSummaryMatchRef.current = match.id;
     }
-  }, [match, botReplay, isBotTransitioning, soundEnabled]);
+    prevMatchStatusRef.current = { id: match.id, status: match.status };
 
-  // Step-by-step choreography for Bot steps (~800ms per step) with real FLIP flights
+    if (botReplay || isBotTransitioning) return;
+    if (match.status === 'finished' && pendingAutoSummaryMatchRef.current === match.id) {
+      pendingAutoSummaryMatchRef.current = null;
+      const didIWin = match.didIWin;
+      timers.setNamedTimeout(
+        'summary',
+        () => {
+          setShowSummary(true);
+          if (didIWin === true) {
+            playDeluxeSound('win', soundEnabledRef.current);
+            triggerHaptic(30);
+          } else if (didIWin === false) {
+            playDeluxeSound('lose', soundEnabledRef.current);
+          }
+        },
+        420,
+      );
+    }
+  }, [match, botReplay, isBotTransitioning, timers]);
+
+  // Step-by-step choreography for bot steps; sound and speed toggles must not restart a step.
   const [botStepLandedIdx, setBotStepLandedIdx] = useState(-1);
   useEffect(() => {
     if (!botReplay) {
       setBotStepLandedIdx(-1);
+      if (!botReplayActiveRef.current && suppressBotDeckEffectsRef.current) {
+        suppressBotDeckEffectsRef.current = false;
+        const finalMatch = matchRef.current;
+        if (finalMatch) {
+          prevDeckRef.current = {
+            matchId: finalMatch.id,
+            deckCount: finalMatch.deckCount,
+            moveCount: finalMatch.moveCount,
+          };
+        }
+      }
       return;
     }
+
     const stepIdx = botReplay.currentIndex;
     const step = botReplay.steps[stepIdx];
     if (!step) {
@@ -824,23 +961,22 @@ export function UnoDeluxeGame() {
       const callout = getSpecialCallout(step.card, step.activeColorAfter);
       if (callout) triggerCallout(callout.label, callout.tone);
 
-      if (step.card?.value === 'reverse') setOrbitClockwise((c) => !c);
+      if (step.card?.value === 'reverse') setOrbitClockwise((clockwise) => !clockwise);
       if (step.card && (step.card.value === 'draw2' || step.card.value === 'wild4')) {
         fxRef.current?.emit('shockwave', colorHex, origin);
-        playDeluxeSound('penalty', soundEnabled);
+        playDeluxeSound('penalty', soundEnabledRef.current);
         triggerShake();
       } else if (step.card && step.card.color === 'wild') {
         fxRef.current?.emit('wild', colorHex, origin);
-        playDeluxeSound('wild', soundEnabled);
+        playDeluxeSound('wild', soundEnabledRef.current);
       } else if (step.card && (step.card.value === 'skip' || step.card.value === 'reverse')) {
         fxRef.current?.emit('play', colorHex, origin);
-        playDeluxeSound('action', soundEnabled);
+        playDeluxeSound('action', soundEnabledRef.current);
       } else {
         fxRef.current?.emit('play', colorHex, origin);
-        playDeluxeSound('play', soundEnabled);
+        playDeluxeSound('play', soundEnabledRef.current);
       }
 
-      // In classic rules, +2 / +4 immediately forces human to draw cards from deck
       if (step.humanPenaltyCount && step.humanPenaltyCount > 0) {
         launchDrawCascade('player', step.humanPenaltyCount);
       }
@@ -856,33 +992,33 @@ export function UnoDeluxeGame() {
         : [];
 
     if (step.type === 'play' && botPlayedCards.length > 0) {
-      const oppRect = opponentFanRef.current?.getBoundingClientRect();
+      const opponentRect = opponentFanRef.current?.getBoundingClientRect();
       const discardRect = discardSlotRef.current?.getBoundingClientRect();
-      if (oppRect && discardRect) {
+      if (opponentRect && discardRect) {
         fliedTopCardIdsRef.current.add(step.topCardAfter.id);
-        const flightItems: FlightItem[] = botPlayedCards.map((c, i) => {
-          const isLast = i === botPlayedCards.length - 1;
-          const spreadX = (i - (botPlayedCards.length - 1) / 2) * 16;
+        const flightItems: FlightItem[] = botPlayedCards.map((card, index) => {
+          const isLast = index === botPlayedCards.length - 1;
+          const spreadX = (index - (botPlayedCards.length - 1) / 2) * 16;
           return {
-            id: `bot-play-${stepIdx}-${c.id}-${Date.now()}-${i}`,
+            id: `bot-play-${stepIdx}-${card.id}-${Date.now()}-${index}`,
             kind: 'card',
-            card: isLast ? step.topCardAfter : c,
-            activeWildColor: c.color === 'wild' ? step.activeColorAfter : undefined,
+            card: isLast ? step.topCardAfter : card,
+            activeWildColor: card.color === 'wild' ? step.activeColorAfter : undefined,
             from: {
-              cx: oppRect.left + oppRect.width / 2 + spreadX,
-              cy: oppRect.top + oppRect.height * 0.55,
+              cx: opponentRect.left + opponentRect.width / 2 + spreadX,
+              cy: opponentRect.top + opponentRect.height * 0.55,
               width: 58,
               height: 86,
-              rotate: (i - (botPlayedCards.length - 1) / 2) * 7 + (Math.random() - 0.5) * 8,
+              rotate: (index - (botPlayedCards.length - 1) / 2) * 7 + (Math.random() - 0.5) * 8,
             },
-            to: rectToFlightBox(discardRect, isLast ? 0 : (i - 0.5) * 5),
-            durationMs: 300,
-            delayMs: i * 75,
+            to: rectToFlightBox(discardRect, isLast ? 0 : (index - 0.5) * 5),
+            durationMs: botSpeedRef.current === 2 ? 170 : 300,
+            delayMs: index * (botSpeedRef.current === 2 ? 40 : 75),
             arcY: 18,
             onLand: isLast
               ? fireImpact
               : () => {
-                  playDeluxeSound('play', soundEnabled);
+                  playDeluxeSound('play', soundEnabledRef.current);
                 },
           };
         });
@@ -894,7 +1030,7 @@ export function UnoDeluxeGame() {
       setBotStepLandedIdx(stepIdx);
       fxRef.current?.emit('uno', '#f59e0b', getDiscardOrigin());
       triggerCallout('УНО!', 'amber');
-      playDeluxeSound('uno', soundEnabled);
+      playDeluxeSound('uno', soundEnabledRef.current);
     } else if (step.type === 'catch') {
       setBotStepLandedIdx(stepIdx);
       fxRef.current?.emit('shockwave', '#ef4444', getDiscardOrigin());
@@ -902,42 +1038,44 @@ export function UnoDeluxeGame() {
       triggerShake();
       triggerHaptic(26);
       launchDrawCascade('player', step.count ?? 2);
-      playDeluxeSound('penalty', soundEnabled);
+      playDeluxeSound('penalty', soundEnabledRef.current);
     } else if (step.type === 'penalty') {
       setBotStepLandedIdx(stepIdx);
       const taken = step.count ?? 2;
       triggerCallout(`Бот взял +${taken}`, 'amber');
       launchDrawCascade('opponent', taken);
-      playDeluxeSound('draw', soundEnabled);
+      playDeluxeSound('draw', soundEnabledRef.current);
     } else if (step.type === 'draw') {
       setBotStepLandedIdx(stepIdx);
-      const prevStep = stepIdx > 0 ? botReplay.steps[stepIdx - 1] : null;
-      const drawDelta = prevStep
-        ? Math.max(1, step.opponentCardCountAfter - prevStep.opponentCardCountAfter)
+      const previousStep = stepIdx > 0 ? botReplay.steps[stepIdx - 1] : null;
+      const drawDelta = previousStep
+        ? Math.max(1, step.opponentCardCountAfter - previousStep.opponentCardCountAfter)
         : 1;
       launchDrawCascade('opponent', drawDelta);
-      playDeluxeSound('draw', soundEnabled);
+      playDeluxeSound('draw', soundEnabledRef.current);
     } else {
       setBotStepLandedIdx(stepIdx);
     }
 
     const comboExtraMs = botPlayedCards.length > 1 ? (botPlayedCards.length - 1) * 90 : 0;
-    const delay =
+    const baseDelay =
       step.type === 'uno' || step.type === 'catch' || step.type === 'penalty'
         ? 920
         : 800 + comboExtraMs;
-    const timer = window.setTimeout(() => {
-      setBotReplay((curr) => {
-        if (!curr) return null;
-        if (curr.currentIndex + 1 >= curr.steps.length) return null;
-        return { ...curr, currentIndex: curr.currentIndex + 1 };
-      });
-    }, delay);
+    const timer = window.setTimeout(
+      () => {
+        setBotReplay((current) => {
+          if (!current) return null;
+          if (current.currentIndex + 1 >= current.steps.length) return null;
+          return { ...current, currentIndex: current.currentIndex + 1 };
+        });
+      },
+      scaleBotDelay(baseDelay, botSpeedRef.current),
+    );
 
     return () => window.clearTimeout(timer);
   }, [
     botReplay,
-    soundEnabled,
     enqueueFlights,
     getDiscardOrigin,
     launchDrawCascade,
@@ -973,9 +1111,10 @@ export function UnoDeluxeGame() {
   const executePlay = useCallback(
     async (cardIds: string[], chosenColor?: UnoColor, swipeOriginRect?: DOMRect) => {
       if (!match || !matchId || cardIds.length === 0) return;
+      const actionMatchId = matchId;
       const cardsToPlay = cardIds
-        .map((id) => match.myHand.find((c) => c.id === id))
-        .filter((c): c is UnoCard => Boolean(c));
+        .map((id) => match.myHand.find((card) => card.id === id))
+        .filter((card): card is UnoCard => Boolean(card));
       if (cardsToPlay.length !== cardIds.length) return;
 
       const tailCard = cardsToPlay[cardsToPlay.length - 1]!;
@@ -983,17 +1122,17 @@ export function UnoDeluxeGame() {
         tailCard.color === 'wild' ? (chosenColor ?? 'red') : tailCard.color;
       const colorHex = DELUXE_COLORS[resolvedColor].top;
       const prevTop = match.topCard;
-      const handAfterMyPlay = match.myHand.filter((c) => !cardIds.includes(c.id));
+      const handAfterMyPlay = match.myHand.filter((card) => !cardIds.includes(card.id));
       const willRemainOne = handAfterMyPlay.length === 1;
       const shouldCallUno = willRemainOne && preArmedUno;
 
-      // Capture exact viewport rects of every played card BEFORE removing them from hand
+      // Capture exact viewport rects before the played cards leave the hand.
       const discardRect = discardSlotRef.current?.getBoundingClientRect() ?? null;
       const toBox = discardRect ? rectToFlightBox(discardRect, 0) : null;
-      const cardFromBoxes = cardsToPlay.map((card, idx) => {
-        const isSingleOrTail = idx === cardsToPlay.length - 1;
+      const cardFromBoxes = cardsToPlay.map((card, index) => {
+        const isTail = index === cardsToPlay.length - 1;
         const rect =
-          isSingleOrTail && swipeOriginRect
+          isTail && swipeOriginRect
             ? swipeOriginRect
             : (cardButtonRefs.current.get(card.id)?.getBoundingClientRect() ?? null);
         return rect ? rectToFlightBox(rect, 0) : null;
@@ -1001,43 +1140,47 @@ export function UnoDeluxeGame() {
 
       setActionError(null);
       setWildPickerCardIds(null);
-      setSelectedCardIds([]);
-      setPreArmedUno(false);
       setFlyOrigin('player');
 
       const hasFlipFlight = Boolean(toBox && cardFromBoxes.some(Boolean));
+      const playerFlightMinimumDelay = hasFlipFlight ? 265 + (cardsToPlay.length - 1) * 75 + 50 : 0;
       let flightDone = !hasFlipFlight;
-      let serverDone = false;
+      let serverAccepted = false;
+      let landingEffectsFired = false;
+      let playerFlightIds: string[] = [];
+      const isCurrentAction = () => activeMatchIdRef.current === actionMatchId;
 
       const fireLandingEffects = () => {
+        if (!serverAccepted || !isCurrentAction() || landingEffectsFired) return;
+        landingEffectsFired = true;
         const origin = getDiscardOrigin();
         const callout = getSpecialCallout(tailCard, resolvedColor);
         if (shouldCallUno) {
           fxRef.current?.emit('uno', '#f59e0b', origin);
           triggerCallout('УНО!', 'amber');
-          playDeluxeSound('uno', soundEnabled);
+          playDeluxeSound('uno', soundEnabledRef.current);
           triggerHaptic(22);
         } else if (callout) {
           triggerCallout(callout.label, callout.tone);
         }
-        if (tailCard.value === 'reverse') setOrbitClockwise((c) => !c);
+        if (tailCard.value === 'reverse') setOrbitClockwise((clockwise) => !clockwise);
 
         if (tailCard.value === 'draw2' || tailCard.value === 'wild4') {
           fxRef.current?.emit('shockwave', colorHex, origin);
-          if (!shouldCallUno) playDeluxeSound('penalty', soundEnabled);
+          if (!shouldCallUno) playDeluxeSound('penalty', soundEnabledRef.current);
           triggerShake();
           triggerHaptic(22);
         } else if (tailCard.color === 'wild') {
           fxRef.current?.emit('wild', colorHex, origin);
-          if (!shouldCallUno) playDeluxeSound('wild', soundEnabled);
+          if (!shouldCallUno) playDeluxeSound('wild', soundEnabledRef.current);
           triggerHaptic(14);
         } else if (tailCard.value === 'skip' || tailCard.value === 'reverse') {
           fxRef.current?.emit('play', colorHex, origin);
-          if (!shouldCallUno) playDeluxeSound('action', soundEnabled);
+          if (!shouldCallUno) playDeluxeSound('action', soundEnabledRef.current);
           triggerHaptic(14);
         } else if (!shouldCallUno) {
           fxRef.current?.emit('play', colorHex, origin);
-          playDeluxeSound('play', soundEnabled);
+          playDeluxeSound('play', soundEnabledRef.current);
           triggerHaptic(10);
         }
       };
@@ -1053,86 +1196,99 @@ export function UnoDeluxeGame() {
       if (hasFlipFlight && toBox) {
         fliedTopCardIdsRef.current.add(tailCard.id);
         const flightItems: FlightItem[] = [];
-        cardsToPlay.forEach((card, idx) => {
-          const fromBox = cardFromBoxes[idx] ?? {
+        cardsToPlay.forEach((card, index) => {
+          const fromBox = cardFromBoxes[index] ?? {
             cx: window.innerWidth / 2,
             cy: window.innerHeight - 100,
             width: 78,
             height: 115,
             rotate: 0,
           };
-          const isLast = idx === cardsToPlay.length - 1;
+          const isLast = index === cardsToPlay.length - 1;
           flightItems.push({
-            id: `player-play-${card.id}-${Date.now()}-${idx}`,
+            id: `player-play-${card.id}-${Date.now()}-${index}`,
             kind: 'card',
             card,
             activeWildColor: resolvedColor,
             from: fromBox,
             to: {
               ...toBox,
-              rotate: isLast ? 0 : idx % 2 === 0 ? -6 : 6,
+              rotate: isLast ? 0 : index % 2 === 0 ? -6 : 6,
             },
             durationMs: 265,
-            delayMs: idx * 75,
+            delayMs: index * 75,
             arcY: -30,
             onLand: isLast
               ? () => {
                   flightDone = true;
                   fireLandingEffects();
-                  if (serverDone) {
+                  if (!isCurrentAction()) return;
+                  if (serverAccepted) {
                     setOptimisticFlight(null);
                   } else {
-                    setOptimisticFlight((curr) =>
-                      curr && curr.card.id === tailCard.id ? { ...curr, landed: true } : curr,
+                    setOptimisticFlight((current) =>
+                      current && current.card.id === tailCard.id
+                        ? { ...current, landed: true }
+                        : current,
                     );
                   }
                 }
               : () => {
-                  playDeluxeSound('play', soundEnabled);
+                  if (serverAccepted && isCurrentAction()) {
+                    playDeluxeSound('play', soundEnabledRef.current);
+                  }
                 },
           });
         });
+        playerFlightIds = flightItems.map((flight) => flight.id);
         enqueueFlights(flightItems);
-      } else {
-        fireLandingEffects();
       }
 
       try {
-        const res = await playMut.mutateAsync({
-          matchId,
+        const result = await playMut.mutateAsync({
+          matchId: actionMatchId,
           cardIds,
           chosenColor,
           callUno: shouldCallUno,
         });
-        serverDone = true;
+        if (!isCurrentAction()) return;
+
+        serverAccepted = true;
+        setSelectedCardIds([]);
+        setPreArmedUno(false);
         if (flightDone) {
           setOptimisticFlight(null);
+          fireLandingEffects();
         }
-        lastSeenMoveRef.current = { matchId: res.match.id, moveCount: res.match.moveCount };
 
         if (shouldCallUno) {
           setTableNotice('Вы крикнули «УНО!» — осталась 1 карта');
-        } else if (willRemainOne && res.match.canDeclareUno) {
+        } else if (willRemainOne && result.match.canDeclareUno) {
           setTableNotice('Осталась 1 карта — жмите «УНО!»');
         } else if (cardsToPlay.length > 1) {
           setTableNotice(`Комбо: ${formatUnoComboLabel(cardsToPlay, chosenColor)}`);
         }
 
-        if (res.botSteps.length > 0) {
-          // Give player's card a brief beat to settle on the discard pile before bot responds
+        if (result.botSteps.length > 0 && result.botReplayStart) {
           scheduleBotReplay(
             {
-              steps: res.botSteps,
+              steps: result.botSteps,
               currentIndex: 0,
-              previousTopCard: prevTop,
-              handBeforeBot: handAfterMyPlay,
+              stateBeforeBot: result.botReplayStart,
             },
             380,
+            playerFlightMinimumDelay,
+            result.match,
           );
         }
       } catch (err) {
-        serverDone = true;
+        if (!isCurrentAction()) return;
         setOptimisticFlight(null);
+        if (playerFlightIds.length > 0) {
+          const cancelledFlightIds = new Set(playerFlightIds);
+          setFlights((current) => current.filter((flight) => !cancelledFlightIds.has(flight.id)));
+        }
+        fliedTopCardIdsRef.current.delete(tailCard.id);
         setActionError(err instanceof Error ? err.message : 'Не удалось сделать ход');
         triggerHaptic(30);
       }
@@ -1145,7 +1301,6 @@ export function UnoDeluxeGame() {
       enqueueFlights,
       getDiscardOrigin,
       scheduleBotReplay,
-      soundEnabled,
       triggerCallout,
       triggerShake,
     ],
@@ -1255,17 +1410,30 @@ export function UnoDeluxeGame() {
       }
     }
 
-    // Otherwise start fresh selection if playable
+    // Otherwise start fresh selection if playable (or auto-pair with a matching playable starter)
     if (playableSet.has(card.id)) {
       setSelectedCardIds([card.id]);
       playDeluxeSound('select', soundEnabled);
       triggerHaptic(8);
     } else {
-      triggerHaptic(4);
+      const smartPair = resolveSmartComboStart(card, displayedHand, {
+        topCard: match.topCard,
+        activeColor: match.activeColor,
+        pendingDraw: match.pendingDraw,
+        pendingDrawType: match.pendingDrawType,
+        rules: match.rules,
+      });
+      if (smartPair) {
+        setSelectedCardIds(smartPair);
+        playDeluxeSound('select', soundEnabled);
+        triggerHaptic(8);
+      } else {
+        triggerHaptic(4);
+      }
     }
   };
 
-  // Zero-rerender 1:1 swipe up directly via rAF + pointer capture, with flick velocity & spring snap-back
+  // Swipe the inner card layer so React keeps ownership of the fan transform and z-index.
   const releaseDragStyles = (drag: ActiveDragState, springBack: boolean) => {
     if (drag.rafId !== null) {
       window.cancelAnimationFrame(drag.rafId);
@@ -1276,24 +1444,30 @@ export function UnoDeluxeGame() {
         drag.el.releasePointerCapture(drag.pointerId);
       }
     } catch {
-      // ignore if pointer already ended
+      // The browser may already have released this pointer.
     }
+
     if (springBack && drag.engaged) {
-      drag.el.style.transition =
+      drag.dragLayer.style.transition =
         'transform 260ms cubic-bezier(0.22, 1, 0.36, 1), filter 180ms ease-out';
-      drag.el.style.transform = drag.baseTransform;
-      drag.el.style.filter = '';
-      const elRef = drag.el;
-      const baseZ = drag.baseZIndex;
-      window.setTimeout(() => {
-        elRef.style.transition = '';
-        elRef.style.zIndex = baseZ;
-      }, 270);
+      drag.dragLayer.style.setProperty('--uno-drag-x', '0px');
+      drag.dragLayer.style.setProperty('--uno-drag-y', '0px');
+      drag.dragLayer.style.setProperty('--uno-drag-rotate', '0deg');
+      drag.dragLayer.style.setProperty('--uno-drag-scale', '1');
+      drag.dragLayer.style.filter = '';
+      suppressNextClickRef.current = true;
+      timers.setNamedTimeout(
+        'dragSpring',
+        () => {
+          clearUnoDragStyles(drag);
+          suppressNextClickRef.current = false;
+          setDraggingCardId(null);
+        },
+        270,
+      );
     } else {
-      drag.el.style.transition = '';
-      drag.el.style.transform = drag.baseTransform;
-      drag.el.style.filter = '';
-      drag.el.style.zIndex = drag.baseZIndex;
+      clearUnoDragStyles(drag);
+      setDraggingCardId(null);
     }
   };
 
@@ -1304,7 +1478,9 @@ export function UnoDeluxeGame() {
       match.status !== 'playing' ||
       botReplay ||
       isBotTransitioning ||
-      playMut.isPending
+      playMut.isPending ||
+      (e.pointerType === 'mouse' && e.button !== 0) ||
+      (dragRef.current !== null && dragRef.current.pointerId !== e.pointerId)
     ) {
       return;
     }
@@ -1314,18 +1490,19 @@ export function UnoDeluxeGame() {
     if (!playable) return;
 
     const el = e.currentTarget;
+    const dragLayer = cardDragLayerRefs.current.get(card.id);
+    if (!dragLayer) return;
     const now = performance.now();
     dragRef.current = {
       card,
       el,
+      dragLayer,
       pointerId: e.pointerId,
       startX: e.clientX,
       startY: e.clientY,
       lastY: e.clientY,
       lastTime: now,
       vy: 0,
-      baseTransform: el.style.transform,
-      baseZIndex: el.style.zIndex,
       engaged: false,
       swiped: false,
       rafId: null,
@@ -1336,7 +1513,7 @@ export function UnoDeluxeGame() {
 
   const handleCardPointerMove = (card: UnoCard, e: React.PointerEvent<HTMLButtonElement>) => {
     const drag = dragRef.current;
-    if (!drag || drag.card.id !== card.id || drag.swiped) return;
+    if (!drag || drag.pointerId !== e.pointerId || drag.card.id !== card.id || drag.swiped) return;
 
     const now = performance.now();
     const dtMs = Math.max(1, now - drag.lastTime);
@@ -1346,14 +1523,15 @@ export function UnoDeluxeGame() {
     drag.dx = e.clientX - drag.startX;
     drag.dy = e.clientY - drag.startY;
 
-    // Only engage upward drag if clearly vertical upward (don't fight horizontal hand scroll)
+    // Only engage upward drag if clearly vertical; do not steal horizontal hand scrolling.
     if (!drag.engaged) {
       if (drag.dy < -10 && Math.abs(drag.dy) > Math.abs(drag.dx) * 1.15) {
         drag.engaged = true;
+        setDraggingCardId(card.id);
         try {
           drag.el.setPointerCapture(drag.pointerId);
         } catch {
-          // ignore
+          // Pointer capture is best-effort on iOS Safari.
         }
       } else {
         return;
@@ -1363,12 +1541,16 @@ export function UnoDeluxeGame() {
     if (drag.dy <= -56) {
       drag.swiped = true;
       suppressNextClickRef.current = true;
-      window.setTimeout(() => {
-        suppressNextClickRef.current = false;
-      }, 140);
       const launchRect = drag.el.getBoundingClientRect();
       releaseDragStyles(drag, false);
       dragRef.current = null;
+      timers.setNamedTimeout(
+        'dragSpring',
+        () => {
+          suppressNextClickRef.current = false;
+        },
+        180,
+      );
       const idsToPlay = selectedCardIds.includes(card.id) ? selectedCardIds : [card.id];
       triggerPlaySelection(idsToPlay, launchRect);
       return;
@@ -1377,49 +1559,56 @@ export function UnoDeluxeGame() {
     if (drag.rafId === null) {
       drag.rafId = window.requestAnimationFrame(() => {
         drag.rafId = null;
-        if (!dragRef.current || dragRef.current !== drag || drag.swiped) return;
+        if (dragRef.current !== drag || drag.swiped) return;
         const clampedDy = Math.max(-105, Math.min(18, drag.dy));
         const clampedDx = Math.max(-55, Math.min(55, drag.dx));
         const tilt = Math.max(-13, Math.min(13, clampedDx * 0.16));
         const ready = clampedDy <= -40 || (clampedDy <= -24 && drag.vy < -0.55);
-        drag.el.style.transition = 'none';
-        drag.el.style.zIndex = '60';
-        drag.el.style.transform = `translate3d(${clampedDx * 0.38}px, ${clampedDy - 22}px, 0) rotate(${tilt}deg) scale(${ready ? 1.12 : 1.08})`;
-        drag.el.style.filter = ready ? 'drop-shadow(0 0 18px rgba(255,255,255,0.72))' : '';
+        drag.dragLayer.style.transition = 'none';
+        drag.dragLayer.style.setProperty('--uno-drag-x', `${clampedDx * 0.38}px`);
+        drag.dragLayer.style.setProperty('--uno-drag-y', `${clampedDy - 22}px`);
+        drag.dragLayer.style.setProperty('--uno-drag-rotate', `${tilt}deg`);
+        drag.dragLayer.style.setProperty('--uno-drag-scale', ready ? '1.12' : '1.08');
+        drag.dragLayer.style.filter = ready ? 'drop-shadow(0 0 18px rgba(255,255,255,0.72))' : '';
       });
     }
   };
 
-  const handleCardPointerEnd = () => {
+  const handleCardPointerEnd = (e: React.PointerEvent<HTMLButtonElement>, allowSwipe = true) => {
     const drag = dragRef.current;
-    if (!drag) return;
+    if (!drag || drag.pointerId !== e.pointerId) return;
     dragRef.current = null;
 
-    if (drag.swiped) return;
+    if (!allowSwipe || drag.swiped) {
+      releaseDragStyles(drag, false);
+      return;
+    }
 
     const isFlickOrThreshold =
       drag.engaged && (drag.dy <= -40 || (drag.dy <= -22 && drag.vy < -0.55));
     if (isFlickOrThreshold) {
       drag.swiped = true;
       suppressNextClickRef.current = true;
-      window.setTimeout(() => {
-        suppressNextClickRef.current = false;
-      }, 140);
       const launchRect = drag.el.getBoundingClientRect();
       const cardId = drag.card.id;
       releaseDragStyles(drag, false);
+      timers.setNamedTimeout(
+        'dragSpring',
+        () => {
+          suppressNextClickRef.current = false;
+        },
+        180,
+      );
       const idsToPlay = selectedCardIds.includes(cardId) ? selectedCardIds : [cardId];
       triggerPlaySelection(idsToPlay, launchRect);
       return;
     }
 
     if (drag.engaged) {
-      suppressNextClickRef.current = true;
-      window.setTimeout(() => {
-        suppressNextClickRef.current = false;
-      }, 120);
+      releaseDragStyles(drag, true);
+    } else {
+      releaseDragStyles(drag, false);
     }
-    releaseDragStyles(drag, true);
   };
 
   const handleDraw = async () => {
@@ -1437,57 +1626,58 @@ export function UnoDeluxeGame() {
       return;
     }
 
-    const drawCount = match.pendingDraw > 0 ? Math.min(4, match.pendingDraw) : 1;
+    const actionMatchId = matchId;
+    const handCountBeforeDraw = match.myHand.length;
     setActionError(null);
-    setSelectedCardIds([]);
     setDrawnOverlayReady(false);
     triggerHaptic(12);
-    launchDrawCascade('player', drawCount);
-    playDeluxeSound('draw', soundEnabled);
-
-    const prevTop = match.topCard;
-    const prevIds = new Set(match.myHand.map((c) => c.id));
 
     try {
-      const res = await drawMut.mutateAsync(matchId);
-      lastSeenMoveRef.current = { matchId: res.match.id, moveCount: res.match.moveCount };
+      const result = await drawMut.mutateAsync(actionMatchId);
+      if (activeMatchIdRef.current !== actionMatchId) return;
+      setSelectedCardIds([]);
 
-      if (res.drawnCard && res.canPlayDrawn) {
-        setTableNotice(`Вытянута ${formatUnoCardLabel(res.drawnCard)} — можно сыграть!`);
-        if (drawnOverlayTimerRef.current !== null) {
-          window.clearTimeout(drawnOverlayTimerRef.current);
-        }
-        drawnOverlayTimerRef.current = window.setTimeout(() => {
-          setDrawnOverlayReady(true);
-          drawnOverlayTimerRef.current = null;
-        }, 210);
+      const handAfterPlayerDraw = result.botReplayStart?.myHand ?? result.match.myHand;
+      const actualDrawCount = Math.max(0, handAfterPlayerDraw.length - handCountBeforeDraw);
+      if (actualDrawCount > 0) {
+        launchDrawCascade('player', actualDrawCount);
+        playDeluxeSound('draw', soundEnabledRef.current);
+      }
+
+      if (result.drawnCard && result.canPlayDrawn) {
+        setTableNotice(`Вытянута ${formatUnoCardLabel(result.drawnCard)} — можно сыграть!`);
+        timers.setNamedTimeout('drawnOverlay', () => setDrawnOverlayReady(true), 210);
       } else {
         setDrawnOverlayReady(true);
-        if (res.drawnCard) {
-          highlightDrawnHandCard(res.drawnCard.id);
-          setTableNotice(`Вытянута ${formatUnoCardLabel(res.drawnCard)} — не подходит`);
+        if (result.drawnCard) {
+          highlightDrawnHandCard(result.drawnCard.id);
+          setTableNotice(`Вытянута ${formatUnoCardLabel(result.drawnCard)} — не подходит`);
         } else {
-          setTableNotice('Штрафные карты добраны из колоды');
+          setTableNotice(
+            actualDrawCount > 0 ? 'Штрафные карты добраны из колоды' : 'Колода пуста — ход передан',
+          );
         }
       }
 
-      if (res.botSteps.length > 0) {
-        const handRightAfterDraw = res.drawnCard
-          ? res.match.myHand.filter((c) => prevIds.has(c.id) || c.id === res.drawnCard?.id)
-          : res.match.myHand;
+      if (result.botSteps.length > 0 && result.botReplayStart) {
+        const drawFlightMinimumDelay =
+          actualDrawCount > 0 ? 310 + (actualDrawCount - 1) * 65 + 40 : 0;
         scheduleBotReplay(
           {
-            steps: res.botSteps,
+            steps: result.botSteps,
             currentIndex: 0,
-            previousTopCard: prevTop,
-            handBeforeBot: handRightAfterDraw,
+            stateBeforeBot: result.botReplayStart,
           },
           360,
+          drawFlightMinimumDelay,
+          result.match,
         );
       }
     } catch (err) {
+      if (activeMatchIdRef.current !== actionMatchId) return;
       setDrawnOverlayReady(true);
       setActionError(err instanceof Error ? err.message : 'Не удалось добрать карту');
+      triggerHaptic(30);
     }
   };
 
@@ -1502,108 +1692,138 @@ export function UnoDeluxeGame() {
     ) {
       return;
     }
+    const actionMatchId = matchId;
+    const keptDrawnId = match.drawnCardId;
     setActionError(null);
     triggerHaptic(8);
-    const prevTop = match.topCard;
-    const handNow = match.myHand;
-    const keptDrawnId = match.drawnCardId;
 
     try {
-      const res = await passMut.mutateAsync(matchId);
-      lastSeenMoveRef.current = { matchId: res.match.id, moveCount: res.match.moveCount };
+      const result = await passMut.mutateAsync(actionMatchId);
+      if (activeMatchIdRef.current !== actionMatchId) return;
+      setSelectedCardIds([]);
+      setPreArmedUno(false);
       highlightDrawnHandCard(keptDrawnId);
-      if (res.botSteps.length > 0) {
+      if (result.botSteps.length > 0 && result.botReplayStart) {
         scheduleBotReplay(
           {
-            steps: res.botSteps,
+            steps: result.botSteps,
             currentIndex: 0,
-            previousTopCard: prevTop,
-            handBeforeBot: handNow,
+            stateBeforeBot: result.botReplayStart,
           },
           320,
+          0,
+          result.match,
         );
       }
     } catch (err) {
+      if (activeMatchIdRef.current !== actionMatchId) return;
       setActionError(err instanceof Error ? err.message : 'Не удалось пропустить ход');
     }
   };
 
   const handleUnoAction = async (action: 'declare' | 'catch') => {
     if (!matchId || unoMut.isPending) return;
+    const actionMatchId = matchId;
     setActionError(null);
     triggerHaptic(22);
-    fxRef.current?.emit('uno', '#f59e0b', getDiscardOrigin());
-    triggerCallout(action === 'declare' ? 'УНО!' : 'Пойман +2!', 'amber');
-    playDeluxeSound('uno', soundEnabled);
     try {
-      await unoMut.mutateAsync({ matchId, action });
-      setTableNotice(action === 'declare' ? 'Вы крикнули «УНО!»' : 'Соперник пойман: +2 карты!');
+      await unoMut.mutateAsync({ matchId: actionMatchId, action });
+      if (activeMatchIdRef.current !== actionMatchId) return;
+      if (action === 'declare') {
+        fxRef.current?.emit('uno', '#f59e0b', getDiscardOrigin());
+        triggerCallout('УНО!', 'amber');
+        playDeluxeSound('uno', soundEnabledRef.current);
+        setTableNotice('Вы крикнули «УНО!»');
+      } else {
+        fxRef.current?.emit('shockwave', '#ef4444', getDiscardOrigin());
+        triggerCallout('Пойман +2!', 'red');
+        triggerShake();
+        playDeluxeSound('penalty', soundEnabledRef.current);
+        setTableNotice('Соперник пойман: +2 карты!');
+      }
     } catch (err) {
+      if (activeMatchIdRef.current !== actionMatchId) return;
       setActionError(err instanceof Error ? err.message : 'Не удалось выполнить действие');
     }
   };
 
   const handleSendPhrase = async (text: string) => {
-    if (!matchId || reactionMut.isPending) return;
-    setShowPhrases(false);
+    const trimmed = text.trim();
+    if (!matchId || !trimmed || reactionMut.isPending) return;
+    const actionMatchId = matchId;
+    setActionError(null);
     triggerHaptic(8);
     try {
-      await reactionMut.mutateAsync({ matchId, text });
-    } catch {
-      // ignore
-    }
-  };
-
-  const handleCreateMatch = async () => {
-    setLobbyError(null);
-    triggerHaptic(12);
-    try {
-      const res = await createMut.mutateAsync({
-        mode: selectedMode,
-        rules: selectedRules,
-        wager: selectedMode === 'pvp' && wager.trim() ? wager.trim() : undefined,
-      });
-      setWager('');
-      openMatch(res.match.id);
+      await reactionMut.mutateAsync({ matchId: actionMatchId, text: trimmed });
+      if (activeMatchIdRef.current !== actionMatchId) return;
+      setShowPhrases(false);
+      setCustomPhrase('');
     } catch (err) {
-      setLobbyError(err instanceof Error ? err.message : 'Не удалось создать партию');
+      if (activeMatchIdRef.current !== actionMatchId) return;
+      setActionError(err instanceof Error ? err.message : 'Не удалось отправить фразу');
     }
   };
 
   const handleRematch = async () => {
     if (!matchId || rematchMut.isPending) return;
+    const previousMatchId = matchId;
+    if (match?.rematchMatchId) {
+      openMatch(match.rematchMatchId);
+      return;
+    }
+    setSummaryError(null);
     triggerHaptic(14);
     try {
-      const res = await rematchMut.mutateAsync(matchId);
-      openMatch(res.match.id);
+      const result = await rematchMut.mutateAsync(previousMatchId);
+      if (activeMatchIdRef.current === previousMatchId) openMatch(result.match.id);
     } catch (err) {
-      setActionError(err instanceof Error ? err.message : 'Не удалось начать реванш');
+      if (activeMatchIdRef.current !== previousMatchId) return;
+      const message = err instanceof Error ? err.message : 'Не удалось начать реванш';
+      if (showSummary) setSummaryError(message);
+      else setActionError(message);
     }
   };
 
   const handleSurrender = async () => {
     if (!matchId || surrenderMut.isPending) return;
+    const actionMatchId = matchId;
     setShowMenu(false);
     triggerHaptic(18);
     try {
-      await surrenderMut.mutateAsync(matchId);
+      const result = await surrenderMut.mutateAsync(actionMatchId);
+      if (activeMatchIdRef.current !== actionMatchId) return;
+      if (result.match.status === 'abandoned') closeMatch();
     } catch (err) {
+      if (activeMatchIdRef.current !== actionMatchId) return;
       setActionError(err instanceof Error ? err.message : 'Не удалось завершить партию');
+    } finally {
+      if (activeMatchIdRef.current === actionMatchId) setSurrenderConfirmOpen(false);
+    }
+  };
+
+  const handleClaimWager = async () => {
+    if (!matchId || claimWagerMut.isPending) return;
+    const actionMatchId = matchId;
+    setSummaryError(null);
+    try {
+      await claimWagerMut.mutateAsync(actionMatchId);
+      if (activeMatchIdRef.current !== actionMatchId) return;
+    } catch (err) {
+      if (activeMatchIdRef.current !== actionMatchId) return;
+      setSummaryError(err instanceof Error ? err.message : 'Не удалось забрать желание');
     }
   };
 
   // Sorted player hand + combo-compatible card highlights + Wild color counts
   const displayedHand = useMemo(() => {
-    const rawHand =
-      botReplay?.handBeforeBot ??
-      (isBotTransitioning ? pendingBotHandRef.current : null) ??
-      match?.myHand ??
-      [];
+    const replayStart =
+      botReplay?.stateBeforeBot ?? (isBotTransitioning ? pendingBotReplayStartRef.current : null);
+    const rawHand = replayStart?.myHand ?? match?.myHand ?? [];
     const filtered = optimisticFlight
-      ? rawHand.filter((c) => !optimisticFlight.cardIds.includes(c.id))
+      ? rawHand.filter((card) => !optimisticFlight.cardIds.includes(card.id))
       : rawHand;
     return sortHandByMode(filtered, sortMode);
-  }, [botReplay?.handBeforeBot, isBotTransitioning, match?.myHand, optimisticFlight, sortMode]);
+  }, [botReplay?.stateBeforeBot, isBotTransitioning, match?.myHand, optimisticFlight, sortMode]);
 
   const handColorCounts = useMemo<Record<UnoColor, number>>(() => {
     const counts: Record<UnoColor, number> = { red: 0, blue: 0, green: 0, yellow: 0 };
@@ -1656,7 +1876,11 @@ export function UnoDeluxeGame() {
       snapshot.set(id, el.getBoundingClientRect().left);
     }
     prevSortLeftsRef.current = snapshot;
-    setSortMode((m) => (m === 'color' ? 'value' : 'color'));
+    setSortMode((m) => {
+      const next: HandSortMode = m === 'color' ? 'value' : 'color';
+      saveHandSortMode(next);
+      return next;
+    });
   };
 
   const comboCompatibleIds = useMemo(() => {
@@ -1691,51 +1915,39 @@ export function UnoDeluxeGame() {
   // =========================================================================
   if (matchId) {
     const theme = TABLE_THEMES[tableTheme];
-    const activeReplayStep = botReplay ? (botReplay.steps[botReplay.currentIndex] ?? null) : null;
-    const isBotStepInFlight = Boolean(
-      botReplay && activeReplayStep?.type === 'play' && botStepLandedIdx < botReplay.currentIndex,
-    );
-
-    const botDisplayedTopCard: UnoCard | null = botReplay
-      ? isBotStepInFlight
-        ? botReplay.currentIndex > 0
-          ? botReplay.steps[botReplay.currentIndex - 1]!.topCardAfter
-          : (botReplay.previousTopCard ?? match?.topCard ?? null)
-        : (activeReplayStep?.topCardAfter ?? match?.topCard ?? null)
+    const replayDisplayState = botReplay
+      ? getBotReplayDisplayState(
+          botReplay.stateBeforeBot,
+          botReplay.steps,
+          botReplay.currentIndex,
+          botStepLandedIdx >= botReplay.currentIndex,
+        )
       : null;
+    const transitionDisplayState = isBotTransitioning ? pendingBotReplayStartRef.current : null;
+    const botDisplayState = replayDisplayState ?? transitionDisplayState;
 
     const displayedTopCard: UnoCard | null = optimisticFlight
       ? optimisticFlight.landed
         ? optimisticFlight.card
         : (optimisticFlight.previousTopCard ?? match?.topCard ?? null)
-      : (botDisplayedTopCard ?? match?.topCard ?? null);
+      : (botDisplayState?.topCard ?? match?.topCard ?? null);
 
     const displayedActiveColor: UnoColor = optimisticFlight
       ? optimisticFlight.landed
         ? optimisticFlight.color
-        : (match?.activeColor ?? optimisticFlight.color)
-      : botReplay && isBotStepInFlight
-        ? botReplay.currentIndex > 0
-          ? botReplay.steps[botReplay.currentIndex - 1]!.activeColorAfter
-          : (match?.activeColor ?? 'red')
-        : (activeReplayStep?.activeColorAfter ?? match?.activeColor ?? 'red');
+        : (botDisplayState?.activeColor ?? match?.activeColor ?? optimisticFlight.color)
+      : (botDisplayState?.activeColor ?? match?.activeColor ?? 'red');
 
-    const displayedOppCount =
-      activeReplayStep?.opponentCardCountAfter ?? match?.opponentCardCount ?? 0;
-    const displayedPendingDraw = activeReplayStep?.pendingDrawAfter ?? match?.pendingDraw ?? 0;
-    const displayedOpponentUno = activeReplayStep
-      ? activeReplayStep.opponentUnoAfter
-      : Boolean(match?.opponentUnoDeclared);
-
-    const displayedPrevCards: UnoCard[] = botReplay
-      ? botReplay.currentIndex > 0
-        ? [botReplay.steps[botReplay.currentIndex - 1]!.topCardAfter]
-        : botReplay.previousTopCard
-          ? [botReplay.previousTopCard]
-          : []
-      : optimisticFlight && optimisticFlight.landed && optimisticFlight.previousTopCard
+    const displayedOppCount = botDisplayState?.opponentCardCount ?? match?.opponentCardCount ?? 0;
+    const displayedPendingDraw = botDisplayState?.pendingDraw ?? match?.pendingDraw ?? 0;
+    const displayedOpponentUno =
+      botDisplayState?.opponentUnoDeclared ?? Boolean(match?.opponentUnoDeclared);
+    const displayedDeckCount = botDisplayState?.deckCount ?? match?.deckCount ?? 0;
+    const displayedPrevCards: UnoCard[] = optimisticFlight
+      ? optimisticFlight.landed && optimisticFlight.previousTopCard
         ? [...(match?.previousTopCards.slice(-3) ?? []), optimisticFlight.previousTopCard]
-        : (match?.previousTopCards ?? []);
+        : (match?.previousTopCards ?? [])
+      : (botDisplayState?.previousTopCards ?? match?.previousTopCards ?? []);
 
     const activePalette = DELUXE_COLORS[displayedActiveColor];
     const botBusy = Boolean(botReplay) || isBotTransitioning;
@@ -1763,6 +1975,54 @@ export function UnoDeluxeGame() {
     const isLargeHand = displayedHand.length > 8;
     const myName = meData?.user.name ?? 'Вы';
 
+    const selectedCards =
+      match && selectedCardIds.length > 0
+        ? selectedCardIds
+            .map((id) => match.myHand.find((c) => c.id === id))
+            .filter((c): c is UnoCard => Boolean(c))
+        : [];
+    const comboRemainingIds =
+      comboCompatibleIds.size > 0
+        ? displayedHand.filter((c) => comboCompatibleIds.has(c.id)).map((c) => c.id)
+        : [];
+    const firstSelectedCard = selectedCards[0] ?? null;
+    const lastSelectedCard = selectedCards[selectedCards.length - 1] ?? null;
+    const comboTargetColor: UnoColor | null =
+      lastSelectedCard && lastSelectedCard.color !== 'wild' ? lastSelectedCard.color : null;
+    const showComboBar = Boolean(
+      isPlayerTurn &&
+      !drawnCardObj &&
+      selectedCards.length > 0 &&
+      (comboRemainingIds.length > 0 || selectedCards.length > 1),
+    );
+    const totalComboCount = selectedCards.length + comboRemainingIds.length;
+    const comboContext =
+      match && selectedCards.length > 1
+        ? {
+            topCard: match.topCard,
+            activeColor: match.activeColor,
+            pendingDraw: match.pendingDraw,
+            pendingDrawType: match.pendingDrawType,
+            rules: match.rules,
+          }
+        : null;
+    const canCycleComboColor =
+      comboContext !== null && getComboColorVariants(selectedCards, comboContext).length >= 2;
+    const handleSelectAllCombo = () => {
+      if (comboRemainingIds.length === 0 || busy) return;
+      setSelectedCardIds([...selectedCardIds, ...comboRemainingIds]);
+      playDeluxeSound('select', soundEnabled);
+      triggerHaptic(10);
+    };
+    const handleCycleComboColor = () => {
+      if (!comboContext || busy) return;
+      const nextIds = cycleComboFinalColor(selectedCards, comboContext);
+      if (!nextIds) return;
+      setSelectedCardIds(nextIds);
+      playDeluxeSound('select', soundEnabled);
+      triggerHaptic(8);
+    };
+
     const handleTableSurfaceClick = (e: React.MouseEvent<HTMLDivElement>) => {
       const target = e.target as HTMLElement | null;
       if (!target) return;
@@ -1777,20 +2037,13 @@ export function UnoDeluxeGame() {
       }
     };
 
-    const formatEventClock = (ts: number) => {
-      try {
-        return new Date(ts).toLocaleTimeString('ru-RU', {
-          hour: '2-digit',
-          minute: '2-digit',
-        });
-      } catch {
-        return '';
-      }
-    };
-
     return (
       <div
         ref={tableRootRef}
+        role="dialog"
+        aria-modal="true"
+        aria-label="Стол партии УНО"
+        tabIndex={-1}
         onClick={handleTableSurfaceClick}
         className={`fixed inset-0 z-40 flex h-[100dvh] w-full flex-col overflow-hidden text-white select-none ${
           isShaking ? 'animate-uno-table-shake' : ''
@@ -1803,7 +2056,7 @@ export function UnoDeluxeGame() {
           <div
             key={col}
             aria-hidden="true"
-            className="pointer-events-none absolute inset-0 transition-opacity duration-700 ease-out will-change-[opacity]"
+            className="pointer-events-none absolute inset-0 transition-opacity duration-700 ease-out"
             style={{
               background: `radial-gradient(circle 290px at 50% 47%, ${DELUXE_COLORS[col].glow} 0%, transparent 72%)`,
               opacity: displayedActiveColor === col ? theme.ringOpacity + 0.38 : 0,
@@ -1813,7 +2066,7 @@ export function UnoDeluxeGame() {
         {/* Subtle vignette around table edges */}
         <div
           aria-hidden="true"
-          className="pointer-events-none absolute inset-0 transition-shadow duration-700 ease-out"
+          className="pointer-events-none absolute inset-0"
           style={{
             boxShadow: isPlayerTurn
               ? `inset 0 -36px 65px -24px ${activePalette.glow}, inset 0 0 90px rgba(0,0,0,0.45)`
@@ -1849,7 +2102,7 @@ export function UnoDeluxeGame() {
         ) : null}
 
         {/* TOP HUD BAR (safe-area aware) */}
-        <header className="safe-pt safe-px uno-deluxe-compact-header relative z-20 flex shrink-0 items-center justify-between gap-2 px-3 pb-1.5 pt-2">
+        <header className="safe-pt safe-px uno-deluxe-compact-header relative z-20 flex shrink-0 items-center justify-between gap-2 pb-1.5 [--safe-pt-extra:0.5rem] [--safe-px-extra:0.75rem]">
           <button
             type="button"
             onClick={() => {
@@ -1919,6 +2172,7 @@ export function UnoDeluxeGame() {
                 setShowHistory(false);
                 setShowPhrases((v) => !v);
               }}
+              aria-expanded={showPhrases}
               aria-label="Быстрые фразы"
               className={`no-select flex h-9 w-9 items-center justify-center rounded-full border text-white/90 backdrop-blur-md transition-colors hover:bg-white/15 active:scale-95 ${
                 showPhrases ? 'bg-white/25' : theme.hudBg
@@ -1951,6 +2205,8 @@ export function UnoDeluxeGame() {
                   setShowHistory(false);
                   setShowMenu((v) => !v);
                 }}
+                aria-expanded={showMenu}
+                aria-haspopup="menu"
                 aria-label="Меню партии"
                 className={`no-select flex h-9 w-9 items-center justify-center rounded-full border text-white/90 backdrop-blur-md transition-colors hover:bg-white/15 active:scale-95 ${theme.hudBg}`}
               >
@@ -1960,26 +2216,35 @@ export function UnoDeluxeGame() {
               {showMenu ? (
                 <div
                   data-uno-popover="menu"
-                  className="animate-fade-in absolute right-0 top-11 z-40 w-44 rounded-2xl border border-white/15 bg-zinc-950/95 p-1.5 text-xs shadow-2xl backdrop-blur-xl"
+                  className="animate-fade-in absolute right-0 top-11 z-40 w-48 rounded-2xl border border-white/15 bg-zinc-950/95 p-1.5 text-xs shadow-2xl backdrop-blur-xl"
                 >
+                  {match && match.mode !== 'pvp' ? (
+                    <button
+                      type="button"
+                      onClick={toggleBotSpeed}
+                      className="no-select flex w-full items-center justify-between gap-2 rounded-xl px-3 py-2 text-left text-white/90 hover:bg-white/10"
+                    >
+                      <span className="flex items-center gap-2">
+                        <Zap className="h-3.5 w-3.5" />
+                        <span>Скорость бота</span>
+                      </span>
+                      <span className="rounded-md bg-white/15 px-1.5 py-0.5 text-[10px] font-bold tabular-nums text-white">
+                        {botSpeed}×
+                      </span>
+                    </button>
+                  ) : null}
                   <button
                     type="button"
-                    onClick={() => {
-                      setShowMenu(false);
-                      setShowRules(true);
-                    }}
+                    onClick={() => menuDismiss.dismiss(() => setShowRules(true))}
                     className="no-select flex w-full items-center gap-2 rounded-xl px-3 py-2 text-left text-white/90 hover:bg-white/10"
                   >
                     <HelpCircle className="h-3.5 w-3.5" />
                     <span>Правила игры</span>
                   </button>
-                  {match && match.status === 'finished' ? (
+                  {match && match.status === 'finished' && !botBusy ? (
                     <button
                       type="button"
-                      onClick={() => {
-                        setShowMenu(false);
-                        setShowSummary(true);
-                      }}
+                      onClick={() => menuDismiss.dismiss(() => setShowSummary(true))}
                       className="no-select flex w-full items-center gap-2 rounded-xl px-3 py-2 text-left text-white/90 hover:bg-white/10"
                     >
                       <Trophy className="h-3.5 w-3.5" />
@@ -1989,15 +2254,16 @@ export function UnoDeluxeGame() {
                   {match && match.status === 'playing' ? (
                     <button
                       type="button"
-                      onClick={() => {
-                        setShowMenu(false);
-                        setSurrenderConfirmOpen(true);
-                      }}
+                      onClick={() => menuDismiss.dismiss(() => setSurrenderConfirmOpen(true))}
                       disabled={surrenderMut.isPending}
                       className="no-select flex w-full items-center gap-2 rounded-xl px-3 py-2 text-left text-red-400 hover:bg-red-500/15"
                     >
                       <AlertTriangle className="h-3.5 w-3.5" />
-                      <span>{match.moveCount === 0 ? 'Отменить партию' : 'Сдаться'}</span>
+                      <span>
+                        {match.moveCount === 0 && !match.drawnCardId
+                          ? 'Отменить партию'
+                          : 'Сдаться'}
+                      </span>
                     </button>
                   ) : null}
                 </div>
@@ -2010,110 +2276,101 @@ export function UnoDeluxeGame() {
         {showPhrases ? (
           <div
             data-uno-popover="phrases"
-            className="animate-fade-in relative z-30 mx-auto w-[calc(100%-24px)] max-w-md px-1"
+            className="animate-fade-in absolute left-1/2 top-[calc(env(safe-area-inset-top,0px)+3.5rem)] z-30 w-[calc(100%-24px)] max-w-md -translate-x-1/2 px-1"
           >
-            <div className="flex flex-wrap justify-center gap-1.5 rounded-2xl border border-white/15 bg-zinc-950/90 p-2.5 shadow-2xl backdrop-blur-xl">
-              {UNO_QUICK_PHRASES.map((phrase) => (
+            <div className="space-y-2 rounded-2xl border border-white/15 bg-zinc-950/90 p-2.5 shadow-2xl backdrop-blur-xl">
+              <div className="flex flex-wrap justify-center gap-1.5">
+                {UNO_QUICK_PHRASES.map((phrase) => (
+                  <button
+                    key={phrase}
+                    type="button"
+                    onClick={() => void handleSendPhrase(phrase)}
+                    className="no-select rounded-full border border-white/15 bg-white/10 px-3 py-1.5 text-xs font-medium text-white transition-colors hover:bg-white/20 active:scale-95"
+                  >
+                    {phrase}
+                  </button>
+                ))}
+              </div>
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  void handleSendPhrase(customPhrase);
+                }}
+                className="flex items-center gap-1.5"
+              >
+                <input
+                  type="text"
+                  value={customPhrase}
+                  onChange={(e) => setCustomPhrase(e.target.value)}
+                  maxLength={GAME_REACTION_MAX_LENGTH}
+                  disabled={reactionMut.isPending}
+                  placeholder="Своя фраза…"
+                  aria-label="Своя короткая фраза"
+                  className="h-9 min-w-0 flex-1 rounded-xl border border-white/15 bg-white/10 px-3 text-base text-white placeholder:text-white/50 focus:border-amber-300/70 focus:outline-none disabled:opacity-50 lg:text-xs"
+                />
                 <button
-                  key={phrase}
-                  type="button"
-                  onClick={() => void handleSendPhrase(phrase)}
-                  className="no-select rounded-full border border-white/15 bg-white/10 px-3 py-1.5 text-xs font-medium text-white transition-colors hover:bg-white/20 active:scale-95"
+                  type="submit"
+                  disabled={reactionMut.isPending || customPhrase.trim().length === 0}
+                  aria-label="Отправить фразу"
+                  className="no-select inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-amber-400 text-zinc-950 transition-opacity hover:opacity-95 active:scale-95 disabled:opacity-40"
                 >
-                  {phrase}
+                  <Send className="h-3.5 w-3.5" />
                 </button>
-              ))}
+              </form>
             </div>
           </div>
         ) : null}
 
         {/* Recent move history popover */}
         {showHistory && match ? (
-          <div
-            data-uno-popover="history"
-            className="animate-fade-in relative z-30 mx-auto w-[calc(100%-24px)] max-w-md px-1"
-          >
-            <div className="rounded-2xl border border-white/15 bg-zinc-950/92 p-3 shadow-2xl backdrop-blur-xl">
-              <div className="mb-2 flex items-center justify-between gap-2">
-                <div className="flex items-center gap-1.5 text-xs font-bold text-white/95">
-                  <History className="h-3.5 w-3.5 text-amber-300" />
-                  <span>Последние ходы</span>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setShowHistory(false)}
-                  aria-label="Закрыть историю"
-                  className="no-select flex h-6 w-6 items-center justify-center rounded-full bg-white/10 text-white/80 hover:bg-white/20"
-                >
-                  <X className="h-3.5 w-3.5" />
-                </button>
-              </div>
-              {match.recentEvents.length === 0 ? (
-                <div className="py-2 text-center text-[11px] text-white/60">
-                  Ходов пока нет — партия только началась
-                </div>
-              ) : (
-                <ul className="max-h-44 space-y-1.5 overflow-y-auto pr-0.5 text-[11px]">
-                  {[...match.recentEvents].reverse().map((ev, idx) => {
-                    const dotColor =
-                      ev.chosenColor && ev.chosenColor in DELUXE_COLORS
-                        ? DELUXE_COLORS[ev.chosenColor].top
-                        : ev.card && ev.card.color !== 'wild'
-                          ? DELUXE_COLORS[ev.card.color].top
-                          : ev.type === 'catch' || ev.type === 'penalty'
-                            ? '#ef4444'
-                            : ev.type === 'uno'
-                              ? '#f59e0b'
-                              : '#a1a1aa';
-                    return (
-                      <li
-                        key={`${ev.at}-${idx}`}
-                        className="flex items-center justify-between gap-2 rounded-xl bg-white/6 px-2.5 py-1.5"
-                      >
-                        <div className="flex min-w-0 items-center gap-2">
-                          <span
-                            className="h-2 w-2 shrink-0 rounded-full"
-                            style={{ backgroundColor: dotColor }}
-                          />
-                          <span
-                            className={`shrink-0 font-semibold ${
-                              ev.by === 'me' ? 'text-emerald-300' : 'text-amber-200'
-                            }`}
-                          >
-                            {ev.by === 'me' ? 'Вы' : match.opponentName}:
-                          </span>
-                          <span className="truncate text-white/90">{ev.text}</span>
-                        </div>
-                        <span className="shrink-0 tabular-nums text-[10px] text-white/45">
-                          {formatEventClock(ev.at)}
-                        </span>
-                      </li>
-                    );
-                  })}
-                </ul>
-              )}
-            </div>
-          </div>
+          <UnoDeluxeHistoryPopover events={match.recentEvents} onClose={closeHistory} />
         ) : null}
 
         {/* Loading or missing state */}
         {matchQuery.isError ? (
-          <div className="flex flex-1 flex-col items-center justify-center gap-3 px-6 text-center">
-            <AlertTriangle className="h-8 w-8 text-amber-300" />
-            <div className="space-y-1">
-              <div className="text-sm font-semibold text-white">Партия не найдена</div>
-              <p className="text-xs text-white/70">
-                Возможно, она была завершена или удалена. Вернитесь в лобби УНО.
-              </p>
-            </div>
-            <button
-              type="button"
-              onClick={closeMatch}
-              className="no-select rounded-xl bg-white/15 px-4 py-2 text-xs font-semibold text-white ring-1 ring-white/25 hover:bg-white/25"
-            >
-              Вернуться в лобби
-            </button>
-          </div>
+          (() => {
+            const isMissing =
+              matchQuery.error instanceof ApiError &&
+              (matchQuery.error.status === 404 || matchQuery.error.status === 403);
+            const errorMessage = isMissing
+              ? 'Возможно, она была завершена или удалена. Вернитесь в лобби УНО.'
+              : matchQuery.error instanceof Error && matchQuery.error.message
+                ? matchQuery.error.message
+                : 'Проверьте соединение и попробуйте снова.';
+            return (
+              <div className="flex flex-1 flex-col items-center justify-center gap-3 px-6 text-center">
+                <AlertTriangle className="h-8 w-8 text-amber-300" />
+                <div className="space-y-1">
+                  <div className="text-sm font-semibold text-white">
+                    {isMissing ? 'Партия не найдена' : 'Не удалось загрузить партию'}
+                  </div>
+                  <p className="text-xs text-white/70">{errorMessage}</p>
+                </div>
+                <div className="flex flex-wrap items-center justify-center gap-2">
+                  {!isMissing ? (
+                    <button
+                      type="button"
+                      disabled={matchQuery.isFetching}
+                      onClick={() => void matchQuery.refetch()}
+                      className="no-select inline-flex items-center gap-1.5 rounded-xl bg-white px-4 py-2 text-xs font-semibold text-zinc-900 hover:bg-white/90 disabled:opacity-50"
+                    >
+                      <RefreshCw
+                        className={`h-3.5 w-3.5 ${matchQuery.isFetching ? 'animate-spin' : ''}`}
+                      />
+                      <span>Повторить</span>
+                    </button>
+                  ) : null}
+                  <button
+                    type="button"
+                    onClick={closeMatch}
+                    className="no-select rounded-xl bg-white/15 px-4 py-2 text-xs font-semibold text-white ring-1 ring-white/25 hover:bg-white/25"
+                  >
+                    Вернуться в лобби
+                  </button>
+                </div>
+              </div>
+            );
+          })()
         ) : matchQuery.isLoading || !match || !displayedTopCard ? (
           <div className="flex flex-1 flex-col items-center justify-center gap-3">
             <Loader2 className="h-7 w-7 animate-spin text-white/80" />
@@ -2138,8 +2395,14 @@ export function UnoDeluxeGame() {
                   )}
                   {match.mode === 'pvp' && partnerOnline ? (
                     <span
-                      className="absolute -bottom-0.5 -right-0.5 h-2.5 w-2.5 rounded-full border-2 border-zinc-900 bg-emerald-400"
-                      title="В сети"
+                      className={`absolute -bottom-0.5 -right-0.5 h-2.5 w-2.5 rounded-full border-2 border-zinc-900 ${
+                        partnerMatchKey === `uno-deluxe:${match.id}`
+                          ? 'animate-pulse bg-amber-300'
+                          : 'bg-emerald-400'
+                      }`}
+                      title={
+                        partnerMatchKey === `uno-deluxe:${match.id}` ? 'За этим столом' : 'В сети'
+                      }
                     />
                   ) : null}
                 </div>
@@ -2150,8 +2413,15 @@ export function UnoDeluxeGame() {
                       {match.opponentName}
                     </span>
                     <span className="rounded-full bg-black/45 px-2 py-0.5 text-[10px] font-bold tabular-nums text-white/90 ring-1 ring-white/15">
-                      {displayedOppCount} карт
+                      {formatCardCount(displayedOppCount)}
                     </span>
+                    {match.mode === 'pvp' &&
+                    partnerOnline &&
+                    partnerMatchKey === `uno-deluxe:${match.id}` ? (
+                      <span className="rounded-full bg-amber-400/20 px-1.5 py-0.5 text-[9px] font-semibold text-amber-200 ring-1 ring-amber-300/35">
+                        за столом
+                      </span>
+                    ) : null}
                     {displayedOpponentUno ? (
                       <span className="rounded-full bg-amber-500 px-2 py-0.5 text-[10px] font-black uppercase text-white shadow">
                         UNO!
@@ -2198,7 +2468,6 @@ export function UnoDeluxeGame() {
                       style={{
                         marginLeft: idx === 0 ? 0 : oppVisualCount > 8 ? -24 : -18,
                         transform: `translate3d(0, ${dropY}px, 0) rotate(${angle}deg)`,
-                        willChange: 'transform',
                         zIndex: idx,
                       }}
                     >
@@ -2261,24 +2530,28 @@ export function UnoDeluxeGame() {
 
                 <span
                   className={`rounded-full px-3 py-1 text-[11px] font-semibold backdrop-blur-md ring-1 ${
-                    match.status === 'finished'
+                    match.status === 'finished' && !botBusy
                       ? 'bg-amber-500/30 text-amber-100 ring-amber-300/40'
-                      : isPlayerTurn
-                        ? 'bg-emerald-500/30 text-emerald-100 ring-emerald-300/45'
-                        : 'bg-black/40 text-white/85 ring-white/15'
+                      : match.status === 'abandoned'
+                        ? 'bg-white/15 text-white/80 ring-white/20'
+                        : isPlayerTurn
+                          ? 'bg-emerald-500/30 text-emerald-100 ring-emerald-300/45'
+                          : 'bg-black/40 text-white/85 ring-white/15'
                   }`}
                 >
-                  {match.status === 'finished'
-                    ? match.didIWin
-                      ? 'Победа!'
-                      : 'Партия завершена'
-                    : botBusy
-                      ? `${match.opponentName} ходит...`
-                      : isPlayerTurn
-                        ? displayedPendingDraw > 0
-                          ? `Штраф +${displayedPendingDraw}!`
-                          : 'Ваш ход'
-                        : `Ход: ${match.opponentName}`}
+                  {botBusy
+                    ? `${match.opponentName} ходит...`
+                    : match.status === 'finished'
+                      ? match.didIWin
+                        ? 'Победа!'
+                        : 'Партия завершена'
+                      : match.status === 'abandoned'
+                        ? 'Партия отменена'
+                        : isPlayerTurn
+                          ? displayedPendingDraw > 0
+                            ? `Штраф +${displayedPendingDraw}!`
+                            : 'Ваш ход'
+                          : `Ход: ${match.opponentName}`}
                 </span>
               </div>
 
@@ -2326,7 +2599,7 @@ export function UnoDeluxeGame() {
                           onClick={() => void handleDraw()}
                           aria-label={
                             displayedPendingDraw > 0
-                              ? `Взять штраф ${displayedPendingDraw} карт`
+                              ? `Взять штраф ${formatCardCount(displayedPendingDraw, 'acc')}`
                               : 'Взять карту из колоды'
                           }
                           className={`no-select group relative transition-transform duration-200 ease-out ${
@@ -2342,13 +2615,13 @@ export function UnoDeluxeGame() {
                           }`}
                         >
                           {/* Physical deck thickness layers */}
-                          {match.deckCount > 12 ? (
+                          {displayedDeckCount > 12 ? (
                             <div
                               aria-hidden="true"
                               className="pointer-events-none absolute inset-0 translate-x-[6px] translate-y-[6px] rounded-[14px] border border-white/30 bg-zinc-950/90"
                             />
                           ) : null}
-                          {match.deckCount > 3 ? (
+                          {displayedDeckCount > 3 ? (
                             <div
                               aria-hidden="true"
                               className="pointer-events-none absolute inset-0 translate-x-[3px] translate-y-[3px] rounded-[14px] border border-white/45 bg-zinc-900"
@@ -2357,7 +2630,7 @@ export function UnoDeluxeGame() {
 
                           <UnoDeluxeCardBack
                             size="lg"
-                            countLabel={`${match.deckCount}`}
+                            countLabel={`${displayedDeckCount}`}
                             penaltyBadge={
                               displayedPendingDraw > 0 ? `+${displayedPendingDraw}` : null
                             }
@@ -2475,11 +2748,12 @@ export function UnoDeluxeGame() {
               ) : null}
 
               {/* Dynamic status / hint pill */}
-              {(actionError || tableNotice || (displayedPendingDraw > 0 && isPlayerTurn)) &&
-              !drawnCardObj ? (
+              {actionError ||
+              tableNotice ||
+              botBusy ||
+              (displayedPendingDraw > 0 && isPlayerTurn) ? (
                 <div
-                  role={actionError ? 'alert' : 'status'}
-                  className={`animate-fade-in relative z-20 mt-2 max-w-[92%] truncate rounded-full px-3.5 py-1 text-[11px] font-semibold shadow-md backdrop-blur-md ${
+                  className={`animate-fade-in relative z-40 mt-2 flex w-fit max-w-[92%] flex-wrap items-center justify-center gap-2 whitespace-normal break-words rounded-2xl px-3.5 py-1.5 text-center text-[11px] font-semibold shadow-md backdrop-blur-md ${
                     actionError
                       ? 'bg-red-600/90 text-white'
                       : displayedPendingDraw > 0 && isPlayerTurn && !tableNotice
@@ -2487,13 +2761,30 @@ export function UnoDeluxeGame() {
                         : 'bg-black/45 text-white/95 ring-1 ring-white/15'
                   }`}
                 >
-                  {actionError
-                    ? actionError
-                    : tableNotice
-                      ? tableNotice
-                      : match.playableCardIds.length > 0
-                        ? `Перебейте +2/+4 или заберите ${displayedPendingDraw} карт`
-                        : `Нет защиты — нажмите на колоду, чтобы взять ${displayedPendingDraw} карт`}
+                  <span role={actionError ? 'alert' : 'status'}>
+                    {actionError
+                      ? actionError
+                      : tableNotice
+                        ? tableNotice
+                        : botBusy
+                          ? 'Бот делает ход…'
+                          : match.playableCardIds.length > 0
+                            ? match.pendingDrawType === 'wild4'
+                              ? `Перебейте +4 или заберите ${formatCardCount(displayedPendingDraw, 'acc')}`
+                              : `Перебейте +2 или +4, либо заберите ${formatCardCount(displayedPendingDraw, 'acc')}`
+                            : `Нет защиты — нажмите на колоду, чтобы взять ${formatCardCount(displayedPendingDraw, 'acc')}`}
+                  </span>
+                  {botBusy ? (
+                    <button
+                      type="button"
+                      onClick={skipBotReplay}
+                      aria-label="Пропустить ход бота"
+                      className="no-select inline-flex shrink-0 items-center gap-1 rounded-full bg-white/15 px-2 py-1 text-[10px] font-bold text-white ring-1 ring-white/20 hover:bg-white/25 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
+                    >
+                      <SkipForward className="h-3 w-3" />
+                      <span>Пропустить</span>
+                    </button>
+                  ) : null}
                 </div>
               ) : null}
 
@@ -2558,7 +2849,7 @@ export function UnoDeluxeGame() {
             </div>
 
             {/* =============== BOTTOM ZONE: PLAYER CONTROLS + ADAPTIVE CARD FAN =============== */}
-            <div className="safe-pb relative z-20 shrink-0 pb-2">
+            <div className="safe-pb relative z-20 shrink-0 [--safe-pb-extra:0.5rem]">
               {/* My speech bubble */}
               {visibleBubble && visibleBubble.by === 'me' ? (
                 <div
@@ -2566,6 +2857,57 @@ export function UnoDeluxeGame() {
                   className="animate-uno-bubble-pop pointer-events-none absolute -top-9 left-1/2 z-30 -translate-x-1/2 rounded-2xl border border-white/25 bg-white px-3.5 py-1 text-xs font-semibold text-zinc-900 shadow-xl"
                 >
                   {visibleBubble.text}
+                </div>
+              ) : null}
+
+              {/* Compact combo helper bar (separate row so toolbar stays uncrowded on 360px) */}
+              {showComboBar ? (
+                <div
+                  data-uno-popover
+                  className="animate-fade-in mx-1 mb-1.5 flex min-w-0 items-center justify-between gap-2 rounded-2xl border border-amber-300/35 bg-amber-400/15 px-3 py-1 text-[11px] font-semibold text-amber-100 shadow-sm backdrop-blur-md"
+                >
+                  <div className="flex min-w-0 items-center gap-1.5">
+                    {selectedCards.length > 1 && comboTargetColor ? (
+                      <span
+                        aria-hidden="true"
+                        className="h-2.5 w-2.5 shrink-0 rounded-full ring-1 ring-white/50"
+                        style={{ backgroundColor: DELUXE_COLORS[comboTargetColor].top }}
+                      />
+                    ) : null}
+                    <span className="truncate">
+                      {selectedCards.length > 1
+                        ? comboTargetColor
+                          ? `Комбо (${selectedCards.length}) · цвет: ${UNO_COLOR_LABELS[comboTargetColor]}`
+                          : `Комбо (${selectedCards.length})`
+                        : `Есть ещё ${comboRemainingIds.length} «${firstSelectedCard?.value ?? ''}» для комбо`}
+                    </span>
+                  </div>
+                  {canCycleComboColor || comboRemainingIds.length > 0 ? (
+                    <div className="flex shrink-0 items-center gap-1.5">
+                      {canCycleComboColor ? (
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={handleCycleComboColor}
+                          aria-label="Сменить итоговый цвет комбо"
+                          className="no-select inline-flex shrink-0 items-center gap-1 rounded-full bg-white/15 px-2.5 py-0.5 text-[11px] font-bold text-amber-50 ring-1 ring-amber-200/35 transition-colors hover:bg-white/25 active:scale-95 disabled:opacity-50"
+                        >
+                          <RefreshCw className="h-3 w-3" />
+                          <span>{comboRemainingIds.length > 0 ? 'Цвет' : 'Сменить цвет'}</span>
+                        </button>
+                      ) : null}
+                      {comboRemainingIds.length > 0 ? (
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={handleSelectAllCombo}
+                          className="no-select shrink-0 rounded-full bg-amber-300 px-2.5 py-0.5 text-[11px] font-extrabold text-zinc-950 shadow-sm active:scale-95 disabled:opacity-50"
+                        >
+                          + Все ({totalComboCount})
+                        </button>
+                      ) : null}
+                    </div>
+                  ) : null}
                 </div>
               ) : null}
 
@@ -2599,7 +2941,7 @@ export function UnoDeluxeGame() {
                     type="button"
                     disabled={busy}
                     onClick={() => triggerPlaySelection(selectedCardIds)}
-                    className="no-select inline-flex h-8 items-center gap-1.5 rounded-full bg-white px-3.5 text-xs font-extrabold text-zinc-900 shadow-lg active:scale-95"
+                    className="no-select inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full bg-white px-3.5 text-xs font-extrabold text-zinc-900 shadow-lg active:scale-95"
                   >
                     <Play className="h-3 w-3 fill-current" />
                     <span>
@@ -2607,8 +2949,15 @@ export function UnoDeluxeGame() {
                         ? `Кинуть комбо (${selectedCardIds.length})`
                         : 'Положить'}
                     </span>
+                    {selectedCardIds.length > 1 && comboTargetColor ? (
+                      <span
+                        aria-hidden="true"
+                        className="h-2.5 w-2.5 shrink-0 rounded-full ring-1 ring-black/20"
+                        style={{ backgroundColor: DELUXE_COLORS[comboTargetColor].top }}
+                      />
+                    ) : null}
                   </button>
-                ) : match.status === 'finished' ? (
+                ) : match.status === 'finished' && !botBusy ? (
                   <button
                     type="button"
                     onClick={() => setShowSummary(true)}
@@ -2617,6 +2966,33 @@ export function UnoDeluxeGame() {
                     <Trophy className="h-3.5 w-3.5" />
                     <span>Итоги / Реванш</span>
                   </button>
+                ) : match.status === 'abandoned' ? (
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      disabled={rematchMut.isPending}
+                      onClick={() => void handleRematch()}
+                      className="no-select inline-flex h-8 items-center gap-1.5 rounded-full bg-white px-3 text-xs font-bold text-zinc-900 shadow-lg active:scale-95 disabled:opacity-50"
+                    >
+                      <RefreshCw
+                        className={`h-3 w-3 ${rematchMut.isPending ? 'animate-spin' : ''}`}
+                      />
+                      <span>
+                        {rematchMut.isPending
+                          ? 'Создаём...'
+                          : match.rematchMatchId
+                            ? 'К реваншу'
+                            : 'Реванш'}
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={closeMatch}
+                      className="no-select inline-flex h-8 items-center rounded-full bg-white/15 px-3 text-xs font-semibold text-white ring-1 ring-white/20 hover:bg-white/25"
+                    >
+                      В лобби
+                    </button>
+                  </div>
                 ) : isPlayerTurn ? (
                   <span className="text-[10px] font-medium text-white/75">
                     {canPreArmUno
@@ -2645,11 +3021,12 @@ export function UnoDeluxeGame() {
                 <div
                   ref={handScrollRef}
                   onScroll={syncHandScrollHints}
-                  className={`uno-deluxe-compact-hand flex items-end pt-7 pb-1 ${
+                  data-large-hand={isLargeHand}
+                  className={`uno-deluxe-compact-hand flex items-end ${
                     isLargeHand
-                      ? 'overflow-x-auto px-4 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden'
-                      : 'justify-center overflow-visible px-1'
-                  }`}
+                      ? 'overflow-x-auto px-4 pt-[44px] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden'
+                      : 'justify-center overflow-visible px-1 pt-7'
+                  } pb-1`}
                 >
                   <div className="flex items-end">
                     {displayedHand.map((card, idx) => {
@@ -2693,47 +3070,55 @@ export function UnoDeluxeGame() {
                           onPointerDown={(e) => handleCardPointerDown(card, e)}
                           onPointerMove={(e) => handleCardPointerMove(card, e)}
                           onPointerUp={handleCardPointerEnd}
-                          onPointerCancel={handleCardPointerEnd}
+                          onPointerCancel={(e) => handleCardPointerEnd(e, false)}
                           aria-label={formatUnoCardLabel(card)}
                           aria-pressed={isSelected}
-                          className="no-select relative shrink-0 touch-pan-x transition-[transform,margin,opacity] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] focus:outline-none"
+                          className="no-select relative shrink-0 touch-pan-x transition-[transform,margin,opacity] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] focus:outline-none focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
                           style={{
                             marginLeft: overlapMargin,
-                            zIndex: isSelected ? 40 + selIdx : idx + 1,
+                            zIndex:
+                              draggingCardId === card.id ? 70 : isSelected ? 40 + selIdx : idx + 1,
                             transform: `translate3d(0, ${archY + liftY}px, 0) rotate(${isSelected ? 0 : angle}deg) scale(${isSelected ? 1.08 : 1})`,
-                            willChange: 'transform',
                           }}
                         >
                           <div
                             ref={(node) => {
-                              if (node) cardInnerRefs.current.set(card.id, node);
-                              else cardInnerRefs.current.delete(card.id);
+                              if (node) cardDragLayerRefs.current.set(card.id, node);
+                              else cardDragLayerRefs.current.delete(card.id);
                             }}
-                            className={
-                              isFreshlyDrawn
-                                ? 'animate-uno-card-enter'
-                                : isDealing
-                                  ? 'animate-uno-deal-card'
-                                  : undefined
-                            }
-                            style={isDealing ? { animationDelay: `${idx * 36}ms` } : undefined}
+                            className={`uno-deluxe-drag-layer ${draggingCardId === card.id ? 'is-dragging' : ''}`}
                           >
-                            <UnoDeluxeCard
-                              card={card}
-                              size="md"
-                              selected={isSelected}
-                              playable={isPlayable}
-                              highlightGold={
-                                isComboBonus ||
-                                (displayedPendingDraw > 0 && isPlayable) ||
-                                isFreshlyDrawn ||
-                                isMatchPoint
+                            <div
+                              ref={(node) => {
+                                if (node) cardInnerRefs.current.set(card.id, node);
+                                else cardInnerRefs.current.delete(card.id);
+                              }}
+                              className={
+                                isFreshlyDrawn
+                                  ? 'animate-uno-card-enter'
+                                  : isDealing
+                                    ? 'animate-uno-deal-card'
+                                    : undefined
                               }
-                              dimmed={isDimmed}
-                              comboIndex={
-                                selectedCardIds.length > 1 && isSelected ? selIdx + 1 : null
-                              }
-                            />
+                              style={isDealing ? { animationDelay: `${idx * 36}ms` } : undefined}
+                            >
+                              <UnoDeluxeCard
+                                card={card}
+                                size="md"
+                                selected={isSelected}
+                                playable={isPlayable}
+                                highlightGold={
+                                  isComboBonus ||
+                                  (displayedPendingDraw > 0 && isPlayable) ||
+                                  isFreshlyDrawn ||
+                                  isMatchPoint
+                                }
+                                dimmed={isDimmed}
+                                comboIndex={
+                                  selectedCardIds.length > 1 && isSelected ? selIdx + 1 : null
+                                }
+                              />
+                            </div>
                           </div>
                         </button>
                       );
@@ -2749,43 +3134,57 @@ export function UnoDeluxeGame() {
         <UnoDeluxeColorWheel
           open={Boolean(wildPickerCardIds)}
           colorCounts={handColorCounts}
+          showUnoToggle={Boolean(
+            match && wildPickerCardIds && match.myHand.length - wildPickerCardIds.length === 1,
+          )}
+          unoArmed={preArmedUno}
+          onToggleUno={() => {
+            playDeluxeSound('select', soundEnabled);
+            setPreArmedUno((v) => !v);
+          }}
           onSelect={(color) => {
             if (!wildPickerCardIds) return;
             const originRect = wildPickerOriginRef.current ?? undefined;
             wildPickerOriginRef.current = null;
             void executePlay(wildPickerCardIds, color, originRect);
           }}
-          onClose={() => {
-            wildPickerOriginRef.current = null;
-            setWildPickerCardIds(null);
-          }}
+          onClose={closeWildPicker}
         />
 
         {/* Rules Modal */}
-        <RulesModal open={showRules} onClose={() => setShowRules(false)} />
+        <UnoDeluxeRulesModal open={showRules} onClose={closeRules} />
 
         {/* Surrender / cancel confirmation */}
         <ConfirmDialog
           open={surrenderConfirmOpen}
           onOpenChange={setSurrenderConfirmOpen}
-          title={match?.moveCount === 0 ? 'Отменить партию?' : 'Сдаться в этой партии?'}
+          title={
+            match?.moveCount === 0 && !match.drawnCardId
+              ? 'Отменить партию?'
+              : 'Сдаться в этой партии?'
+          }
           description={
-            match?.moveCount === 0
+            match?.moveCount === 0 && !match.drawnCardId
               ? 'Партия ещё не началась — она будет отменена без зачёта в счёт.'
               : 'Победа в партии будет засчитана сопернику.'
           }
-          confirmLabel={match?.moveCount === 0 ? 'Отменить партию' : 'Сдаться'}
+          confirmLabel={
+            match?.moveCount === 0 && !match.drawnCardId ? 'Отменить партию' : 'Сдаться'
+          }
           pending={surrenderMut.isPending}
-          onConfirm={() => {
-            void handleSurrender().finally(() => setSurrenderConfirmOpen(false));
-          }}
+          onConfirm={() => void handleSurrender()}
         />
 
         {/* Summary Modal (z-50 over table) */}
         {match ? (
           <GameSummaryModal
             open={showSummary}
-            onClose={() => setShowSummary(false)}
+            onClose={() => {
+              setShowSummary(false);
+              setSummaryError(null);
+            }}
+            gameSlug="uno-deluxe"
+            isPvp={match.mode === 'pvp'}
             outcome={match.didIWin === true ? 'win' : match.didIWin === false ? 'lose' : 'draw'}
             title={
               match.didIWin === true
@@ -2796,8 +3195,10 @@ export function UnoDeluxeGame() {
             }
             subtitle={
               match.didIWin === true
-                ? `Вы сбросили все карты за ${match.moveCount} ходов`
-                : `${match.opponentName} оказался быстрее (${match.moveCount} ходов)`
+                ? `Вы сбросили все карты за ${formatMovesCount(match.moveCount)}`
+                : match.didIWin === false
+                  ? `Победитель — ${match.opponentName} (${formatMovesCount(match.moveCount)})`
+                  : `Ничья · ${formatMovesCount(match.moveCount)}`
             }
             metrics={
               match.matchSummary
@@ -2822,11 +3223,11 @@ export function UnoDeluxeGame() {
               !match.wagerCouponId
             }
             claimPending={claimWagerMut.isPending}
-            onClaimWager={() => {
-              if (!matchId) return;
-              void claimWagerMut.mutateAsync(matchId);
-            }}
-            primaryActionLabel={rematchMut.isPending ? 'Создаём...' : 'Реванш'}
+            onClaimWager={() => void handleClaimWager()}
+            error={summaryError}
+            primaryActionLabel={
+              rematchMut.isPending ? 'Создаём...' : match.rematchMatchId ? 'К реваншу' : 'Реванш'
+            }
             primaryActionPending={rematchMut.isPending}
             onPrimaryAction={() => void handleRematch()}
           />
@@ -2838,359 +3239,21 @@ export function UnoDeluxeGame() {
   // =========================================================================
   // LOBBY VIEW (inside normal GamesPage shell)
   // =========================================================================
-  const listData = listQuery.data;
-  const activeMatches: UnoMatchSummaryDto[] = listData?.activeMatches ?? [];
-  const finishedMatches: UnoMatchSummaryDto[] = listData?.recentMatches ?? [];
-  const stats = listData?.stats;
-
   return (
-    <div className="space-y-4">
-      {/* Header banner */}
-      <section className="relative overflow-hidden rounded-3xl border border-border bg-gradient-to-br from-emerald-900 via-emerald-950 to-zinc-950 p-5 text-white shadow-sm">
-        <div className="relative z-10 flex items-start justify-between gap-3">
-          <div>
-            <div className="inline-flex items-center gap-1.5 rounded-full bg-white/15 px-2.5 py-0.5 text-[11px] font-semibold text-amber-200">
-              <Sparkles className="h-3 w-3" />
-              <span>Графический стол · Fullscreen</span>
-            </div>
-            <h1 className="mt-2 text-lg font-bold tracking-tight">УНО</h1>
-            <p className="mt-1 text-xs leading-relaxed text-white/80">
-              Полноэкранный стол, веер карт со свайпом вверх, 3D-переворот, 3 темы стола и живые
-              спецэффекты 60 FPS.
-            </p>
-          </div>
-          <button
-            type="button"
-            onClick={() => setShowRules(true)}
-            aria-label="Правила УНО"
-            className="no-select flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-white/12 text-white/90 hover:bg-white/20"
-          >
-            <HelpCircle className="h-4 w-4" />
-          </button>
-        </div>
-
-        {stats ? (
-          <div className="relative z-10 mt-4 grid grid-cols-2 gap-2">
-            <div className="rounded-2xl bg-black/30 px-3 py-2 backdrop-blur-sm">
-              <div className="text-[10px] uppercase tracking-wide text-white/65">Вдвоём</div>
-              <div className="mt-0.5 text-sm font-bold tabular-nums">
-                {stats.pvpWins} : {stats.pvpLosses}
-              </div>
-            </div>
-            <div className="rounded-2xl bg-black/30 px-3 py-2 backdrop-blur-sm">
-              <div className="text-[10px] uppercase tracking-wide text-white/65">Против бота</div>
-              <div className="mt-0.5 text-sm font-bold tabular-nums">
-                {stats.botWins} : {stats.botLosses}
-              </div>
-            </div>
-          </div>
-        ) : null}
-      </section>
-
-      {/* Active matches */}
-      {activeMatches.length > 0 ? (
-        <section className="space-y-2 rounded-2xl border border-accent/35 bg-accent-soft/30 p-3.5">
-          <div className="text-xs font-semibold text-text">
-            Активные партии ({activeMatches.length})
-          </div>
-          <div className="space-y-2">
-            {activeMatches.map((m) => (
-              <button
-                key={m.id}
-                type="button"
-                onClick={() => {
-                  triggerHaptic(10);
-                  openMatch(m.id);
-                }}
-                className="no-select flex w-full items-center justify-between gap-3 rounded-xl border border-border bg-surface px-3.5 py-2.5 text-left transition-colors hover:border-accent"
-              >
-                <div className="min-w-0">
-                  <div className="flex items-center gap-1.5 text-xs font-semibold text-text">
-                    <span className="truncate">{m.opponentName}</span>
-                    <span className="rounded-full bg-surface-subtle px-2 py-0.5 text-[10px] font-medium text-text-muted">
-                      {m.rules === 'stack' ? 'Цепочка' : 'Классика'}
-                    </span>
-                  </div>
-                  <div className="mt-0.5 text-[11px] text-text-muted">
-                    {m.isMyTurn ? (
-                      <span className="font-semibold text-accent">Ваш ход</span>
-                    ) : (
-                      'Ожидание соперника'
-                    )}
-                    {' · '}Ход {m.moveCount} · Карт: {m.myCardCount} / {m.opponentCardCount}
-                  </div>
-                  {m.wager ? (
-                    <div className="mt-1 inline-flex max-w-full items-center gap-1 rounded-full bg-amber-500/15 px-2 py-0.5 text-[10px] font-semibold text-amber-600 dark:text-amber-300">
-                      <Gift className="h-3 w-3 shrink-0" />
-                      <span className="truncate">{m.wager}</span>
-                    </div>
-                  ) : null}
-                </div>
-                <span className="inline-flex shrink-0 items-center gap-1 rounded-xl bg-accent px-3 py-1.5 text-xs font-semibold text-accent-fg">
-                  <Play className="h-3 w-3" />
-                  <span>Стол</span>
-                </span>
-              </button>
-            ))}
-          </div>
-        </section>
-      ) : null}
-
-      {/* New match card */}
-      <section className="space-y-3.5 rounded-2xl border border-border bg-surface p-4">
-        <div className="text-xs font-semibold text-text">Новая партия</div>
-
-        {/* Mode */}
-        <div className="grid grid-cols-3 gap-2">
-          {(
-            [
-              { id: 'pvp', label: 'Вдвоём', icon: Users },
-              { id: 'bot_easy', label: 'Бот · лёгк.', icon: Bot },
-              { id: 'bot_hard', label: 'Бот · сложн.', icon: Bot },
-            ] as const
-          ).map((item) => {
-            const Icon = item.icon;
-            const active = selectedMode === item.id;
-            return (
-              <button
-                key={item.id}
-                type="button"
-                onClick={() => {
-                  triggerHaptic(6);
-                  setSelectedMode(item.id);
-                }}
-                className={`no-select flex flex-col items-center gap-1 rounded-xl border px-2 py-2.5 text-xs font-semibold transition-colors ${
-                  active
-                    ? 'border-accent bg-accent-soft text-accent'
-                    : 'border-border bg-bg text-text-secondary hover:text-text'
-                }`}
-              >
-                <Icon className="h-4 w-4" />
-                <span>{item.label}</span>
-              </button>
-            );
-          })}
-        </div>
-
-        {/* Rules */}
-        <div className="grid grid-cols-2 gap-2">
-          {(
-            [
-              { id: 'stack', title: 'Цепочка +2/+4', desc: 'Штрафы можно переводить' },
-              { id: 'classic', title: 'Классика', desc: 'Без перевода штрафов' },
-            ] as const
-          ).map((r) => {
-            const active = selectedRules === r.id;
-            return (
-              <button
-                key={r.id}
-                type="button"
-                onClick={() => {
-                  triggerHaptic(6);
-                  setSelectedRules(r.id);
-                }}
-                className={`no-select rounded-xl border p-2.5 text-left transition-colors ${
-                  active
-                    ? 'border-accent bg-accent-soft'
-                    : 'border-border bg-bg hover:border-text-muted/40'
-                }`}
-              >
-                <div className={`text-xs font-semibold ${active ? 'text-accent' : 'text-text'}`}>
-                  {r.title}
-                </div>
-                <div className="mt-0.5 text-[11px] text-text-muted">{r.desc}</div>
-              </button>
-            );
-          })}
-        </div>
-
-        {/* Wager picker for PvP */}
-        {selectedMode === 'pvp' ? <GameWagerPicker value={wager} onChange={setWager} /> : null}
-
-        {lobbyError ? (
-          <div
-            role="alert"
-            className="rounded-xl bg-expense-soft px-3 py-2 text-xs font-medium text-expense"
-          >
-            {lobbyError}
-          </div>
-        ) : null}
-
-        <button
-          type="button"
-          disabled={createMut.isPending}
-          onClick={() => void handleCreateMatch()}
-          className="no-select flex min-h-[48px] w-full items-center justify-center gap-2 rounded-xl bg-accent px-4 text-sm font-semibold text-accent-fg shadow-sm transition-opacity active:opacity-90 disabled:opacity-50"
-        >
-          {createMut.isPending ? (
-            <Loader2 className="h-4 w-4 animate-spin" />
-          ) : (
-            <Sparkles className="h-4 w-4" />
-          )}
-          <span>Открыть игровой стол</span>
-        </button>
-      </section>
-
-      {/* Finished history */}
-      {finishedMatches.length > 0
-        ? (() => {
-            const filteredFinished = finishedMatches.filter((m) => {
-              if (historyFilter === 'pvp') return m.mode === 'pvp';
-              if (historyFilter === 'bot') return m.mode !== 'pvp';
-              return true;
-            });
-            const visibleFinished = showAllFinished
-              ? filteredFinished
-              : filteredFinished.slice(0, 5);
-            const hiddenCount = Math.max(0, filteredFinished.length - visibleFinished.length);
-            const hasMixedModes =
-              finishedMatches.some((m) => m.mode === 'pvp') &&
-              finishedMatches.some((m) => m.mode !== 'pvp');
-
-            return (
-              <section className="space-y-2.5 rounded-2xl border border-border bg-surface p-4">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="text-xs font-semibold text-text">
-                    Последние завершённые ({filteredFinished.length})
-                  </div>
-                  {hasMixedModes ? (
-                    <div className="flex items-center gap-1 rounded-xl bg-bg p-0.5 text-[11px]">
-                      {(
-                        [
-                          { id: 'all', label: 'Все' },
-                          { id: 'pvp', label: 'Вдвоём' },
-                          { id: 'bot', label: 'Бот' },
-                        ] as const
-                      ).map((tab) => {
-                        const active = historyFilter === tab.id;
-                        return (
-                          <button
-                            key={tab.id}
-                            type="button"
-                            onClick={() => {
-                              triggerHaptic(6);
-                              setHistoryFilter(tab.id);
-                              setShowAllFinished(false);
-                            }}
-                            className={`no-select rounded-lg px-2 py-0.5 font-medium transition-colors ${
-                              active
-                                ? 'bg-accent text-accent-fg shadow-xs'
-                                : 'text-text-muted hover:text-text'
-                            }`}
-                          >
-                            {tab.label}
-                          </button>
-                        );
-                      })}
-                    </div>
-                  ) : null}
-                </div>
-
-                {visibleFinished.length === 0 ? (
-                  <div className="rounded-xl border border-dashed border-border py-4 text-center text-xs text-text-muted">
-                    В этом фильтре завершённых партий пока нет
-                  </div>
-                ) : (
-                  <div className="space-y-1.5">
-                    {visibleFinished.map((m) => {
-                      const canClaimPrize =
-                        m.mode === 'pvp' &&
-                        m.didIWin === true &&
-                        Boolean(m.wager) &&
-                        !m.wagerClaimed;
-                      const prizeClaimed =
-                        m.mode === 'pvp' &&
-                        m.didIWin === true &&
-                        Boolean(m.wager) &&
-                        m.wagerClaimed;
-
-                      return (
-                        <button
-                          key={m.id}
-                          type="button"
-                          onClick={() => openMatch(m.id)}
-                          className={`no-select flex w-full items-center justify-between gap-2 rounded-xl border bg-bg px-3 py-2 text-left text-xs transition-colors hover:border-accent ${
-                            canClaimPrize ? 'border-amber-400/60' : 'border-border'
-                          }`}
-                        >
-                          <div className="min-w-0">
-                            <div className="flex items-center gap-1.5">
-                              <span className="truncate font-semibold text-text">
-                                {m.opponentName}
-                              </span>
-                              <span className="rounded-full bg-surface-subtle px-1.5 py-0.5 text-[10px] font-medium text-text-muted">
-                                {m.rules === 'stack' ? 'Цепочка' : 'Классика'}
-                              </span>
-                            </div>
-                            <div className="mt-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11px] text-text-muted">
-                              <span>Ходов: {m.moveCount}</span>
-                              {m.wager ? (
-                                <span className="inline-flex items-center gap-1 text-amber-600 dark:text-amber-300">
-                                  <Gift className="h-3 w-3 shrink-0" />
-                                  <span className="truncate">{m.wager}</span>
-                                </span>
-                              ) : null}
-                            </div>
-                          </div>
-
-                          <div className="flex shrink-0 flex-col items-end gap-1">
-                            {canClaimPrize ? (
-                              <span className="inline-flex items-center gap-1 rounded-full bg-amber-500 px-2.5 py-0.5 text-[10px] font-bold text-zinc-950 shadow-xs">
-                                <Gift className="h-3 w-3" />
-                                <span>Забрать приз</span>
-                              </span>
-                            ) : (
-                              <span
-                                className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${
-                                  m.didIWin
-                                    ? 'bg-income-soft text-income'
-                                    : 'bg-expense-soft text-expense'
-                                }`}
-                              >
-                                {m.didIWin ? 'Победа' : 'Поражение'}
-                              </span>
-                            )}
-                            {prizeClaimed ? (
-                              <span className="text-[10px] font-medium text-text-muted">
-                                Приз получен
-                              </span>
-                            ) : null}
-                          </div>
-                        </button>
-                      );
-                    })}
-                  </div>
-                )}
-
-                {filteredFinished.length > 5 ? (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      triggerHaptic(6);
-                      setShowAllFinished((v) => !v);
-                    }}
-                    className="no-select flex w-full items-center justify-center gap-1.5 rounded-xl border border-border bg-bg py-2 text-xs font-semibold text-text-secondary transition-colors hover:border-accent hover:text-text"
-                  >
-                    {showAllFinished ? (
-                      <>
-                        <ChevronUp className="h-3.5 w-3.5" />
-                        <span>Свернуть</span>
-                      </>
-                    ) : (
-                      <>
-                        <ChevronDown className="h-3.5 w-3.5" />
-                        <span>Показать ещё ({hiddenCount})</span>
-                      </>
-                    )}
-                  </button>
-                ) : null}
-              </section>
-            );
-          })()
-        : null}
-
-      <RulesModal open={showRules} onClose={() => setShowRules(false)} />
-    </div>
+    <UnoDeluxeLobby
+      listData={listQuery.data}
+      isLoading={listQuery.isLoading}
+      isError={listQuery.isError}
+      onRetry={() => void listQuery.refetch()}
+      initialWager={initialWager}
+      showRules={showRules}
+      onOpenRules={() => setShowRules(true)}
+      onCloseRules={() => setShowRules(false)}
+      onOpenMatch={(id) => {
+        setInitialWager('');
+        openMatch(id);
+      }}
+    />
   );
 }
 

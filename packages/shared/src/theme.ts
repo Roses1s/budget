@@ -1,14 +1,6 @@
 import { z } from 'zod';
+import { THEME_PREFERENCES } from './theme-constants.js';
 
-export const themePreferenceSchema = z.enum(['system', 'light', 'dark', 'amoled']);
-export type ThemePreference = z.infer<typeof themePreferenceSchema>;
+export * from './theme-constants.js';
 
-export type ResolvedTheme = 'light' | 'dark' | 'amoled';
-
-export const THEME_STORAGE_KEY = 'tv-theme';
-
-export const THEME_META_COLORS: Record<ResolvedTheme, string> = {
-  light: '#f8fafc',
-  dark: '#0f172a',
-  amoled: '#000000',
-};
+export const themePreferenceSchema = z.enum(THEME_PREFERENCES);

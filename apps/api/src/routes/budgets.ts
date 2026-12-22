@@ -117,7 +117,14 @@ export function registerBudgetRoutes(
     const prevCountRow = db
       .select({ count: sql<number>`count(*)` })
       .from(budgets)
-      .where(eq(budgets.month, previousMonth))
+      .innerJoin(categories, eq(budgets.categoryId, categories.id))
+      .where(
+        and(
+          eq(budgets.month, previousMonth),
+          eq(categories.isArchived, false),
+          eq(categories.type, 'expense'),
+        ),
+      )
       .get();
 
     const response: BudgetsMonthResponse = {
@@ -213,7 +220,21 @@ export function registerBudgetRoutes(
     const timestamp = now();
 
     const result = db.transaction((tx) => {
-      const prevRows = tx.select().from(budgets).where(eq(budgets.month, sourceMonth)).all();
+      const prevRows = tx
+        .select({
+          categoryId: budgets.categoryId,
+          limitAmount: budgets.limitAmount,
+        })
+        .from(budgets)
+        .innerJoin(categories, eq(budgets.categoryId, categories.id))
+        .where(
+          and(
+            eq(budgets.month, sourceMonth),
+            eq(categories.isArchived, false),
+            eq(categories.type, 'expense'),
+          ),
+        )
+        .all();
       if (prevRows.length === 0) {
         return { copiedCount: 0, skippedCount: 0 };
       }

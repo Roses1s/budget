@@ -322,9 +322,10 @@ export function DateSwipeOverlay({
                 {swipeRatio > 0.2 ? (
                   <div
                     style={{ opacity: Math.min(1, (swipeRatio - 0.2) * 1.4) }}
-                    className="pointer-events-none absolute right-4 top-4 rounded-lg border-2 border-expense bg-expense-soft px-2.5 py-1 text-xs font-bold uppercase tracking-wide text-expense"
+                    className="pointer-events-none absolute right-4 top-4 inline-flex items-center gap-1 rounded-lg border-2 border-expense bg-expense-soft px-2.5 py-1 text-xs font-bold uppercase tracking-wide text-expense"
                   >
-                    Хочу ❤️
+                    <span>Хочу</span>
+                    <Heart className="h-3.5 w-3.5" fill="currentColor" />
                   </div>
                 ) : null}
                 {swipeRatio < -0.2 ? (

@@ -1,9 +1,18 @@
-import { type SyncEntity, type WsServerMessage } from '@budget/shared';
+import { GAME_SLUGS, type SyncEntity, type WsServerMessage } from '@budget/shared';
 import { useQueryClient } from '@tanstack/react-query';
 import { useEffect, useRef } from 'react';
 import { checkForAppUpdate } from '../lib/appUpdate';
 import { useRealtimeStore } from '../store/realtime';
 import { AUTH_ME_KEY } from './useAuth';
+
+const PRESENCE_THROTTLE_MS = 500;
+
+const GAME_QUERY_KEYS: readonly (readonly string[])[] = [
+  ['games', 'attention'],
+  ['games', 'overview'],
+  ['games', 'history'],
+  ...GAME_SLUGS.map((slug) => ['games', slug, 'matches']),
+];
 
 const ENTITY_TO_QUERY_KEYS: Record<SyncEntity, readonly (readonly string[])[]> = {
   accounts: [['accounts']],
@@ -14,7 +23,7 @@ const ENTITY_TO_QUERY_KEYS: Record<SyncEntity, readonly (readonly string[])[]> =
   goals: [['goals']],
   analytics: [['analytics']],
   profile: [AUTH_ME_KEY],
-  games: [['games']],
+  games: GAME_QUERY_KEYS,
   together: [['together']],
   challenges: [['challenges']],
   purchases: [['purchases']],
@@ -28,12 +37,20 @@ const ENTITY_TO_QUERY_KEYS: Record<SyncEntity, readonly (readonly string[])[]> =
  * - Automatic wake-up recovery on visibilitychange, pageshow, and online events
  *   plus TanStack Query cache invalidation so waking from iOS sleep never shows stale data.
  */
-export function useRealtimeSync(enabled: boolean): void {
+export function useRealtimeSync(enabled: boolean, activeMatchKey: string | null = null): void {
   const qc = useQueryClient();
   const setStatus = useRealtimeStore((s) => s.setStatus);
-  const setPartnerOnline = useRealtimeStore((s) => s.setPartnerOnline);
+  const setPartnerPresence = useRealtimeStore((s) => s.setPartnerPresence);
   const reset = useRealtimeStore((s) => s.reset);
   const lastWakeInvalidateRef = useRef<number>(0);
+  const activeMatchKeyRef = useRef<string | null>(activeMatchKey);
+  activeMatchKeyRef.current = activeMatchKey;
+  const socketRef = useRef<WebSocket | null>(null);
+  const sendActiveViewRef = useRef<(() => void) | null>(null);
+
+  useEffect(() => {
+    if (enabled) sendActiveViewRef.current?.();
+  }, [enabled, activeMatchKey]);
 
   useEffect(() => {
     if (!enabled) {
@@ -47,16 +64,45 @@ export function useRealtimeSync(enabled: boolean): void {
     let heartbeatTimer: ReturnType<typeof setInterval> | null = null;
     let pongTimeoutTimer: ReturnType<typeof setTimeout> | null = null;
     let retryAttempt = 0;
+    let consecutiveAbnormalCloses = 0;
     let hasConnectedOnce = false;
+    let lastViewSentAt = 0;
+    let lastVisibilitySentAt = 0;
+    const presenceTimers: Record<'view' | 'visibility', ReturnType<typeof setTimeout> | null> = {
+      view: null,
+      visibility: null,
+    };
+
+    const invalidateGameQueries = () => {
+      for (const queryKey of GAME_QUERY_KEYS) {
+        void qc.invalidateQueries({ queryKey: [...queryKey] });
+      }
+      const activeMatchKey = activeMatchKeyRef.current;
+      if (!activeMatchKey) return;
+      const separator = activeMatchKey.indexOf(':');
+      if (separator < 1) return;
+      const slugValue = activeMatchKey.slice(0, separator);
+      const matchId = activeMatchKey.slice(separator + 1);
+      const slug = GAME_SLUGS.find((candidate) => candidate === slugValue);
+      if (slug && matchId) {
+        void qc.invalidateQueries({ queryKey: ['games', slug, 'match', matchId] });
+      }
+    };
 
     const invalidateAllSyncQueries = () => {
+      const now = Date.now();
+      if (now - lastWakeInvalidateRef.current <= 2_000) return;
+      lastWakeInvalidateRef.current = now;
+
+      void qc.invalidateQueries({ queryKey: AUTH_ME_KEY });
       void qc.invalidateQueries({ queryKey: ['overview'] });
       void qc.invalidateQueries({ queryKey: ['accounts'] });
+      void qc.invalidateQueries({ queryKey: ['categories'] });
       void qc.invalidateQueries({ queryKey: ['transactions'] });
       void qc.invalidateQueries({ queryKey: ['budgets'] });
       void qc.invalidateQueries({ queryKey: ['goals'] });
       void qc.invalidateQueries({ queryKey: ['analytics'] });
-      void qc.invalidateQueries({ queryKey: ['games'] });
+      invalidateGameQueries();
       void qc.invalidateQueries({ queryKey: ['together'] });
       void qc.invalidateQueries({ queryKey: ['challenges'] });
       void qc.invalidateQueries({ queryKey: ['purchases'] });
@@ -76,6 +122,11 @@ export function useRealtimeSync(enabled: boolean): void {
         clearTimeout(pongTimeoutTimer);
         pongTimeoutTimer = null;
       }
+      for (const type of ['view', 'visibility'] as const) {
+        const timer = presenceTimers[type];
+        if (timer) clearTimeout(timer);
+        presenceTimers[type] = null;
+      }
     };
 
     const scheduleReconnect = () => {
@@ -90,19 +141,47 @@ export function useRealtimeSync(enabled: boolean): void {
       }, baseDelay + jitter);
     };
 
-    const sendVisibility = () => {
+    const sendPresence = (
+      type: 'view' | 'visibility',
+      getPayload: () => Record<string, unknown>,
+      force = false,
+    ) => {
       if (!ws || ws.readyState !== WebSocket.OPEN) return;
+      const lastSentAt = type === 'view' ? lastViewSentAt : lastVisibilitySentAt;
+      const elapsed = Date.now() - lastSentAt;
+      if (!force && elapsed < PRESENCE_THROTTLE_MS) {
+        if (!presenceTimers[type]) {
+          presenceTimers[type] = setTimeout(() => {
+            presenceTimers[type] = null;
+            sendPresence(type, getPayload);
+          }, PRESENCE_THROTTLE_MS - elapsed);
+        }
+        return;
+      }
+      const timer = presenceTimers[type];
+      if (timer) clearTimeout(timer);
+      presenceTimers[type] = null;
       try {
-        ws.send(
-          JSON.stringify({
-            type: 'visibility',
-            visible: document.visibilityState === 'visible',
-          }),
-        );
+        ws.send(JSON.stringify({ type, ...getPayload() }));
+        const sentAt = Date.now();
+        if (type === 'view') lastViewSentAt = sentAt;
+        else lastVisibilitySentAt = sentAt;
       } catch {
         // ignore
       }
     };
+
+    const sendVisibility = (force = false) =>
+      sendPresence(
+        'visibility',
+        () => ({ visible: document.visibilityState === 'visible' }),
+        force,
+      );
+
+    const sendActiveView = (force = false) =>
+      sendPresence('view', () => ({ matchKey: activeMatchKeyRef.current }), force);
+
+    sendActiveViewRef.current = sendActiveView;
 
     const sendAppPing = (timeoutMs = 5_000) => {
       if (!ws || ws.readyState !== WebSocket.OPEN) {
@@ -115,14 +194,26 @@ export function useRealtimeSync(enabled: boolean): void {
       try {
         ws.send(JSON.stringify({ type: 'ping', ts: Date.now() }));
         pongTimeoutTimer = setTimeout(() => {
-          // Zombie socket (common after iOS background suspension): force reconnect
-          if (ws) {
-            try {
-              ws.close();
-            } catch {
-              // ignore
-            }
+          // Zombie socket (common after iOS background suspension): detach immediately
+          // instead of waiting for a slow `onclose`, then reconnect right away.
+          if (!ws || disposed) return;
+          const stale = ws;
+          ws = null;
+          if (socketRef.current === stale) {
+            socketRef.current = null;
           }
+          stale.onopen = null;
+          stale.onclose = null;
+          stale.onerror = null;
+          stale.onmessage = null;
+          clearTimers();
+          setPartnerPresence(false, null);
+          try {
+            stale.close();
+          } catch {
+            // ignore
+          }
+          connect();
         }, timeoutMs);
       } catch {
         scheduleReconnect();
@@ -149,20 +240,25 @@ export function useRealtimeSync(enabled: boolean): void {
       }
 
       const socket = ws;
+      socketRef.current = socket;
 
       socket.onopen = () => {
         if (disposed || ws !== socket) return;
         const isReconnect = hasConnectedOnce;
         hasConnectedOnce = true;
         retryAttempt = 0;
+        consecutiveAbnormalCloses = 0;
         setStatus('connected');
-        sendVisibility();
+        sendVisibility(true);
+        sendActiveView(true);
 
-        // Catch up any moves / sync events that happened while socket was disconnected
+        // Catch up any moves / sync events that happened while socket was disconnected.
+        // Skip /api/health inside checkForAppUpdate because invalidating ['health'] already fetches it
+        // (and App.tsx reports the updated server version via reportServerVersion).
         if (isReconnect) {
           invalidateAllSyncQueries();
           void qc.invalidateQueries({ queryKey: ['health'] });
-          void checkForAppUpdate({ force: true, silent: true });
+          void checkForAppUpdate({ force: true, silent: true, skipHealth: true });
         }
 
         heartbeatTimer = setInterval(() => {
@@ -180,12 +276,16 @@ export function useRealtimeSync(enabled: boolean): void {
               pongTimeoutTimer = null;
             }
           } else if (msg.type === 'connected') {
-            setPartnerOnline(msg.partnerOnline);
+            setPartnerPresence(msg.partnerOnline, msg.partnerMatchKey ?? null);
           } else if (msg.type === 'presence') {
-            setPartnerOnline(msg.partnerOnline);
+            setPartnerPresence(msg.partnerOnline, msg.partnerMatchKey ?? null);
           } else if (msg.type === 'sync') {
             const seen = new Set<string>();
             for (const entity of msg.entities) {
+              if (entity === 'games') {
+                invalidateGameQueries();
+                continue;
+              }
               for (const key of ENTITY_TO_QUERY_KEYS[entity] ?? []) {
                 const k = key.join(':');
                 if (!seen.has(k)) {
@@ -204,14 +304,37 @@ export function useRealtimeSync(enabled: boolean): void {
         if (ws === socket) {
           ws = null;
         }
+        if (socketRef.current === socket) {
+          socketRef.current = null;
+        }
         clearTimers();
-        setPartnerOnline(false);
+        setPartnerPresence(false, null);
         if (disposed) return;
 
         // 4401: server explicitly revoked this session — refresh auth state immediately instead of reconnecting
         if (event.code === 4401) {
           void qc.invalidateQueries({ queryKey: AUTH_ME_KEY });
           return;
+        }
+
+        // 4408 (WS_CLOSE_REPLACED): a newer tab/connection of the same user evicted this socket.
+        // Stop background reconnect ping-pong; `handleWakeUp` reconnects when the user returns to this tab.
+        if (event.code === 4408) {
+          setStatus('offline');
+          return;
+        }
+
+        // Browsers report HTTP 401 during the WS handshake as close code 1006.
+        // Re-check auth after repeated abnormal closes while online so an expired session stops retrying forever.
+        if (
+          event.code === 1006 &&
+          !event.wasClean &&
+          (typeof navigator === 'undefined' || navigator.onLine)
+        ) {
+          consecutiveAbnormalCloses += 1;
+          if (consecutiveAbnormalCloses === 2 || consecutiveAbnormalCloses % 5 === 0) {
+            void qc.invalidateQueries({ queryKey: AUTH_ME_KEY });
+          }
         }
 
         scheduleReconnect();
@@ -242,12 +365,8 @@ export function useRealtimeSync(enabled: boolean): void {
         sendAppPing(3_000);
       }
 
-      // Throttle query invalidation to at most once every 2s on wake events
-      const now = Date.now();
-      if (now - lastWakeInvalidateRef.current > 2_000) {
-        lastWakeInvalidateRef.current = now;
-        invalidateAllSyncQueries();
-      }
+      // Shared 2s throttle with socket.onopen avoids double refetch storms on wake+reconnect
+      invalidateAllSyncQueries();
     };
 
     connect();
@@ -269,7 +388,9 @@ export function useRealtimeSync(enabled: boolean): void {
         ws.close();
         ws = null;
       }
+      socketRef.current = null;
+      sendActiveViewRef.current = null;
       reset();
     };
-  }, [enabled, qc, setStatus, setPartnerOnline, reset]);
+  }, [enabled, qc, setStatus, setPartnerPresence, reset]);
 }

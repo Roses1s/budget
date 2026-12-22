@@ -1,13 +1,39 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+ALLOW_MISSING=0
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --allow-missing)
+      ALLOW_MISSING=1
+      shift
+      ;;
+    *)
+      echo "[backup][ERROR] Unknown argument: $1" >&2
+      exit 2
+      ;;
+  esac
+done
+
+ENV_FILE="${ENV_FILE:-/opt/tanyavanya/.env}"
+if [[ -z "${DATABASE_PATH:-}" && -r "$ENV_FILE" ]]; then
+  set -a
+  # shellcheck disable=SC1090
+  source "$ENV_FILE"
+  set +a
+fi
+
 DB_PATH="${DATABASE_PATH:-/opt/tanyavanya/data/budget.db}"
 BACKUP_DIR="${BACKUP_DIR:-/opt/tanyavanya/backups}"
 RETENTION_COUNT="${RETENTION_COUNT:-14}"
 
 if [[ ! -f "$DB_PATH" ]]; then
-  echo "[backup] Database file not found at $DB_PATH — skipping."
-  exit 0
+  if [[ "$ALLOW_MISSING" -eq 1 ]]; then
+    echo "[backup] Database file not found at $DB_PATH — skipping (--allow-missing)."
+    exit 0
+  fi
+  echo "[backup][ERROR] Database file not found at $DB_PATH (ENV_FILE=${ENV_FILE})." >&2
+  exit 1
 fi
 
 mkdir -p "$BACKUP_DIR"

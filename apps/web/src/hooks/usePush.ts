@@ -105,7 +105,12 @@ export function usePushAutoSync(enabled: boolean): void {
   const syncedEndpointRef = useRef<string | null>(null);
 
   useEffect(() => {
-    if (!enabled || !isWebPushSupported()) return;
+    if (!enabled) {
+      // Reset so logging back in or switching accounts without a full reload re-registers the endpoint
+      syncedEndpointRef.current = null;
+      return;
+    }
+    if (!isWebPushSupported()) return;
     if (Notification.permission !== 'granted') return;
 
     let cancelled = false;

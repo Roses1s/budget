@@ -131,7 +131,7 @@ const FAQ_GROUPS: readonly FaqGroup[] = [
         id: 'ideas-coupons',
         question: 'Как работают «Идеи для свиданий», свайпы и Купоны?',
         answer:
-          'В «Идеях» можно добавлять свои варианты или выбирать из 47 готовых пресетов с фильтром по бюджету и сезону, запускать режим «Свайпы вдвоём» (как только оба нажали «Хочу!» — сразу фиксируется совпадение «Мэтч!») или крутить Рулетку. «Купоны» — сертификаты друг другу; их можно подарить вручную или выиграть в «Партии на желание» в Морском бое и УНО.',
+          'В «Идеях» можно добавлять свои варианты или выбирать из 47 готовых пресетов с фильтром по бюджету и сезону, запускать режим «Свайпы вдвоём» (как только оба нажали «Хочу!» — сразу фиксируется совпадение «Мэтч!») или крутить Рулетку. «Купоны» — сертификаты друг другу; их можно подарить вручную или выиграть в «Партии на желание» в любой из четырёх мини-игр.',
       },
     ],
   },
@@ -209,7 +209,7 @@ export function FaqPage() {
           onChange={(e) => setQuery(e.target.value)}
           placeholder="Поиск по вопросам..."
           aria-label="Поиск по FAQ"
-          className="h-10 w-full rounded-xl border border-border bg-surface pl-10 pr-3.5 text-sm text-text outline-none placeholder:text-text-muted focus:border-accent"
+          className="h-10 w-full rounded-xl border border-border bg-surface pl-10 pr-3.5 text-base text-text outline-none placeholder:text-text-muted focus:border-accent lg:text-sm"
         />
       </div>
 

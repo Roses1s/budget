@@ -17,7 +17,7 @@
     "dev": "pnpm --parallel --filter @budget/api --filter @budget/web dev",
     "dev:api": "pnpm --filter @budget/api dev",
     "dev:web": "pnpm --filter @budget/web dev",
-    "build": "pnpm --filter @budget/shared build && pnpm --filter @budget/api build && pnpm --filter @budget/web build && node scripts/check-csp-hash.mjs",
+    "build": "pnpm --filter @budget/shared build && pnpm --filter @budget/api build && pnpm --filter @budget/web build && node scripts/check-web-bundle.mjs && node scripts/check-csp-hash.mjs",
     "typecheck": "pnpm --filter @budget/shared build && pnpm -r typecheck",
     "lint": "eslint .",
     "format": "prettier --write .",

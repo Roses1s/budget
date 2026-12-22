@@ -1,3 +1,4 @@
+import { pluralizeRu, QUIZ_TEMPLATE_COUNT } from '@budget/shared';
 import { Grid3x3, HeartHandshake, Ship, Sparkles } from 'lucide-react';
 import { lazy } from 'react';
 import { type GameModule } from './types';
@@ -37,7 +38,7 @@ export const GAME_MODULES: readonly GameModule[] = [
   {
     id: 'quiz',
     title: 'Как хорошо ты меня знаешь',
-    subtitle: 'Вопросы о себе и слепой блиц на совпадение · 72 вопроса в 4 категориях',
+    subtitle: `Вопросы о себе и слепой блиц на совпадение · ${QUIZ_TEMPLATE_COUNT} ${pluralizeRu(QUIZ_TEMPLATE_COUNT, 'вопрос', 'вопроса', 'вопросов')} в 4 категориях`,
     playersLabel: '2 игрока',
     icon: HeartHandshake,
     accentColor: '#e11d48',

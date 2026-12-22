@@ -18,11 +18,13 @@ export type WsServerMessage =
       type: 'connected';
       userId: string;
       partnerOnline: boolean;
+      partnerMatchKey?: string | null;
       serverTime: number;
     }
   | {
       type: 'presence';
       partnerOnline: boolean;
+      partnerMatchKey?: string | null;
     }
   | {
       type: 'sync';
@@ -43,4 +45,8 @@ export type WsClientMessage =
   | {
       type: 'visibility';
       visible: boolean;
+    }
+  | {
+      type: 'view';
+      matchKey: string | null;
     };

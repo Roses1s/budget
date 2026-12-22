@@ -21,7 +21,7 @@ import {
   type RegisterPasskeyInput,
 } from '../lib/webauthn';
 import { useAppLockStore } from '../store/appLock';
-import { AUTH_ME_KEY } from './useAuth';
+import { applyAuthenticatedSession, AUTH_ME_KEY } from './useAuth';
 
 export const AUTH_PASSKEYS_KEY = ['auth', 'passkeys'] as const;
 
@@ -100,7 +100,7 @@ export function useRenamePasskeyMutation() {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: ({ id, deviceName }: RenamePasskeyInput & { id: string }) =>
-      apiFetch<{ passkey: PasskeyDto }>(`/api/auth/passkeys/${id}`, {
+      apiFetch<{ passkey: PasskeyDto }>(`/api/auth/passkeys/${encodeURIComponent(id)}`, {
         method: 'PATCH',
         body: JSON.stringify({ deviceName }),
       }),
@@ -114,7 +114,7 @@ export function useDeletePasskeyMutation() {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: (id: string) =>
-      apiFetch<{ ok: true; user: UserDto }>(`/api/auth/passkeys/${id}`, {
+      apiFetch<{ ok: true; user: UserDto }>(`/api/auth/passkeys/${encodeURIComponent(id)}`, {
         method: 'DELETE',
       }),
     onSuccess: ({ user }) => {
@@ -136,9 +136,7 @@ export function usePasskeyLoginMutation() {
     mutationFn: (useBrowserAutofill: boolean) => loginWithPasskey(useBrowserAutofill),
     onSuccess: (data) => {
       setConfiguredBiometricOnDevice(data.user.passkeyCount > 0);
-      useAppLockStore.getState().markFreshlyUnlocked();
-      queryClient.setQueryData(AUTH_ME_KEY, data);
-      void queryClient.invalidateQueries();
+      applyAuthenticatedSession(queryClient, data);
     },
   });
 }

@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest';
 import {
   chooseBotShot,
   formatCoord,
+  generateCenterFleet,
+  generateCornerFleet,
   generateEdgeFleet,
   generateRandomFleet,
   getFleetTierCounts,
@@ -11,10 +13,18 @@ import {
   type ShotRecord,
 } from './battleship.js';
 
+function createSeededRng(seed: number): () => number {
+  let state = seed >>> 0;
+  return () => {
+    state = (Math.imul(state, 1_664_525) + 1_013_904_223) >>> 0;
+    return state / 0x1_0000_0000;
+  };
+}
+
 describe('Battleship pure engine & Bot AI', () => {
   it('generates valid 10-ship fleets reliably (no overlaps or diagonal touches)', () => {
     for (let i = 0; i < 20; i++) {
-      const fleet = generateRandomFleet();
+      const fleet = generateRandomFleet(createSeededRng(i + 1));
       expect(fleet).toHaveLength(10);
       expect(validateFleetPlacement(fleet)).toEqual({ valid: true });
     }
@@ -83,7 +93,7 @@ describe('Battleship pure engine & Bot AI', () => {
   it('medium bot targets orthogonal neighbors on 1 hit and finishes along axis on 2 collinear hits', () => {
     const singleHit: ShotRecord[] = [{ x: 4, y: 4, result: 'hit' }];
     for (let i = 0; i < 10; i++) {
-      const pick = chooseBotShot(singleHit, 'medium');
+      const pick = chooseBotShot(singleHit, 'medium', createSeededRng(i + 101));
       const manhattan = Math.abs(pick.x - 4) + Math.abs(pick.y - 4);
       expect(manhattan).toBe(1);
     }
@@ -93,15 +103,28 @@ describe('Battleship pure engine & Bot AI', () => {
       { x: 5, y: 4, result: 'hit' },
     ];
     for (let i = 0; i < 10; i++) {
-      const pick = chooseBotShot(horizontalHits, 'medium');
+      const pick = chooseBotShot(horizontalHits, 'medium', createSeededRng(i + 201));
       expect(pick.y).toBe(4);
       expect([3, 6]).toContain(pick.x);
     }
   });
 
+  it('medium bot keeps separate wounded ships on the same row in independent hit groups (G-022)', () => {
+    const separatedShips: ShotRecord[] = [
+      { x: 2, y: 4, result: 'hit' },
+      { x: 3, y: 4, result: 'hit' },
+      { x: 7, y: 4, result: 'hit' },
+      { x: 8, y: 4, result: 'hit' },
+    ];
+
+    // The first group should be extended at its own end (x=4), not only at
+    // the outermost ends of both groups (x=1 and x=9).
+    expect(chooseBotShot(separatedShips, 'medium', () => 0.3)).toEqual({ x: 4, y: 4 });
+  });
+
   it('hard probability-density bot prioritizes center on empty board and finishes wounded axis', () => {
     // On an empty board, center cells (4..5, 4..5) have highest placement density
-    const firstPick = chooseBotShot([], 'hard');
+    const firstPick = chooseBotShot([], 'hard', createSeededRng(301));
     expect(firstPick.x).toBeGreaterThanOrEqual(3);
     expect(firstPick.x).toBeLessThanOrEqual(6);
     expect(firstPick.y).toBeGreaterThanOrEqual(3);
@@ -113,7 +136,7 @@ describe('Battleship pure engine & Bot AI', () => {
       { x: 5, y: 4, result: 'hit' },
     ];
     for (let i = 0; i < 10; i++) {
-      const pick = chooseBotShot(horizontalHits, 'hard', Math.random, [4, 3, 2, 1]);
+      const pick = chooseBotShot(horizontalHits, 'hard', createSeededRng(i + 401), [4, 3, 2, 1]);
       expect(pick.y).toBe(4);
       expect([3, 6]).toContain(pick.x);
     }
@@ -121,7 +144,7 @@ describe('Battleship pure engine & Bot AI', () => {
 
   it('generates valid edge-preset fleets, formats Russian coords, and tracks fleet tiers', () => {
     for (let i = 0; i < 10; i++) {
-      const edgeFleet = generateEdgeFleet();
+      const edgeFleet = generateEdgeFleet(createSeededRng(i + 501));
       expect(edgeFleet).toHaveLength(10);
       expect(validateFleetPlacement(edgeFleet)).toEqual({ valid: true });
     }
@@ -129,7 +152,7 @@ describe('Battleship pure engine & Bot AI', () => {
     expect(formatCoord(0, 0)).toBe('А1');
     expect(formatCoord(9, 9)).toBe('К10');
 
-    const fleet = generateRandomFleet();
+    const fleet = generateRandomFleet(createSeededRng(601));
     const initialTiers = getFleetTierCounts(fleet, []);
     expect(initialTiers).toEqual([
       { length: 4, total: 1, alive: 1 },
@@ -137,5 +160,40 @@ describe('Battleship pure engine & Bot AI', () => {
       { length: 2, total: 3, alive: 3 },
       { length: 1, total: 4, alive: 4 },
     ]);
+  });
+
+  it('generates valid corner and center preset fleets reliably', () => {
+    for (let i = 0; i < 15; i += 1) {
+      const corner = generateCornerFleet(createSeededRng(i + 701));
+      expect(corner).toHaveLength(10);
+      expect(validateFleetPlacement(corner)).toEqual({ valid: true });
+
+      const center = generateCenterFleet(createSeededRng(i + 801));
+      expect(center).toHaveLength(10);
+      expect(validateFleetPlacement(center)).toEqual({ valid: true });
+    }
+  });
+
+  it('rejects malformed fleet entries from untrusted storage (G-015)', () => {
+    const valid = generateRandomFleet(createSeededRng(901));
+    expect(validateFleetPlacement(null as unknown as typeof valid).valid).toBe(false);
+
+    const withNull = [...valid];
+    withNull[0] = null as unknown as (typeof valid)[number];
+    expect(validateFleetPlacement(withNull).valid).toBe(false);
+
+    const badOrientation = valid.map((s, i) =>
+      i === 0 ? ({ ...s, orientation: 'diag' } as unknown as (typeof valid)[number]) : s,
+    );
+    expect(validateFleetPlacement(badOrientation).valid).toBe(false);
+
+    const fractional = valid.map((s, i) => (i === 0 ? { ...s, x: s.x + 0.5 } : s));
+    expect(validateFleetPlacement(fractional).valid).toBe(false);
+
+    const emptyId = valid.map((s, i) => (i === 0 ? { ...s, id: '   ' } : s));
+    expect(validateFleetPlacement(emptyId).valid).toBe(false);
+
+    const longId = valid.map((s, i) => (i === 0 ? { ...s, id: 'x'.repeat(33) } : s));
+    expect(validateFleetPlacement(longId).valid).toBe(false);
   });
 });

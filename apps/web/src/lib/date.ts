@@ -1,37 +1,19 @@
+import { currentMoscowDate, getMonthDateRange, shiftMonth } from '@budget/shared';
+
 export function todayIso(): string {
-  const parts = new Intl.DateTimeFormat('en-CA', {
-    timeZone: 'Europe/Moscow',
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-  }).formatToParts(new Date());
-  const y = parts.find((p) => p.type === 'year')?.value ?? '2026';
-  const m = parts.find((p) => p.type === 'month')?.value ?? '01';
-  const d = parts.find((p) => p.type === 'day')?.value ?? '01';
-  return `${y}-${m}-${d}`;
+  return currentMoscowDate();
 }
 
 export function currentMonthIso(): string {
-  return todayIso().slice(0, 7);
+  return currentMoscowDate().slice(0, 7);
 }
 
 export function shiftMonthIso(month: string, delta: number): string {
-  const [yStr, mStr] = month.split('-');
-  const y = Number(yStr);
-  const m = Number(mStr);
-  const dt = new Date(Date.UTC(y, m - 1 + delta, 1));
-  return `${dt.getUTCFullYear()}-${String(dt.getUTCMonth() + 1).padStart(2, '0')}`;
+  return shiftMonth(month, delta);
 }
 
 export function monthDateRange(month: string): { from: string; to: string } {
-  const [yStr, mStr] = month.split('-');
-  const y = Number(yStr);
-  const m = Number(mStr);
-  const lastDay = new Date(Date.UTC(y, m, 0)).getUTCDate();
-  return {
-    from: `${month}-01`,
-    to: `${month}-${String(lastDay).padStart(2, '0')}`,
-  };
+  return getMonthDateRange(month);
 }
 
 const fullDateFmt = new Intl.DateTimeFormat('ru-RU', {
@@ -93,4 +75,26 @@ export function formatRuShortMonth(monthIso: string): string {
   if (!y || !m) return monthIso;
   const formatted = shortMonthFmt.format(new Date(Date.UTC(y, m - 1, 1))).replace(/\.$/, '');
   return formatted.charAt(0).toUpperCase() + formatted.slice(1);
+}
+
+export function formatRelativeAgo(ts: number, nowMs: number = Date.now()): string {
+  const diffSec = Math.max(0, Math.floor((nowMs - ts) / 1000));
+  if (diffSec < 60) return 'только что';
+  const diffMin = Math.floor(diffSec / 60);
+  if (diffMin < 60) return `${diffMin} мин назад`;
+  const diffHours = Math.floor(diffMin / 60);
+  if (diffHours < 24) return `${diffHours} ч назад`;
+  const diffDays = Math.floor(diffHours / 24);
+  if (diffDays === 1) return 'вчера';
+  if (diffDays < 30) return `${diffDays} дн назад`;
+  return formatRuShortDate(currentMoscowDate(ts));
+}
+
+export function formatDurationShort(remainingMs: number): string {
+  const totalMin = Math.max(1, Math.ceil(remainingMs / 60_000));
+  const hours = Math.floor(totalMin / 60);
+  const mins = totalMin % 60;
+  if (hours > 0 && mins > 0) return `${hours} ч ${mins} мин`;
+  if (hours > 0) return `${hours} ч`;
+  return `${mins} мин`;
 }

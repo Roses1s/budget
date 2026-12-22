@@ -1,4 +1,4 @@
-import { GAME_WAGER_PRESETS } from '@budget/shared';
+import { GAME_WAGER_MAX_LENGTH, GAME_WAGER_PRESETS } from '@budget/shared';
 import { Gift } from 'lucide-react';
 import { triggerHaptic } from '../../lib/haptics';
 
@@ -22,11 +22,11 @@ export function GameWagerPicker({
       </div>
       <input
         type="text"
-        maxLength={80}
+        maxLength={GAME_WAGER_MAX_LENGTH}
         value={value}
         onChange={(e) => onChange(e.target.value)}
         placeholder="Например, кофе в постель"
-        className="h-10 w-full rounded-xl border border-border bg-surface px-3 text-sm text-text outline-none placeholder:text-text-muted focus:border-accent"
+        className="h-10 w-full rounded-xl border border-border bg-surface px-3 text-base text-text outline-none placeholder:text-text-muted focus:border-accent lg:text-sm"
       />
       <div className="flex flex-wrap gap-1.5">
         {GAME_WAGER_PRESETS.map((preset) => {

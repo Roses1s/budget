@@ -7,7 +7,8 @@ import {
 } from '@budget/shared';
 import { describe, expect, it } from 'vitest';
 import { WebSocket } from 'ws';
-import { createTestHarness } from './test-helpers.js';
+import { gameMatches } from '../db/schema.js';
+import { createSeededRng, createTestHarness } from './test-helpers.js';
 
 const VANYA = { email: 'vanya@tanyavanya.ru', password: 'Password123!' };
 const TANYA = { email: 'tanya@tanyavanya.ru', password: 'Password456!' };
@@ -201,7 +202,7 @@ describe('Stage 5: Battleship API, Bot, PvP & Zero-Ship-Leak Guarantee', () => {
         method: 'POST',
         url: `/api/games/battleship/matches/${created.id}/fleet`,
         headers: { cookie: vanyaCookie },
-        payload: { ships: generateRandomFleet() },
+        payload: { ships: generateRandomFleet(createSeededRng(101)) },
       });
       expect(fleetRes.statusCode).toBe(200);
       const playing = fleetRes.json<{ match: BattleshipMatchStateDto }>().match;
@@ -260,7 +261,7 @@ describe('Stage 5: Battleship API, Bot, PvP & Zero-Ship-Leak Guarantee', () => {
         method: 'POST',
         url: `/api/games/battleship/matches/${salvoMatch.id}/fleet`,
         headers: { cookie: vanyaCookie },
-        payload: { ships: generateRandomFleet() },
+        payload: { ships: generateRandomFleet(createSeededRng(201)) },
       });
       expect(salvoFleet.statusCode).toBe(200);
       const started = salvoFleet.json<{ match: BattleshipMatchStateDto }>().match;
@@ -333,13 +334,13 @@ describe('Stage 5: Battleship API, Bot, PvP & Zero-Ship-Leak Guarantee', () => {
         method: 'POST',
         url: `/api/games/battleship/matches/${pvp.id}/fleet`,
         headers: { cookie: vanyaCookie },
-        payload: { ships: generateRandomFleet() },
+        payload: { ships: generateRandomFleet(createSeededRng(301)) },
       });
       await h.app.inject({
         method: 'POST',
         url: `/api/games/battleship/matches/${pvp.id}/fleet`,
         headers: { cookie: tanyaCookie },
-        payload: { ships: generateRandomFleet() },
+        payload: { ships: generateRandomFleet(createSeededRng(302)) },
       });
       await h.app.inject({
         method: 'POST',
@@ -535,7 +536,7 @@ describe('Stage 5: Battleship API, Bot, PvP & Zero-Ship-Leak Guarantee', () => {
       expect(createPvp3.statusCode).toBe(201);
       const pvp3 = createPvp3.json<{ match: BattleshipMatchStateDto }>().match;
 
-      // Cancelling during setup abandons the match -> wager cannot be claimed (400)
+      // Cancelling during setup abandons the match -> wager cannot be claimed (409)
       await h.app.inject({
         method: 'POST',
         url: `/api/games/battleship/matches/${pvp3.id}/surrender`,
@@ -547,6 +548,104 @@ describe('Stage 5: Battleship API, Bot, PvP & Zero-Ship-Leak Guarantee', () => {
         headers: { cookie: vanyaCookie },
       });
       expect(abandonedClaim.statusCode).toBe(409);
+
+      // Rematch after abandoned wagered match is allowed and resets wager to null
+      const abandonedRematch = await h.app.inject({
+        method: 'POST',
+        url: `/api/games/battleship/matches/${pvp3.id}/rematch`,
+        headers: { cookie: vanyaCookie },
+      });
+      expect(abandonedRematch.statusCode).toBe(201);
+      const rmMatch = abandonedRematch.json<{ match: BattleshipMatchStateDto }>().match;
+      expect(rmMatch.wager).toBeNull();
+    } finally {
+      await h.close();
+    }
+  });
+
+  it('R3: G-038 restricts bestAccuracyPercent/fastestWinMoves to PvP with hits>=20 and pvpCurrentStreak to count>=2', async () => {
+    const h = await createTestHarness();
+    try {
+      const vanyaCookie = await h.loginAs(VANYA.email, VANYA.password);
+      const tanyaCookie = await h.loginAs(TANYA.email, TANYA.password);
+      const vanyaId = (
+        await h.app.inject({ method: 'GET', url: '/api/auth/me', headers: { cookie: vanyaCookie } })
+      ).json<{ user: { id: string } }>().user.id;
+      const tanyaId = (
+        await h.app.inject({ method: 'GET', url: '/api/auth/me', headers: { cookie: tanyaCookie } })
+      ).json<{ user: { id: string } }>().user.id;
+      const ts = h.getTime();
+      const makeShots = (count: number) =>
+        Array.from({ length: count }, (_, i) => ({
+          x: i % 10,
+          y: Math.floor(i / 10),
+          result: 'hit',
+          at: ts,
+        }));
+      const emptyBoard = (hits: number) => ({
+        ready: true,
+        ships: [],
+        shotsReceived: makeShots(hits),
+      });
+
+      h.dbCtx.db
+        .insert(gameMatches)
+        .values([
+          // Bot 20/20 win -> must NOT count toward PvP records
+          {
+            id: 'bs-bot-perfect',
+            gameId: 'battleship',
+            mode: 'bot_easy',
+            status: 'finished',
+            player1Id: vanyaId,
+            player2Id: null,
+            turnPlayer: 'p1',
+            winnerRole: 'p1',
+            stateJson: JSON.stringify({
+              rules: 'classic',
+              p1: emptyBoard(0),
+              p2: emptyBoard(20),
+              shotsLog: [],
+            }),
+            createdAt: ts - 2000,
+            updatedAt: ts - 2000,
+            finishedAt: ts - 2000,
+          },
+          // PvP early surrender after 5/5 hits -> must NOT count as 100% accuracy; streak 1 -> null
+          {
+            id: 'bs-pvp-early',
+            gameId: 'battleship',
+            mode: 'pvp',
+            status: 'finished',
+            player1Id: vanyaId,
+            player2Id: tanyaId,
+            turnPlayer: 'p1',
+            winnerRole: 'p1',
+            stateJson: JSON.stringify({
+              rules: 'classic',
+              p1: emptyBoard(0),
+              p2: emptyBoard(5),
+              shotsLog: [],
+            }),
+            createdAt: ts - 1000,
+            updatedAt: ts - 1000,
+            finishedAt: ts - 1000,
+          },
+        ])
+        .run();
+
+      const list1 = (
+        await h.app.inject({
+          method: 'GET',
+          url: '/api/games/battleship/matches',
+          headers: { cookie: vanyaCookie },
+        })
+      ).json<BattleshipListResponse>();
+      expect(list1.stats.bestAccuracyPercent).toBeNull();
+      expect(list1.stats.fastestWinMoves).toBeNull();
+      expect(list1.stats.pvpCurrentStreak).toBeNull();
+      expect(list1.stats.botWins).toBe(1);
+      expect(list1.stats.pvpMyWins).toBe(1);
     } finally {
       await h.close();
     }

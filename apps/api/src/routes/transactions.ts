@@ -1,219 +1,57 @@
+/**
+ * CRUD-маршруты операций (`/api/transactions*`) и быстрых шаблонов (`/api/transactions/quick-templates`).
+ * Валидация, пересчёт балансов и маппинг DTO вынесены в `services/transactions.ts`,
+ * а сводка `/api/overview` — в `routes/overview.ts`.
+ */
 import {
   createTransactionSchema,
   listTransactionsQuerySchema,
   updateTransactionSchema,
-  type CreateTransactionInput,
-  type OverviewBudgetSummaryDto,
-  type OverviewResponse,
   type QuickTransactionTemplateDto,
-  type TransactionDto,
+  type SyncEntity,
   type TransactionsListResponse,
 } from '@budget/shared';
-import { and, asc, desc, eq, gte, lte, or, sql } from 'drizzle-orm';
-import { alias } from 'drizzle-orm/sqlite-core';
+import { and, desc, eq, gte, lte, or, sql } from 'drizzle-orm';
 import { type FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { type AppDb } from '../db/index.js';
-import {
-  accounts,
-  budgets,
-  categories,
-  transactions,
-  users,
-  type AccountRow,
-  type TransactionRow,
-} from '../db/schema.js';
+import { accounts, categories, transactions, users } from '../db/schema.js';
 import { type AppEnv } from '../env.js';
 import { generateId } from '../lib/crypto.js';
-import { currentMoscowMonth, getMonthDateRange } from '../lib/date.js';
+import { currentMoscowDate } from '../lib/date.js';
 import { HttpError } from '../lib/errors.js';
 import { createRequireAuth } from '../plugins/auth.js';
 import { formatPushMoney, type PushService } from '../push/service.js';
 import { type RealtimeHub } from '../realtime/hub.js';
-import { canAccessAccount, toAccountDto } from './accounts.js';
+import {
+  applyTransactionEffect,
+  canAccessExistingTransaction,
+  createTransactionAliases,
+  fetchTransactionDto,
+  mapTransactionRowToDto,
+  transactionDtoSelectFields,
+  validateTransactionSemantics,
+} from '../services/transactions.js';
 
 const idParamSchema = z.object({
   id: z.string().min(1),
 });
 
-const overviewQuerySchema = z.object({
-  month: z
-    .string()
-    .regex(/^\d{4}-\d{2}$/, 'Формат месяца: YYYY-MM')
-    .optional(),
-  accountId: z.string().min(1).max(80).optional(),
-});
-
-type DbLike = Pick<AppDb, 'select' | 'insert' | 'update' | 'delete'>;
-
-function assertAccountAccessible(db: DbLike, accountId: string, userId: string): AccountRow {
-  const acc = db.select().from(accounts).where(eq(accounts.id, accountId)).get();
-  if (!acc || !canAccessAccount(acc, userId)) {
-    throw new HttpError(404, 'Счёт не найден');
-  }
-  return acc;
-}
-
-function applyBalanceDelta(db: DbLike, accountId: string, delta: number, timestamp: number): void {
-  db.update(accounts)
-    .set({
-      balance: sql`${accounts.balance} + ${delta}`,
-      updatedAt: timestamp,
-    })
-    .where(eq(accounts.id, accountId))
-    .run();
-}
-
-function applyTransactionEffect(
-  db: DbLike,
-  tx: {
-    type: 'expense' | 'income' | 'transfer';
-    amount: number;
-    accountId: string;
-    toAccountId: string | null;
-  },
-  direction: 1 | -1,
-  timestamp: number,
+function broadcastTransactionChange(
+  hub: RealtimeHub | undefined,
+  actorId: string,
+  onlyPersonal: boolean,
 ): void {
-  const signed = tx.amount * direction;
-  if (tx.type === 'expense') {
-    applyBalanceDelta(db, tx.accountId, -signed, timestamp);
-  } else if (tx.type === 'income') {
-    applyBalanceDelta(db, tx.accountId, signed, timestamp);
-  } else {
-    if (!tx.toAccountId) {
-      throw new HttpError(400, 'Для перевода требуется счёт зачисления');
-    }
-    applyBalanceDelta(db, tx.accountId, -signed, timestamp);
-    applyBalanceDelta(db, tx.toAccountId, signed, timestamp);
+  if (!hub) return;
+  const entities: SyncEntity[] = ['transactions', 'accounts', 'overview', 'budgets', 'analytics'];
+  if (!onlyPersonal) {
+    entities.push('challenges');
   }
-}
-
-function validateSemantics(
-  db: DbLike,
-  input: CreateTransactionInput,
-  currentUserId: string,
-  existing?: TransactionRow,
-): { resolvedUserId: string } {
-  const fromAccount = assertAccountAccessible(db, input.accountId, currentUserId);
-  if (fromAccount.isArchived && (!existing || existing.accountId !== input.accountId)) {
-    throw new HttpError(400, 'Нельзя создать операцию по архивному счёту');
-  }
-
-  if (fromAccount.isPersonal && input.userId && input.userId !== currentUserId) {
-    throw new HttpError(400, 'Операция по личному счёту может принадлежать только владельцу счёта');
-  }
-
-  const resolvedUserId = fromAccount.isPersonal ? currentUserId : (input.userId ?? currentUserId);
-  const actor = db.select({ id: users.id }).from(users).where(eq(users.id, resolvedUserId)).get();
-  if (!actor) {
-    throw new HttpError(400, 'Указанный пользователь не найден');
-  }
-
-  if (input.type === 'transfer') {
-    if (!input.toAccountId) {
-      throw new HttpError(400, 'Выберите счёт зачисления');
-    }
-    const toAccount = assertAccountAccessible(db, input.toAccountId, currentUserId);
-    if (toAccount.isArchived && (!existing || existing.toAccountId !== input.toAccountId)) {
-      throw new HttpError(400, 'Нельзя перевести на архивный счёт');
-    }
-
-    // Confirmed Decision 1A: transfers only allowed between shared↔shared or own personal↔own personal
-    if (fromAccount.isPersonal !== toAccount.isPersonal) {
-      throw new HttpError(
-        400,
-        'Прямой перевод между личным и общим счётом запрещён. Оформите его как расход и доход.',
-      );
-    }
-  } else {
-    if (!input.categoryId) {
-      throw new HttpError(400, 'Выберите категорию');
-    }
-    const cat = db.select().from(categories).where(eq(categories.id, input.categoryId)).get();
-    if (!cat) {
-      throw new HttpError(404, 'Категория не найдена');
-    }
-    if (cat.isArchived && (!existing || existing.categoryId !== input.categoryId)) {
-      throw new HttpError(400, 'Нельзя выбрать архивную категорию');
-    }
-    if (cat.type !== input.type) {
-      throw new HttpError(400, 'Тип категории не соответствует типу операции');
-    }
-  }
-
-  return { resolvedUserId };
-}
-
-function fetchTransactionDto(db: DbLike, id: string, currentUserId: string): TransactionDto | null {
-  const fromAcc = alias(accounts, 'from_acc');
-  const toAcc = alias(accounts, 'to_acc');
-
-  const row = db
-    .select({
-      tx: transactions,
-      fromName: fromAcc.name,
-      fromIsPersonal: fromAcc.isPersonal,
-      fromOwnerId: fromAcc.ownerId,
-      toName: toAcc.name,
-      toIsPersonal: toAcc.isPersonal,
-      toOwnerId: toAcc.ownerId,
-      catName: categories.name,
-      catIcon: categories.icon,
-      catColor: categories.color,
-      userName: users.name,
-      userAvatarColor: users.avatarColor,
-    })
-    .from(transactions)
-    .innerJoin(fromAcc, eq(transactions.accountId, fromAcc.id))
-    .leftJoin(toAcc, eq(transactions.toAccountId, toAcc.id))
-    .leftJoin(categories, eq(transactions.categoryId, categories.id))
-    .innerJoin(users, eq(transactions.userId, users.id))
-    .where(eq(transactions.id, id))
-    .get();
-
-  if (!row) return null;
-
-  if (row.fromIsPersonal && row.fromOwnerId !== currentUserId) return null;
-  if (row.toIsPersonal && row.toOwnerId !== currentUserId) return null;
-
-  return {
-    id: row.tx.id,
-    type: row.tx.type,
-    amount: row.tx.amount,
-    date: row.tx.date,
-    accountId: row.tx.accountId,
-    accountName: row.fromName,
-    accountIsPersonal: row.fromIsPersonal,
-    toAccountId: row.tx.toAccountId,
-    toAccountName: row.toName ?? null,
-    categoryId: row.tx.categoryId,
-    categoryName: row.catName ?? null,
-    categoryIcon: row.catIcon ?? null,
-    categoryColor: row.catColor ?? null,
-    userId: row.tx.userId,
-    userName: row.userName,
-    userAvatarColor: row.userAvatarColor,
-    comment: row.tx.comment,
-    createdAt: row.tx.createdAt,
-    updatedAt: row.tx.updatedAt,
-  };
-}
-
-function canAccessExistingTransaction(
-  db: DbLike,
-  existing: TransactionRow,
-  userId: string,
-): boolean {
-  const fromAcc = db.select().from(accounts).where(eq(accounts.id, existing.accountId)).get();
-  if (!fromAcc || !canAccessAccount(fromAcc, userId)) return false;
-
-  if (existing.toAccountId) {
-    const toAcc = db.select().from(accounts).where(eq(accounts.id, existing.toAccountId)).get();
-    if (!toAcc || !canAccessAccount(toAcc, userId)) return false;
-  }
-
-  return true;
+  hub.broadcastSync({
+    entities,
+    actorId,
+    onlyUserId: onlyPersonal ? actorId : undefined,
+  });
 }
 
 export function registerTransactionRoutes(
@@ -227,9 +65,7 @@ export function registerTransactionRoutes(
   app.get('/api/transactions', { preHandler: [requireAuth] }, async (request) => {
     const query = listTransactionsQuerySchema.parse(request.query);
     const userId = request.currentUser.id;
-
-    const fromAcc = alias(accounts, 'from_acc');
-    const toAcc = alias(accounts, 'to_acc');
+    const { fromAcc, toAcc } = createTransactionAliases();
 
     const conditions = [
       // Strict privacy boundary: never leak partner's personal accounts
@@ -287,17 +123,7 @@ export function registerTransactionRoutes(
     const summaryExpense = Number(summaryRow?.expense ?? 0);
 
     const rows = db
-      .select({
-        tx: transactions,
-        fromName: fromAcc.name,
-        fromIsPersonal: fromAcc.isPersonal,
-        toName: toAcc.name,
-        catName: categories.name,
-        catIcon: categories.icon,
-        catColor: categories.color,
-        userName: users.name,
-        userAvatarColor: users.avatarColor,
-      })
+      .select(transactionDtoSelectFields(fromAcc, toAcc))
       .from(transactions)
       .innerJoin(fromAcc, eq(transactions.accountId, fromAcc.id))
       .leftJoin(toAcc, eq(transactions.toAccountId, toAcc.id))
@@ -309,27 +135,7 @@ export function registerTransactionRoutes(
       .offset(query.offset)
       .all();
 
-    const items: TransactionDto[] = rows.map((row) => ({
-      id: row.tx.id,
-      type: row.tx.type,
-      amount: row.tx.amount,
-      date: row.tx.date,
-      accountId: row.tx.accountId,
-      accountName: row.fromName,
-      accountIsPersonal: row.fromIsPersonal,
-      toAccountId: row.tx.toAccountId,
-      toAccountName: row.toName ?? null,
-      categoryId: row.tx.categoryId,
-      categoryName: row.catName ?? null,
-      categoryIcon: row.catIcon ?? null,
-      categoryColor: row.catColor ?? null,
-      userId: row.tx.userId,
-      userName: row.userName,
-      userAvatarColor: row.userAvatarColor,
-      comment: row.tx.comment,
-      createdAt: row.tx.createdAt,
-      updatedAt: row.tx.updatedAt,
-    }));
+    const items = rows.map(mapTransactionRowToDto);
 
     const response: TransactionsListResponse = {
       items,
@@ -353,7 +159,7 @@ export function registerTransactionRoutes(
     const id = generateId('tx');
 
     const created = db.transaction((tx) => {
-      const { resolvedUserId } = validateSemantics(tx, input, userId);
+      const { resolvedUserId } = validateTransactionSemantics(tx, input, userId);
 
       const toAccountId = input.type === 'transfer' ? (input.toAccountId ?? null) : null;
       const categoryId = input.type === 'transfer' ? null : (input.categoryId ?? null);
@@ -386,11 +192,7 @@ export function registerTransactionRoutes(
       return dto;
     });
 
-    hub?.broadcastSync({
-      entities: ['transactions', 'accounts', 'overview', 'budgets', 'analytics'],
-      actorId: userId,
-      onlyUserId: created.accountIsPersonal ? userId : undefined,
-    });
+    broadcastTransactionChange(hub, userId, created.accountIsPersonal);
 
     // Confirmed Decision 1A: never send push notifications for personal accounts
     if (!created.accountIsPersonal) {
@@ -454,7 +256,7 @@ export function registerTransactionRoutes(
       };
 
       const validated = createTransactionSchema.parse(mergedRaw);
-      const { resolvedUserId } = validateSemantics(tx, validated, userId, existing);
+      const { resolvedUserId } = validateTransactionSemantics(tx, validated, userId, existing);
 
       // Atomically reverse old balance delta and apply new balance delta
       applyTransactionEffect(tx, existing, -1, timestamp);
@@ -495,12 +297,7 @@ export function registerTransactionRoutes(
       return { dto, onlyPersonal: Boolean(oldAcc?.isPersonal) && dto.accountIsPersonal };
     });
 
-    hub?.broadcastSync({
-      entities: ['transactions', 'accounts', 'overview', 'budgets', 'analytics'],
-      actorId: userId,
-      onlyUserId: onlyPersonal ? userId : undefined,
-    });
-
+    broadcastTransactionChange(hub, userId, onlyPersonal);
     return { transaction: updated };
   });
 
@@ -521,214 +318,15 @@ export function registerTransactionRoutes(
       return Boolean(acc?.isPersonal);
     });
 
-    hub?.broadcastSync({
-      entities: ['transactions', 'accounts', 'overview', 'budgets', 'analytics'],
-      actorId: userId,
-      onlyUserId: wasPersonal ? userId : undefined,
-    });
-
+    broadcastTransactionChange(hub, userId, wasPersonal);
     return reply.code(204).send();
-  });
-
-  app.get('/api/overview', { preHandler: [requireAuth] }, async (request) => {
-    const query = overviewQuerySchema.parse(request.query);
-    const userId = request.currentUser.id;
-    const month = query.month ?? currentMoscowMonth(now());
-    const { from, to } = getMonthDateRange(month);
-
-    const visibleAccounts = db
-      .select()
-      .from(accounts)
-      .where(
-        and(
-          eq(accounts.isArchived, false),
-          or(
-            eq(accounts.isPersonal, false),
-            and(eq(accounts.isPersonal, true), eq(accounts.ownerId, userId)),
-          ),
-        ),
-      )
-      .orderBy(asc(accounts.sortOrder), asc(accounts.createdAt))
-      .all();
-
-    let sharedBalance = 0;
-    let personalBalance = 0;
-    for (const acc of visibleAccounts) {
-      if (acc.isPersonal) {
-        personalBalance += acc.balance;
-      } else {
-        sharedBalance += acc.balance;
-      }
-    }
-
-    // Decision 1A: only allow filtering by an active account visible to this user.
-    // Unknown, archived, or partner's personal accountIds uniformly fall back to null (zero leak + graceful UX).
-    const selectedAccount = query.accountId
-      ? (visibleAccounts.find((acc) => acc.id === query.accountId) ?? null)
-      : null;
-    const selectedAccountId = selectedAccount?.id ?? null;
-
-    const fromAcc = alias(accounts, 'from_acc');
-    const toAcc = alias(accounts, 'to_acc');
-
-    const monthTotalsConditions = [
-      gte(transactions.date, from),
-      lte(transactions.date, to),
-      or(eq(fromAcc.isPersonal, false), eq(fromAcc.ownerId, userId)),
-      or(eq(transactions.type, 'income'), eq(transactions.type, 'expense')),
-    ];
-    if (selectedAccountId) {
-      monthTotalsConditions.push(eq(transactions.accountId, selectedAccountId));
-    }
-
-    const monthTotals = db
-      .select({
-        type: transactions.type,
-        total: sql<number>`COALESCE(SUM(${transactions.amount}), 0)`,
-      })
-      .from(transactions)
-      .innerJoin(fromAcc, eq(transactions.accountId, fromAcc.id))
-      .where(and(...monthTotalsConditions))
-      .groupBy(transactions.type)
-      .all();
-
-    let monthIncome = 0;
-    let monthExpense = 0;
-    for (const row of monthTotals) {
-      if (row.type === 'income') monthIncome = Number(row.total);
-      if (row.type === 'expense') monthExpense = Number(row.total);
-    }
-
-    const recentConditions = [
-      or(eq(fromAcc.isPersonal, false), eq(fromAcc.ownerId, userId)),
-      or(
-        sql`${transactions.toAccountId} IS NULL`,
-        eq(toAcc.isPersonal, false),
-        eq(toAcc.ownerId, userId),
-      ),
-    ];
-    if (selectedAccountId) {
-      recentConditions.push(
-        or(
-          eq(transactions.accountId, selectedAccountId),
-          eq(transactions.toAccountId, selectedAccountId),
-        ),
-      );
-    }
-
-    const recentRows = db
-      .select({
-        tx: transactions,
-        fromName: fromAcc.name,
-        fromIsPersonal: fromAcc.isPersonal,
-        toName: toAcc.name,
-        catName: categories.name,
-        catIcon: categories.icon,
-        catColor: categories.color,
-        userName: users.name,
-        userAvatarColor: users.avatarColor,
-      })
-      .from(transactions)
-      .innerJoin(fromAcc, eq(transactions.accountId, fromAcc.id))
-      .leftJoin(toAcc, eq(transactions.toAccountId, toAcc.id))
-      .leftJoin(categories, eq(transactions.categoryId, categories.id))
-      .innerJoin(users, eq(transactions.userId, users.id))
-      .where(and(...recentConditions))
-      .orderBy(desc(transactions.date), desc(transactions.createdAt), desc(transactions.id))
-      .limit(10)
-      .all();
-
-    const recentTransactions: TransactionDto[] = recentRows.map((row) => ({
-      id: row.tx.id,
-      type: row.tx.type,
-      amount: row.tx.amount,
-      date: row.tx.date,
-      accountId: row.tx.accountId,
-      accountName: row.fromName,
-      accountIsPersonal: row.fromIsPersonal,
-      toAccountId: row.tx.toAccountId,
-      toAccountName: row.toName ?? null,
-      categoryId: row.tx.categoryId,
-      categoryName: row.catName ?? null,
-      categoryIcon: row.catIcon ?? null,
-      categoryColor: row.catColor ?? null,
-      userId: row.tx.userId,
-      userName: row.userName,
-      userAvatarColor: row.userAvatarColor,
-      comment: row.tx.comment,
-      createdAt: row.tx.createdAt,
-      updatedAt: row.tx.updatedAt,
-    }));
-
-    // Compute monthly budget progress summary (matching /api/budgets privacy rules)
-    const budgetRows = db
-      .select({
-        categoryId: budgets.categoryId,
-        limitAmount: budgets.limitAmount,
-      })
-      .from(budgets)
-      .where(eq(budgets.month, month))
-      .all();
-
-    let budgetSummary: OverviewBudgetSummaryDto | null = null;
-    if (budgetRows.length > 0) {
-      const spentRows = db
-        .select({
-          categoryId: transactions.categoryId,
-          spent: sql<number>`COALESCE(SUM(${transactions.amount}), 0)`,
-        })
-        .from(transactions)
-        .innerJoin(fromAcc, eq(transactions.accountId, fromAcc.id))
-        .where(
-          and(
-            eq(transactions.type, 'expense'),
-            gte(transactions.date, from),
-            lte(transactions.date, to),
-            or(eq(fromAcc.isPersonal, false), eq(fromAcc.ownerId, userId)),
-          ),
-        )
-        .groupBy(transactions.categoryId)
-        .all();
-
-      const spentMap = new Map<string, number>();
-      for (const row of spentRows) {
-        if (row.categoryId) spentMap.set(row.categoryId, Number(row.spent));
-      }
-
-      let totalLimit = 0;
-      let totalSpent = 0;
-      let overCount = 0;
-      for (const b of budgetRows) {
-        const spent = spentMap.get(b.categoryId) ?? 0;
-        totalLimit += b.limitAmount;
-        totalSpent += spent;
-        if (spent > b.limitAmount) overCount += 1;
-      }
-
-      budgetSummary = { totalLimit, totalSpent, overCount };
-    }
-
-    const response: OverviewResponse = {
-      month,
-      selectedAccountId,
-      totalBalance: sharedBalance + personalBalance,
-      sharedBalance,
-      personalBalance,
-      monthIncome,
-      monthExpense,
-      budgetSummary,
-      accounts: visibleAccounts.map(toAccountDto),
-      recentTransactions,
-    };
-
-    return response;
   });
 
   // GET /api/transactions/quick-templates — top 6 frequent (type, account, category, comment) chips
   app.get('/api/transactions/quick-templates', { preHandler: [requireAuth] }, async (request) => {
     const userId = request.currentUser.id;
     const cutoffMs = now() - 90 * 86_400_000;
-    const cutoffDate = new Date(cutoffMs).toISOString().slice(0, 10);
+    const cutoffDate = currentMoscowDate(cutoffMs);
 
     const rows = db
       .select({

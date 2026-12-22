@@ -5,6 +5,7 @@ import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { isInsideDirectory } from './static-path.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(__dirname, '..');
@@ -13,6 +14,7 @@ const apiDistDir = path.join(repoRoot, 'apps', 'api', 'dist');
 
 const API_PORT = Number(process.env.E2E_API_PORT ?? 3100);
 const WEB_PORT = Number(process.env.E2E_WEB_PORT ?? 4173);
+const allowDatabaseReset = process.env.E2E_RESET === '1';
 
 const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tanyavanya-e2e-'));
 const dbPath = path.join(tmpDir, 'budget.sqlite');
@@ -28,6 +30,9 @@ const MIME_TYPES = {
   '.woff2': 'font/woff2',
   '.ico': 'image/x-icon',
 };
+
+let apiChild = null;
+let databaseReset = null;
 
 async function seedDatabase() {
   const { openDatabase } = await import(
@@ -60,6 +65,51 @@ async function seedDatabase() {
   }
 }
 
+function startApiChild() {
+  const child = spawn(process.execPath, [path.join(apiDistDir, 'index.js')], {
+    env: {
+      ...process.env,
+      NODE_ENV: 'development',
+      HOST: '127.0.0.1',
+      PORT: String(API_PORT),
+      DATABASE_PATH: dbPath,
+      SESSION_TTL_DAYS: '30',
+    },
+    stdio: 'inherit',
+  });
+  apiChild = child;
+  child.on('error', (error) => console.error('[e2e-server] API child failed:', error));
+  child.on('exit', () => {
+    if (apiChild === child) apiChild = null;
+  });
+}
+
+async function stopApiChild() {
+  const child = apiChild;
+  if (!child) return;
+
+  await new Promise((resolve) => {
+    let finished = false;
+    const finish = () => {
+      if (finished) return;
+      finished = true;
+      clearTimeout(killTimer);
+      child.off('exit', finish);
+      resolve();
+    };
+    const killTimer = setTimeout(() => {
+      child.kill('SIGKILL');
+      setTimeout(finish, 1000).unref();
+    }, 5000);
+
+    child.once('exit', finish);
+    if (child.exitCode !== null || child.signalCode !== null) finish();
+    else child.kill('SIGTERM');
+  });
+
+  if (apiChild === child) apiChild = null;
+}
+
 async function waitForApiHealth() {
   for (let i = 0; i < 40; i++) {
     try {
@@ -68,14 +118,59 @@ async function waitForApiHealth() {
     } catch {
       // retry
     }
-    await new Promise((r) => setTimeout(r, 200));
+    await new Promise((resolve) => setTimeout(resolve, 200));
   }
   throw new Error('E2E API server failed to become healthy');
+}
+
+async function resetE2eDatabase() {
+  if (!allowDatabaseReset) {
+    throw new Error('E2E database reset is disabled; set E2E_RESET=1 to enable it');
+  }
+  if (databaseReset) return databaseReset;
+
+  databaseReset = (async () => {
+    await stopApiChild();
+    for (const suffix of ['', '-wal', '-shm']) {
+      fs.rmSync(`${dbPath}${suffix}`, { force: true });
+    }
+    await seedDatabase();
+    startApiChild();
+    await waitForApiHealth();
+  })();
+
+  try {
+    await databaseReset;
+  } finally {
+    databaseReset = null;
+  }
 }
 
 function startProxyServer() {
   const server = http.createServer((req, res) => {
     const reqUrl = req.url ?? '/';
+
+    if (reqUrl === '/__e2e/reset') {
+      if (req.method !== 'POST') {
+        res.writeHead(405, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ error: 'Method Not Allowed' }));
+        return;
+      }
+      void resetE2eDatabase()
+        .then(() => {
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ ok: true }));
+        })
+        .catch((error) => {
+          res.writeHead(500, { 'Content-Type': 'application/json' });
+          res.end(
+            JSON.stringify({
+              error: error instanceof Error ? error.message : 'E2E database reset failed',
+            }),
+          );
+        });
+      return;
+    }
 
     // Proxy /api/* to Fastify
     if (reqUrl === '/api' || reqUrl.startsWith('/api/')) {
@@ -102,11 +197,18 @@ function startProxyServer() {
       return;
     }
 
-    // Serve static SPA files from apps/web/dist
-    const cleanPath = decodeURIComponent(reqUrl.split('?')[0] ?? '/');
+    // Serve static SPA files from apps/web/dist without allowing sibling-prefix escapes.
+    let cleanPath;
+    try {
+      cleanPath = decodeURIComponent(reqUrl.split('?')[0] ?? '/');
+    } catch {
+      res.writeHead(400, { 'Content-Type': 'text/plain; charset=utf-8' });
+      res.end('Bad Request');
+      return;
+    }
     const candidate = path.join(webDistDir, cleanPath === '/' ? 'index.html' : cleanPath);
     const resolved = path.resolve(candidate);
-    const safeInsideDist = resolved.startsWith(webDistDir);
+    const safeInsideDist = isInsideDirectory(webDistDir, resolved);
 
     let targetFile = path.join(webDistDir, 'index.html');
     if (safeInsideDist && fs.existsSync(resolved) && fs.statSync(resolved).isFile()) {
@@ -140,22 +242,11 @@ function startProxyServer() {
 }
 
 await seedDatabase();
-
-const apiChild = spawn(process.execPath, [path.join(apiDistDir, 'index.js')], {
-  env: {
-    ...process.env,
-    NODE_ENV: 'development',
-    HOST: '127.0.0.1',
-    PORT: String(API_PORT),
-    DATABASE_PATH: dbPath,
-    SESSION_TTL_DAYS: '30',
-  },
-  stdio: 'inherit',
-});
+startApiChild();
 
 const cleanup = () => {
   try {
-    apiChild.kill('SIGTERM');
+    apiChild?.kill('SIGTERM');
   } catch {
     // ignore
   }
