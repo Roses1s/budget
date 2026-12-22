@@ -185,6 +185,11 @@
     animation: none !important;
   }
 
+  .animate-confetti-piece,
+  .animate-hit-ring {
+    display: none !important;
+  }
+
   *,
   *::before,
   *::after {
