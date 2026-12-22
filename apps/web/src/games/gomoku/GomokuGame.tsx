@@ -1,4 +1,5 @@
 import {
+  GAME_WAGER_MAX_LENGTH,
   GOMOKU_BOARD_SIZES,
   GOMOKU_QUICK_PHRASES,
   createEmptyGomokuBoard,
@@ -117,7 +118,7 @@ export default function GomokuGame() {
   const [errorText, setErrorText] = useState<string | null>(null);
   const [wagerOpen, setWagerOpen] = useState(() => Boolean(searchParams.get('wager')?.trim()));
   const [wagerInput, setWagerInput] = useState(() =>
-    (searchParams.get('wager') ?? '').slice(0, 80),
+    (searchParams.get('wager') ?? '').slice(0, GAME_WAGER_MAX_LENGTH),
   );
   const [soundEnabled, setSoundEnabled] = useState<boolean>(() => readGameSoundEnabled());
   const [boardTheme, setBoardTheme] = useState<GomokuBoardTheme>(() => readGomokuTheme());
@@ -291,7 +292,7 @@ export default function GomokuGame() {
   useEffect(() => {
     const incomingWager = searchParams.get('wager');
     if (!incomingWager) return;
-    const trimmed = incomingWager.trim().slice(0, 80);
+    const trimmed = incomingWager.trim().slice(0, GAME_WAGER_MAX_LENGTH);
     if (trimmed) {
       setWagerInput(trimmed);
       setWagerOpen(true);
@@ -824,6 +825,21 @@ export default function GomokuGame() {
                   const isPending = pendingCell?.x === x && pendingCell?.y === y;
                   const starCoords = activeBoardSize === 11 ? [2, 5, 8] : [3, 7, 11];
                   const isStarPoint = starCoords.includes(x) && starCoords.includes(y);
+                  const cellMarkLabel =
+                    cell === 1
+                      ? 'крестик X'
+                      : cell === 2
+                        ? 'нолик O'
+                        : isPending
+                          ? `предварительно поставлен ${activeMatch.mySymbol === 1 ? 'крестик X' : 'нолик O'}`
+                          : 'пустая клетка';
+                  const cellStateSuffix = [
+                    isLast ? 'последний ход' : null,
+                    isWin ? 'выигрышная линия' : null,
+                  ]
+                    .filter((state): state is string => state !== null)
+                    .join(', ');
+                  const cellLabel = `Клетка ${x + 1}, ${y + 1}: ${cellMarkLabel}${cellStateSuffix ? `, ${cellStateSuffix}` : ''}`;
 
                   const isZoomed = activeBoardSize === 15 && boardZoom === '1.5x';
                   const cellBg =
@@ -881,7 +897,7 @@ export default function GomokuGame() {
                       type="button"
                       disabled={!activeMatch.isMyTurn || cell !== 0 || moveMut.isPending}
                       onClick={() => handleCellClick(x, y)}
-                      aria-label={`Клетка ${x + 1}, ${y + 1}`}
+                      aria-label={cellLabel}
                       className={`no-select relative flex items-center justify-center font-extrabold leading-none transition-colors ${
                         activeBoardSize === 11 || isZoomed
                           ? 'text-sm sm:text-base'

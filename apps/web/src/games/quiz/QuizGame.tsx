@@ -1,4 +1,5 @@
 import {
+  GAME_WAGER_MAX_LENGTH,
   normalizeQuizPrompt,
   pickFreshQuizTemplates,
   pluralizeRu,
@@ -356,7 +357,7 @@ export default function QuizGame() {
   useEffect(() => {
     const incomingWager = searchParams.get('wager');
     if (!incomingWager) return;
-    const trimmed = incomingWager.trim().slice(0, 80);
+    const trimmed = incomingWager.trim().slice(0, GAME_WAGER_MAX_LENGTH);
     if (trimmed) {
       openBuilder('classic', { wager: trimmed });
     }
@@ -1042,9 +1043,14 @@ export default function QuizGame() {
           ) : null}
 
           {/* Mode toggle */}
-          <div className="grid grid-cols-2 gap-1.5 rounded-xl border border-border bg-bg p-1">
+          <div
+            role="group"
+            aria-label="Режим викторины"
+            className="grid grid-cols-2 gap-1.5 rounded-xl border border-border bg-bg p-1"
+          >
             <button
               type="button"
+              aria-pressed={builderMode === 'classic'}
               onClick={() => setBuilderMode('classic')}
               className={`no-select rounded-lg px-2.5 py-1.5 text-xs font-medium transition-colors ${
                 builderMode === 'classic'
@@ -1056,6 +1062,7 @@ export default function QuizGame() {
             </button>
             <button
               type="button"
+              aria-pressed={builderMode === 'sync'}
               onClick={() => setBuilderMode('sync')}
               className={`no-select rounded-lg px-2.5 py-1.5 text-xs font-medium transition-colors ${
                 builderMode === 'sync'
@@ -1069,11 +1076,12 @@ export default function QuizGame() {
 
           {/* Category filter chips + «Наши вопросы» bank tab */}
           <div className="space-y-1.5">
-            <div className="flex flex-wrap gap-1.5">
+            <div role="group" aria-label="Категория вопросов" className="flex flex-wrap gap-1.5">
               {(['all', 'everyday', 'romance', 'fun', 'who', 'custom'] as const).map((cat) => (
                 <button
                   key={cat}
                   type="button"
+                  aria-pressed={builderCategory === cat}
                   onClick={() => handleCategoryChange(cat)}
                   className={`no-select rounded-full border px-2.5 py-1 text-[11px] font-medium transition-colors ${
                     builderCategory === cat
@@ -1082,7 +1090,7 @@ export default function QuizGame() {
                   }`}
                 >
                   {cat === 'all'
-                    ? 'Все темы (72)'
+                    ? `Все темы (${QUIZ_TEMPLATE_COUNT})`
                     : cat === 'custom'
                       ? `Наши вопросы (${customQuestions.length})`
                       : QUIZ_CATEGORY_LABELS[cat]}
@@ -1182,6 +1190,7 @@ export default function QuizGame() {
             <input
               type="text"
               value={quizTitle}
+              aria-label="Название раунда"
               onChange={(e) => setQuizTitle(e.target.value)}
               maxLength={60}
               placeholder="Название раунда (необязательно)"
@@ -1215,6 +1224,8 @@ export default function QuizGame() {
                   <input
                     type="text"
                     value={q.prompt}
+                    aria-label={`Вопрос ${qIdx + 1}`}
+                    placeholder="Введите вопрос"
                     onChange={(e) => {
                       setIsDraftDirty(true);
                       setDraftQuestions((prev) =>
@@ -1286,7 +1297,12 @@ export default function QuizGame() {
                               ),
                             )
                           }
-                          aria-label={`Правильный вариант ${optIdx + 1}`}
+                          aria-label={
+                            builderMode === 'sync'
+                              ? `Мой ответ в вопросе ${qIdx + 1}, вариант ${optIdx + 1}`
+                              : `Правильный вариант ${optIdx + 1} в вопросе ${qIdx + 1}`
+                          }
+                          aria-pressed={isSelected}
                           className={`no-select flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border transition-colors ${
                             isSelected
                               ? 'border-income bg-income text-white'
@@ -1298,6 +1314,7 @@ export default function QuizGame() {
                         <input
                           type="text"
                           value={opt}
+                          aria-label={`Вариант ${optIdx + 1} ответа на вопрос ${qIdx + 1}`}
                           placeholder={`Вариант ${optIdx + 1}`}
                           onChange={(e) => {
                             setIsDraftDirty(true);

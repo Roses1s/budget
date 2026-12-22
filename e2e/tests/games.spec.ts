@@ -94,18 +94,24 @@ test.describe('Mini-Games', () => {
     await expect(page.getByText('Ваш ход').first()).toBeVisible();
     await expect(page).toHaveURL(/\/games\/gomoku\?match=/);
 
+    const centerCell = page.getByRole('button', {
+      name: /^Клетка 8, 8: пустая клетка/,
+    });
+    await expect(centerCell).toBeVisible();
     const moveResponse = page.waitForResponse(
       (response) =>
         response.request().method() === 'POST' &&
         new URL(response.url()).pathname.endsWith('/move'),
     );
-    await page.getByRole('button', { name: 'Клетка 8, 8' }).click();
+    await centerCell.click();
     if (await page.evaluate(() => window.innerWidth < 768)) {
       const confirmMove = page.getByRole('button', { name: 'Поставить', exact: true });
+      await expect(centerCell).toHaveAttribute('aria-label', /предварительно поставлен/);
       await expect(confirmMove).toBeVisible();
       await confirmMove.click();
     }
     expect((await moveResponse).status()).toBe(200);
+    await expect(centerCell).toHaveAttribute('aria-label', /крестик X|нолик O/);
 
     const gomokuUrl = page.url();
     await expect(page.getByText('Ваш ход').first()).toBeVisible();
@@ -121,6 +127,13 @@ test.describe('Mini-Games', () => {
     await loginWithApi(page, VANYA);
     await page.goto('/games/quiz');
     await page.getByRole('button', { name: 'Блиц: Кто из нас?' }).click();
+    await expect(
+      page.getByRole('button', { name: 'Блиц на совпадение', exact: true }),
+    ).toHaveAttribute('aria-pressed', 'true');
+    await expect(page.getByRole('textbox', { name: 'Вопрос 1' })).toBeVisible();
+    await expect(
+      page.getByRole('button', { name: 'Мой ответ в вопросе 1, вариант 1' }),
+    ).toHaveAttribute('aria-pressed', 'true');
     await expect(page.getByRole('button', { name: 'Отправить блиц партнёру' })).toBeVisible();
 
     const createResponse = page.waitForResponse(
@@ -257,6 +270,15 @@ async function playOneUnoCard(page: import('@playwright/test').Page, matchId: st
     expect(response.status()).toBe(200);
     return ((await response.json()) as { match: UnoMatchDto }).match;
   };
+  const playAfter = async (action: () => Promise<void>) => {
+    const response = page.waitForResponse(
+      (candidate) =>
+        candidate.request().method() === 'POST' &&
+        new URL(candidate.url()).pathname.endsWith('/play'),
+    );
+    const [, playResponse] = await Promise.all([action(), response]);
+    expect(playResponse.status()).toBe(200);
+  };
 
   for (let attempt = 0; attempt < 8; attempt += 1) {
     const match = await fetchMatch();
@@ -288,24 +310,30 @@ async function playOneUnoCard(page: import('@playwright/test').Page, matchId: st
     if (!card) throw new Error('UNO API returned no playable card for the current turn');
     const valueLabel = valueLabels[card.value] ?? card.value;
     const label = card.color === 'wild' ? valueLabel : `${valueLabel} (${colorLabels[card.color]})`;
-    const playResponse = page.waitForResponse(
-      (response) =>
-        response.request().method() === 'POST' &&
-        new URL(response.url()).pathname.endsWith('/play'),
-    );
+    await expect(page.getByText('Ваш ход', { exact: true })).toBeVisible();
 
     if (match.drawnCardId) {
-      await page.getByRole('button', { name: 'Сыграть сейчас' }).click();
+      const playButton = page.getByRole('button', { name: 'Сыграть сейчас' });
+      await expect(playButton).toBeVisible();
+      await playAfter(() => playButton.click());
     } else {
-      await page.getByRole('button', { name: label, exact: true }).first().click();
+      const cardButton = page.getByRole('button', { name: label, exact: true }).first();
+      await expect(cardButton).toBeVisible();
+      await expect(cardButton).toHaveAttribute('aria-pressed', 'false');
+      await cardButton.click();
+      await expect(cardButton).toHaveAttribute('aria-pressed', 'true');
       if (card.color === 'wild') {
-        await page.getByRole('button', { name: /Красный/ }).click();
+        const colorButton = page.getByRole('button', { name: /Красный/ });
+        await expect(colorButton).toBeVisible();
+        await playAfter(() => colorButton.click());
       } else {
-        await page.getByRole('button', { name: 'Положить', exact: true }).click();
+        const playButton = page.getByRole('button', { name: 'Положить', exact: true });
+        await expect(playButton).toBeVisible();
+        await expect(playButton).toBeEnabled();
+        await playAfter(() => playButton.click());
       }
     }
 
-    expect((await playResponse).status()).toBe(200);
     return;
   }
 
