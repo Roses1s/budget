@@ -319,7 +319,14 @@ async function playOneUnoCard(page: import('@playwright/test').Page, matchId: st
     if (match.drawnCardId) {
       const playButton = page.getByRole('button', { name: 'Сыграть сейчас' });
       await expect(playButton).toBeVisible();
-      await playAfter(() => playButton.click());
+      if (card.color === 'wild') {
+        await playButton.click();
+        const colorButton = page.getByRole('button', { name: /Красный/ });
+        await expect(colorButton).toBeVisible();
+        await playAfter(() => colorButton.click());
+      } else {
+        await playAfter(() => playButton.click());
+      }
     } else {
       const cardButton = page.getByRole('button', { name: label, exact: true }).first();
       await expect(cardButton).toBeVisible();
