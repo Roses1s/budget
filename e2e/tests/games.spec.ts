@@ -61,7 +61,7 @@ test.describe('Mini-Games', () => {
     await expect(page.getByRole('heading', { name: 'УНО', exact: true })).toBeVisible();
 
     await page.getByRole('button', { name: 'Правила УНО' }).click();
-    const rulesDialog = page.getByRole('dialog', { name: 'Правила УНО' });
+    const rulesDialog = page.getByRole('dialog', { name: /Правила.*УНО/ });
     await expect(rulesDialog).toBeVisible();
     await page.keyboard.press('Escape');
     await expect(rulesDialog).toBeHidden();
@@ -100,6 +100,11 @@ test.describe('Mini-Games', () => {
         new URL(response.url()).pathname.endsWith('/move'),
     );
     await page.getByRole('button', { name: 'Клетка 8, 8' }).click();
+    if (await page.evaluate(() => window.innerWidth < 768)) {
+      const confirmMove = page.getByRole('button', { name: 'Поставить', exact: true });
+      await expect(confirmMove).toBeVisible();
+      await confirmMove.click();
+    }
     expect((await moveResponse).status()).toBe(200);
 
     const gomokuUrl = page.url();
