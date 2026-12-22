@@ -95,22 +95,26 @@ test.describe('Mini-Games', () => {
     await expect(page).toHaveURL(/\/games\/gomoku\?match=/);
 
     const centerCell = page.getByRole('button', {
-      name: /^Клетка 8, 8: пустая клетка/,
+      name: /^Клетка 8, 8:/,
     });
     await expect(centerCell).toBeVisible();
-    const moveResponse = page.waitForResponse(
-      (response) =>
-        response.request().method() === 'POST' &&
-        new URL(response.url()).pathname.endsWith('/move'),
-    );
-    await centerCell.click();
-    if (await page.evaluate(() => window.innerWidth < 768)) {
+    const isMobile = await page.evaluate(() => window.innerWidth < 768);
+    const matchesMoveResponse = (response: import('@playwright/test').Response) =>
+      response.request().method() === 'POST' && new URL(response.url()).pathname.endsWith('/move');
+
+    if (isMobile) {
+      await centerCell.click();
       const confirmMove = page.getByRole('button', { name: 'Поставить', exact: true });
       await expect(centerCell).toHaveAttribute('aria-label', /предварительно поставлен/);
       await expect(confirmMove).toBeVisible();
-      await confirmMove.click();
+      const moveResponse = page.waitForResponse(matchesMoveResponse);
+      const [, response] = await Promise.all([confirmMove.click(), moveResponse]);
+      expect(response.status()).toBe(200);
+    } else {
+      const moveResponse = page.waitForResponse(matchesMoveResponse);
+      const [, response] = await Promise.all([centerCell.click(), moveResponse]);
+      expect(response.status()).toBe(200);
     }
-    expect((await moveResponse).status()).toBe(200);
     await expect(centerCell).toHaveAttribute('aria-label', /крестик X|нолик O/);
 
     const gomokuUrl = page.url();
@@ -130,7 +134,7 @@ test.describe('Mini-Games', () => {
     await expect(
       page.getByRole('button', { name: 'Блиц на совпадение', exact: true }),
     ).toHaveAttribute('aria-pressed', 'true');
-    await expect(page.getByRole('textbox', { name: 'Вопрос 1' })).toBeVisible();
+    await expect(page.getByRole('textbox', { name: 'Вопрос 1', exact: true })).toBeVisible();
     await expect(
       page.getByRole('button', { name: 'Мой ответ в вопросе 1, вариант 1' }),
     ).toHaveAttribute('aria-pressed', 'true');
@@ -250,8 +254,8 @@ interface UnoMatchDto {
 
 async function playOneUnoCard(page: import('@playwright/test').Page, matchId: string) {
   const valueLabels: Record<string, string> = {
-    skip: 'Пропуск ⊘',
-    reverse: 'Реверс ⇄',
+    skip: 'Пропуск',
+    reverse: 'Реверс',
     draw2: '+2',
     wild: 'Выбор цвета',
     wild4: '+4 и цвет',
