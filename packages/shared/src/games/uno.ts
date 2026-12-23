@@ -81,13 +81,10 @@ export interface UnoPlayerSummaryStats {
   cardsPlayed: number;
   cardsDrawn: number;
   actionsPlayed: number;
-  unoCatches: number;
-  cardsLeft: number;
 }
 
 export interface UnoMatchSummaryStats {
   me: UnoPlayerSummaryStats;
-  opponent: UnoPlayerSummaryStats;
   maxStack: number;
 }
 

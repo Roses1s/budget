@@ -202,6 +202,12 @@ describe('UNO API, Bot, PvP, Zero-Card-Leak & Wager Coupons (v1.15.0)', () => {
       expect(vanyaFinal.status).toBe('finished');
       expect(vanyaFinal.didIWin).toBe(true);
       expect(vanyaFinal.matchSummary).not.toBeNull();
+      expect(Object.keys(vanyaFinal.matchSummary!).sort()).toEqual(['maxStack', 'me']);
+      expect(Object.keys(vanyaFinal.matchSummary!.me).sort()).toEqual([
+        'actionsPlayed',
+        'cardsDrawn',
+        'cardsPlayed',
+      ]);
 
       // Loser cannot claim wager (403)
       const loserClaim = await h.app.inject({

@@ -276,8 +276,11 @@ export function sanitizeUnoStateForUser(
     matchSummary:
       row.status === 'finished'
         ? {
-            me: { ...state.stats[role], cardsLeft: myHand.length },
-            opponent: { ...state.stats[oppRole], cardsLeft: oppHand.length },
+            me: {
+              cardsPlayed: state.stats[role].cardsPlayed,
+              cardsDrawn: state.stats[role].cardsDrawn,
+              actionsPlayed: state.stats[role].actionsPlayed,
+            },
             maxStack: state.stats.maxStack,
           }
         : null,
