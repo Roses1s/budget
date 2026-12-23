@@ -1,4 +1,10 @@
-import type { UnoListResponse, UnoMatchSummaryDto, UnoMode, UnoRuleSet } from '@budget/shared';
+import {
+  pluralizeRu,
+  type UnoListResponse,
+  type UnoMatchSummaryDto,
+  type UnoMode,
+  type UnoRuleSet,
+} from '@budget/shared';
 import {
   AlertTriangle,
   Bot,
@@ -18,6 +24,7 @@ import { GameWagerPicker } from '../shared/GameWagerPicker';
 import { CleanupBotMatchesButton } from '../shared/CleanupBotMatchesButton';
 import { useCreateUnoDeluxeMatchMutation } from './hooks';
 import { UnoDeluxeRulesModal } from './UnoDeluxeRulesModal';
+import { THEME_ORDER } from './utils';
 
 interface UnoDeluxeLobbyProps {
   listData: UnoListResponse | undefined;
@@ -77,6 +84,7 @@ export function UnoDeluxeLobby({
   const activeMatches: UnoMatchSummaryDto[] = listData?.activeMatches ?? [];
   const finishedMatches: UnoMatchSummaryDto[] = listData?.recentMatches ?? [];
   const stats = listData?.stats;
+  const themeCount = THEME_ORDER.length;
 
   const filteredFinished = finishedMatches.filter((m) => {
     if (historyFilter === 'pvp') return m.mode === 'pvp';
@@ -96,12 +104,12 @@ export function UnoDeluxeLobby({
           <div>
             <div className="inline-flex items-center gap-1.5 rounded-full bg-white/15 px-2.5 py-0.5 text-[11px] font-semibold text-amber-200">
               <Sparkles className="h-3 w-3" />
-              <span>Графический стол · Fullscreen</span>
+              <span>Графический стол</span>
             </div>
             <h1 className="mt-2 text-lg font-bold tracking-tight">УНО</h1>
             <p className="mt-1 text-xs leading-relaxed text-white/80">
-              Полноэкранный стол, веер карт со свайпом вверх, 3D-переворот, 3 темы стола и живые
-              спецэффекты 60 FPS.
+              Веер карт со свайпом вверх, 3D-переворот, {themeCount}{' '}
+              {pluralizeRu(themeCount, 'тема', 'темы', 'тем')} оформления и живые спецэффекты.
             </p>
           </div>
           <button
@@ -199,9 +207,9 @@ export function UnoDeluxeLobby({
                     {' · '}Ход {m.moveCount} · Карт: {m.myCardCount} / {m.opponentCardCount}
                   </div>
                   {m.wager ? (
-                    <div className="mt-1 inline-flex max-w-full items-center gap-1 rounded-full bg-amber-500/15 px-2 py-0.5 text-[10px] font-semibold text-amber-600 dark:text-amber-300">
+                    <div className="mt-1 inline-flex min-w-0 max-w-full items-center gap-1 rounded-full bg-amber-500/15 px-2 py-0.5 text-[10px] font-semibold text-amber-600 dark:text-amber-300">
                       <Gift className="h-3 w-3 shrink-0" />
-                      <span className="truncate">{m.wager}</span>
+                      <span className="min-w-0 truncate">{m.wager}</span>
                     </div>
                   ) : null}
                 </div>
@@ -220,7 +228,7 @@ export function UnoDeluxeLobby({
         <div className="text-xs font-semibold text-text">Новая партия</div>
 
         {/* Mode */}
-        <div className="grid grid-cols-3 gap-2">
+        <div role="group" aria-label="Режим игры" className="grid grid-cols-3 gap-2">
           {(
             [
               { id: 'pvp', label: 'Вдвоём', icon: Users },
@@ -234,6 +242,7 @@ export function UnoDeluxeLobby({
               <button
                 key={item.id}
                 type="button"
+                aria-pressed={active}
                 onClick={() => {
                   triggerHaptic(6);
                   setSelectedMode(item.id);
@@ -252,7 +261,7 @@ export function UnoDeluxeLobby({
         </div>
 
         {/* Rules */}
-        <div className="grid grid-cols-2 gap-2">
+        <div role="group" aria-label="Правила игры" className="grid grid-cols-2 gap-2">
           {(
             [
               { id: 'stack', title: 'Цепочка +2/+4', desc: 'Штрафы можно переводить' },
@@ -264,6 +273,7 @@ export function UnoDeluxeLobby({
               <button
                 key={r.id}
                 type="button"
+                aria-pressed={active}
                 onClick={() => {
                   triggerHaptic(6);
                   setSelectedRules(r.id);
@@ -318,7 +328,11 @@ export function UnoDeluxeLobby({
               Последние завершённые ({filteredFinished.length})
             </div>
             {hasMixedModes ? (
-              <div className="flex items-center gap-1 rounded-xl bg-bg p-0.5 text-[11px]">
+              <div
+                role="group"
+                aria-label="Фильтр завершённых партий"
+                className="flex items-center gap-1 rounded-xl bg-bg p-0.5 text-[11px]"
+              >
                 {(
                   [
                     { id: 'all', label: 'Все' },
@@ -331,6 +345,7 @@ export function UnoDeluxeLobby({
                     <button
                       key={tab.id}
                       type="button"
+                      aria-pressed={active}
                       onClick={() => {
                         triggerHaptic(6);
                         setHistoryFilter(tab.id);

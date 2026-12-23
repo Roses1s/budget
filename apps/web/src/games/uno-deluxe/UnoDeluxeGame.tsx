@@ -2703,7 +2703,7 @@ function UnoDeluxeGame() {
                   type="button"
                   disabled={unoMut.isPending}
                   onClick={() => void handleUnoAction('catch')}
-                  className="no-select uno-deluxe-compact-actions relative z-20 mt-2.5 inline-flex h-11 animate-bounce items-center gap-2 rounded-full bg-gradient-to-r from-red-600 via-rose-600 to-red-700 px-5 text-xs font-black uppercase tracking-wider text-white shadow-[0_0_28px_rgba(239,68,68,0.9)] ring-2 ring-white active:scale-95 sm:text-sm"
+                  className="no-select uno-deluxe-compact-actions relative z-20 mt-2.5 inline-flex h-11 animate-bounce items-center gap-2 rounded-full bg-gradient-to-r from-red-600 via-rose-600 to-red-700 px-5 text-xs font-black uppercase tracking-wider text-white shadow-[0_0_28px_rgba(239,68,68,0.9)] ring-2 ring-white active:scale-95 disabled:opacity-50 sm:text-sm"
                 >
                   <Flame className="h-4 w-4" />
                   <span>Поймать на «УНО!» (+2)</span>
@@ -2713,7 +2713,7 @@ function UnoDeluxeGame() {
                   type="button"
                   disabled={unoMut.isPending}
                   onClick={() => void handleUnoAction('declare')}
-                  className="no-select uno-deluxe-compact-actions relative z-20 mt-2.5 inline-flex h-11 animate-pulse items-center gap-2 rounded-full bg-gradient-to-r from-amber-500 via-orange-500 to-red-600 px-6 text-sm font-black uppercase tracking-wider text-white shadow-[0_0_28px_rgba(249,115,22,0.85)] ring-2 ring-white active:scale-95"
+                  className="no-select uno-deluxe-compact-actions relative z-20 mt-2.5 inline-flex h-11 animate-pulse items-center gap-2 rounded-full bg-gradient-to-r from-amber-500 via-orange-500 to-red-600 px-6 text-sm font-black uppercase tracking-wider text-white shadow-[0_0_28px_rgba(249,115,22,0.85)] ring-2 ring-white active:scale-95 disabled:opacity-50"
                 >
                   <Flame className="h-4 w-4" />
                   <span>Кричать «УНО!»</span>
@@ -2830,7 +2830,7 @@ function UnoDeluxeGame() {
                       type="button"
                       disabled={busy}
                       onClick={() => triggerPlaySelection([drawnCardObj.id])}
-                      className="no-select flex h-10 flex-1 items-center justify-center gap-1.5 rounded-xl bg-emerald-500 px-3 text-xs font-bold text-white shadow-lg active:scale-95"
+                      className="no-select flex h-10 flex-1 items-center justify-center gap-1.5 rounded-xl bg-emerald-500 px-3 text-xs font-bold text-white shadow-lg active:scale-95 disabled:opacity-50"
                     >
                       <Send className="h-3.5 w-3.5" />
                       <span>Сыграть сейчас</span>
@@ -2839,7 +2839,7 @@ function UnoDeluxeGame() {
                       type="button"
                       disabled={busy}
                       onClick={() => void handlePass()}
-                      className="no-select flex h-10 flex-1 items-center justify-center rounded-xl border border-white/20 bg-white/10 px-3 text-xs font-semibold text-white/90 active:scale-95"
+                      className="no-select flex h-10 flex-1 items-center justify-center rounded-xl border border-white/20 bg-white/10 px-3 text-xs font-semibold text-white/90 active:scale-95 disabled:opacity-50"
                     >
                       Оставить
                     </button>
@@ -2941,7 +2941,7 @@ function UnoDeluxeGame() {
                     type="button"
                     disabled={busy}
                     onClick={() => triggerPlaySelection(selectedCardIds)}
-                    className="no-select inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full bg-white px-3.5 text-xs font-extrabold text-zinc-900 shadow-lg active:scale-95"
+                    className="no-select inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full bg-white px-3.5 text-xs font-extrabold text-zinc-900 shadow-lg active:scale-95 disabled:opacity-50"
                   >
                     <Play className="h-3 w-3 fill-current" />
                     <span>
