@@ -1,44 +1,51 @@
-import { useEffect, useRef } from 'react';
+import { useCallback, useEffect, useRef } from 'react';
+import {
+  dismissHistoryOverlay,
+  pushHistoryOverlay,
+  removeHistoryOverlay,
+} from '../lib/historyOverlayStack';
+
+export interface HistoryDismissHandle {
+  /**
+   * Closes the overlay by popping its history entry first (when topmost), then runs `afterClose`.
+   * Useful when an overlay immediately triggers another overlay (e.g. QuickAddFab -> sheet).
+   */
+  dismiss: (afterClose?: () => void) => void;
+}
 
 /**
- * Integrates an overlay (BottomSheet / Modal) with the History API so Android's
- * system Back button/gesture closes the overlay instead of exiting the PWA.
+ * Integrates an overlay (BottomSheet / Modal / FAB menu) with a shared LIFO History stack
+ * so Android's system Back button/gesture closes only the topmost overlay instead of exiting the PWA.
  */
-export function useHistoryDismiss(open: boolean, onClose: () => void, key = 'sheet'): void {
-  const pushedRef = useRef(false);
-  const closedByPopRef = useRef(false);
+export function useHistoryDismiss(
+  open: boolean,
+  onClose: () => void,
+  key = 'sheet',
+): HistoryDismissHandle {
+  const tokenRef = useRef<string | null>(null);
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
 
   useEffect(() => {
     if (!open) return;
 
-    closedByPopRef.current = false;
-    const token = `${key}-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
-    const prevState = (window.history.state as Record<string, unknown> | null) ?? {};
-
-    window.history.pushState({ ...prevState, __tvOverlay: token }, '');
-    pushedRef.current = true;
-
-    const handlePopState = () => {
-      if (pushedRef.current) {
-        pushedRef.current = false;
-        closedByPopRef.current = true;
-        onCloseRef.current();
-      }
-    };
-
-    window.addEventListener('popstate', handlePopState);
+    const token = pushHistoryOverlay(key, () => onCloseRef.current());
+    tokenRef.current = token;
 
     return () => {
-      window.removeEventListener('popstate', handlePopState);
-      if (pushedRef.current && !closedByPopRef.current) {
-        pushedRef.current = false;
-        const current = window.history.state as { __tvOverlay?: string } | null;
-        if (current?.__tvOverlay === token) {
-          window.history.back();
-        }
-      }
+      tokenRef.current = null;
+      removeHistoryOverlay(token);
     };
   }, [open, key]);
+
+  const dismiss = useCallback((afterClose?: () => void) => {
+    const token = tokenRef.current;
+    if (token && dismissHistoryOverlay(token, afterClose)) {
+      return;
+    }
+    onCloseRef.current();
+    afterClose?.();
+  }, []);
+
+  return { dismiss };
 }

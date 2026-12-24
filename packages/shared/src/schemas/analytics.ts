@@ -43,6 +43,8 @@ export interface WrappedBiggestExpense {
 export interface WrappedGamesSummary {
   totalFinished: number;
   pvpFinished: number;
+  draws: number;
+  syncFinished: number;
   winsByUser: { userId: string; userName: string; wins: number }[];
   botWins: number;
 }

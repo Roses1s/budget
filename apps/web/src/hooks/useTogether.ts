@@ -26,63 +26,51 @@ export function useTogetherQuery(enabled = true) {
   });
 }
 
+function useTogetherMutation<TInput = void>(
+  mutationFn: (input: TInput) => Promise<TogetherSummaryDto>,
+) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn,
+    onSuccess: (data) => {
+      qc.setQueryData(TOGETHER_QUERY_KEY, data);
+    },
+  });
+}
+
 // --- Fridge notes ---
 
-export function useCreateFridgeNoteMutation() {
-  const qc = useQueryClient();
-  return useMutation({
-    mutationFn: (input: CreateFridgeNoteInput) =>
-      apiFetch<TogetherSummaryDto>('/api/together/notes', {
-        method: 'POST',
-        body: JSON.stringify(input),
-      }),
-    onSuccess: (data) => {
-      qc.setQueryData(TOGETHER_QUERY_KEY, data);
-    },
-  });
-}
+export const useCreateFridgeNoteMutation = () =>
+  useTogetherMutation((input: CreateFridgeNoteInput) =>
+    apiFetch<TogetherSummaryDto>('/api/together/notes', {
+      method: 'POST',
+      body: JSON.stringify(input),
+    }),
+  );
 
-export function useToggleFridgeHeartMutation() {
-  const qc = useQueryClient();
-  return useMutation({
-    mutationFn: (noteId: string) =>
-      apiFetch<TogetherSummaryDto>(`/api/together/notes/${noteId}/heart`, {
-        method: 'POST',
-      }),
-    onSuccess: (data) => {
-      qc.setQueryData(TOGETHER_QUERY_KEY, data);
-    },
-  });
-}
+export const useToggleFridgeHeartMutation = () =>
+  useTogetherMutation((noteId: string) =>
+    apiFetch<TogetherSummaryDto>(`/api/together/notes/${noteId}/heart`, {
+      method: 'POST',
+    }),
+  );
 
-export function useDeleteFridgeNoteMutation() {
-  const qc = useQueryClient();
-  return useMutation({
-    mutationFn: (noteId: string) =>
-      apiFetch<TogetherSummaryDto>(`/api/together/notes/${noteId}`, {
-        method: 'DELETE',
-      }),
-    onSuccess: (data) => {
-      qc.setQueryData(TOGETHER_QUERY_KEY, data);
-    },
-  });
-}
+export const useDeleteFridgeNoteMutation = () =>
+  useTogetherMutation((noteId: string) =>
+    apiFetch<TogetherSummaryDto>(`/api/together/notes/${noteId}`, {
+      method: 'DELETE',
+    }),
+  );
 
 // --- Shopping list ---
 
-export function useAddShoppingItemMutation() {
-  const qc = useQueryClient();
-  return useMutation({
-    mutationFn: (input: CreateShoppingItemInput) =>
-      apiFetch<TogetherSummaryDto>('/api/together/shopping', {
-        method: 'POST',
-        body: JSON.stringify(input),
-      }),
-    onSuccess: (data) => {
-      qc.setQueryData(TOGETHER_QUERY_KEY, data);
-    },
-  });
-}
+export const useAddShoppingItemMutation = () =>
+  useTogetherMutation((input: CreateShoppingItemInput) =>
+    apiFetch<TogetherSummaryDto>('/api/together/shopping', {
+      method: 'POST',
+      body: JSON.stringify(input),
+    }),
+  );
 
 export function useUpdateShoppingItemMutation() {
   const qc = useQueryClient();
@@ -117,239 +105,137 @@ export function useUpdateShoppingItemMutation() {
   });
 }
 
-export function useDeleteShoppingItemMutation() {
-  const qc = useQueryClient();
-  return useMutation({
-    mutationFn: (id: string) =>
-      apiFetch<TogetherSummaryDto>(`/api/together/shopping/${id}`, {
-        method: 'DELETE',
-      }),
-    onSuccess: (data) => {
-      qc.setQueryData(TOGETHER_QUERY_KEY, data);
-    },
-  });
-}
+export const useDeleteShoppingItemMutation = () =>
+  useTogetherMutation((id: string) =>
+    apiFetch<TogetherSummaryDto>(`/api/together/shopping/${id}`, {
+      method: 'DELETE',
+    }),
+  );
 
-export function useClearCheckedShoppingMutation() {
-  const qc = useQueryClient();
-  return useMutation({
-    mutationFn: () =>
-      apiFetch<TogetherSummaryDto>('/api/together/shopping/clear-checked', {
-        method: 'POST',
-      }),
-    onSuccess: (data) => {
-      qc.setQueryData(TOGETHER_QUERY_KEY, data);
-    },
-  });
-}
+export const useClearCheckedShoppingMutation = () =>
+  useTogetherMutation(() =>
+    apiFetch<TogetherSummaryDto>('/api/together/shopping/clear-checked', {
+      method: 'POST',
+    }),
+  );
 
 // --- Important dates ---
 
-export function useCreateImportantDateMutation() {
-  const qc = useQueryClient();
-  return useMutation({
-    mutationFn: (input: CreateImportantDateInput) =>
-      apiFetch<TogetherSummaryDto>('/api/together/dates', {
-        method: 'POST',
-        body: JSON.stringify(input),
-      }),
-    onSuccess: (data) => {
-      qc.setQueryData(TOGETHER_QUERY_KEY, data);
-    },
-  });
-}
+export const useCreateImportantDateMutation = () =>
+  useTogetherMutation((input: CreateImportantDateInput) =>
+    apiFetch<TogetherSummaryDto>('/api/together/dates', {
+      method: 'POST',
+      body: JSON.stringify(input),
+    }),
+  );
 
-export function useUpdateImportantDateMutation() {
-  const qc = useQueryClient();
-  return useMutation({
-    mutationFn: ({ id, input }: { id: string; input: UpdateImportantDateInput }) =>
-      apiFetch<TogetherSummaryDto>(`/api/together/dates/${id}`, {
-        method: 'PATCH',
-        body: JSON.stringify(input),
-      }),
-    onSuccess: (data) => {
-      qc.setQueryData(TOGETHER_QUERY_KEY, data);
-    },
-  });
-}
+export const useUpdateImportantDateMutation = () =>
+  useTogetherMutation(({ id, input }: { id: string; input: UpdateImportantDateInput }) =>
+    apiFetch<TogetherSummaryDto>(`/api/together/dates/${id}`, {
+      method: 'PATCH',
+      body: JSON.stringify(input),
+    }),
+  );
 
-export function useDeleteImportantDateMutation() {
-  const qc = useQueryClient();
-  return useMutation({
-    mutationFn: (id: string) =>
-      apiFetch<TogetherSummaryDto>(`/api/together/dates/${id}`, {
-        method: 'DELETE',
-      }),
-    onSuccess: (data) => {
-      qc.setQueryData(TOGETHER_QUERY_KEY, data);
-    },
-  });
-}
+export const useDeleteImportantDateMutation = () =>
+  useTogetherMutation((id: string) =>
+    apiFetch<TogetherSummaryDto>(`/api/together/dates/${id}`, {
+      method: 'DELETE',
+    }),
+  );
 
 // --- Wave 2: Wishlist ---
 
-export function useCreateWishlistItemMutation() {
-  const qc = useQueryClient();
-  return useMutation({
-    mutationFn: (input: CreateWishlistItemInput) =>
-      apiFetch<TogetherSummaryDto>('/api/together/wishlist', {
-        method: 'POST',
-        body: JSON.stringify(input),
-      }),
-    onSuccess: (data) => {
-      qc.setQueryData(TOGETHER_QUERY_KEY, data);
-    },
-  });
-}
+export const useCreateWishlistItemMutation = () =>
+  useTogetherMutation((input: CreateWishlistItemInput) =>
+    apiFetch<TogetherSummaryDto>('/api/together/wishlist', {
+      method: 'POST',
+      body: JSON.stringify(input),
+    }),
+  );
 
-export function useUpdateWishlistItemMutation() {
-  const qc = useQueryClient();
-  return useMutation({
-    mutationFn: ({ id, input }: { id: string; input: UpdateWishlistItemInput }) =>
-      apiFetch<TogetherSummaryDto>(`/api/together/wishlist/${id}`, {
-        method: 'PATCH',
-        body: JSON.stringify(input),
-      }),
-    onSuccess: (data) => {
-      qc.setQueryData(TOGETHER_QUERY_KEY, data);
-    },
-  });
-}
+export const useUpdateWishlistItemMutation = () =>
+  useTogetherMutation(({ id, input }: { id: string; input: UpdateWishlistItemInput }) =>
+    apiFetch<TogetherSummaryDto>(`/api/together/wishlist/${id}`, {
+      method: 'PATCH',
+      body: JSON.stringify(input),
+    }),
+  );
 
-export function useToggleWishlistReserveMutation() {
-  const qc = useQueryClient();
-  return useMutation({
-    mutationFn: (id: string) =>
-      apiFetch<TogetherSummaryDto>(`/api/together/wishlist/${id}/reserve`, {
-        method: 'POST',
-      }),
-    onSuccess: (data) => {
-      qc.setQueryData(TOGETHER_QUERY_KEY, data);
-    },
-  });
-}
+export const useToggleWishlistReserveMutation = () =>
+  useTogetherMutation((id: string) =>
+    apiFetch<TogetherSummaryDto>(`/api/together/wishlist/${id}/reserve`, {
+      method: 'POST',
+    }),
+  );
 
-export function useDeleteWishlistItemMutation() {
-  const qc = useQueryClient();
-  return useMutation({
-    mutationFn: (id: string) =>
-      apiFetch<TogetherSummaryDto>(`/api/together/wishlist/${id}`, {
-        method: 'DELETE',
-      }),
-    onSuccess: (data) => {
-      qc.setQueryData(TOGETHER_QUERY_KEY, data);
-    },
-  });
-}
+export const useDeleteWishlistItemMutation = () =>
+  useTogetherMutation((id: string) =>
+    apiFetch<TogetherSummaryDto>(`/api/together/wishlist/${id}`, {
+      method: 'DELETE',
+    }),
+  );
 
 // --- Wave 2: Ideas + Roulette ---
 
-export function useCreateIdeaMutation() {
-  const qc = useQueryClient();
-  return useMutation({
-    mutationFn: (input: CreateIdeaItemInput) =>
-      apiFetch<TogetherSummaryDto>('/api/together/ideas', {
-        method: 'POST',
-        body: JSON.stringify(input),
-      }),
-    onSuccess: (data) => {
-      qc.setQueryData(TOGETHER_QUERY_KEY, data);
-    },
-  });
-}
+export const useCreateIdeaMutation = () =>
+  useTogetherMutation((input: CreateIdeaItemInput) =>
+    apiFetch<TogetherSummaryDto>('/api/together/ideas', {
+      method: 'POST',
+      body: JSON.stringify(input),
+    }),
+  );
 
-export function useUpdateIdeaMutation() {
-  const qc = useQueryClient();
-  return useMutation({
-    mutationFn: ({ id, input }: { id: string; input: UpdateIdeaItemInput }) =>
-      apiFetch<TogetherSummaryDto>(`/api/together/ideas/${id}`, {
-        method: 'PATCH',
-        body: JSON.stringify(input),
-      }),
-    onSuccess: (data) => {
-      qc.setQueryData(TOGETHER_QUERY_KEY, data);
-    },
-  });
-}
+export const useUpdateIdeaMutation = () =>
+  useTogetherMutation(({ id, input }: { id: string; input: UpdateIdeaItemInput }) =>
+    apiFetch<TogetherSummaryDto>(`/api/together/ideas/${id}`, {
+      method: 'PATCH',
+      body: JSON.stringify(input),
+    }),
+  );
 
-export function useVoteIdeaMutation() {
-  const qc = useQueryClient();
-  return useMutation({
-    mutationFn: ({ id, input }: { id: string; input: VoteIdeaInput }) =>
-      apiFetch<TogetherSummaryDto>(`/api/together/ideas/${id}/vote`, {
-        method: 'POST',
-        body: JSON.stringify(input),
-      }),
-    onSuccess: (data) => {
-      qc.setQueryData(TOGETHER_QUERY_KEY, data);
-    },
-  });
-}
+export const useVoteIdeaMutation = () =>
+  useTogetherMutation(({ id, input }: { id: string; input: VoteIdeaInput }) =>
+    apiFetch<TogetherSummaryDto>(`/api/together/ideas/${id}/vote`, {
+      method: 'POST',
+      body: JSON.stringify(input),
+    }),
+  );
 
-export function useDeleteIdeaMutation() {
-  const qc = useQueryClient();
-  return useMutation({
-    mutationFn: (id: string) =>
-      apiFetch<TogetherSummaryDto>(`/api/together/ideas/${id}`, {
-        method: 'DELETE',
-      }),
-    onSuccess: (data) => {
-      qc.setQueryData(TOGETHER_QUERY_KEY, data);
-    },
-  });
-}
+export const useDeleteIdeaMutation = () =>
+  useTogetherMutation((id: string) =>
+    apiFetch<TogetherSummaryDto>(`/api/together/ideas/${id}`, {
+      method: 'DELETE',
+    }),
+  );
 
 // --- Wave 2: Wish Coupons ---
 
-export function useCreateCouponMutation() {
-  const qc = useQueryClient();
-  return useMutation({
-    mutationFn: (input: CreateCouponInput) =>
-      apiFetch<TogetherSummaryDto>('/api/together/coupons', {
-        method: 'POST',
-        body: JSON.stringify(input),
-      }),
-    onSuccess: (data) => {
-      qc.setQueryData(TOGETHER_QUERY_KEY, data);
-    },
-  });
-}
+export const useCreateCouponMutation = () =>
+  useTogetherMutation((input: CreateCouponInput) =>
+    apiFetch<TogetherSummaryDto>('/api/together/coupons', {
+      method: 'POST',
+      body: JSON.stringify(input),
+    }),
+  );
 
-export function useRedeemCouponMutation() {
-  const qc = useQueryClient();
-  return useMutation({
-    mutationFn: (id: string) =>
-      apiFetch<TogetherSummaryDto>(`/api/together/coupons/${id}/redeem`, {
-        method: 'POST',
-      }),
-    onSuccess: (data) => {
-      qc.setQueryData(TOGETHER_QUERY_KEY, data);
-    },
-  });
-}
+export const useRedeemCouponMutation = () =>
+  useTogetherMutation((id: string) =>
+    apiFetch<TogetherSummaryDto>(`/api/together/coupons/${id}/redeem`, {
+      method: 'POST',
+    }),
+  );
 
-export function useFulfillCouponMutation() {
-  const qc = useQueryClient();
-  return useMutation({
-    mutationFn: (id: string) =>
-      apiFetch<TogetherSummaryDto>(`/api/together/coupons/${id}/fulfill`, {
-        method: 'POST',
-      }),
-    onSuccess: (data) => {
-      qc.setQueryData(TOGETHER_QUERY_KEY, data);
-    },
-  });
-}
+export const useFulfillCouponMutation = () =>
+  useTogetherMutation((id: string) =>
+    apiFetch<TogetherSummaryDto>(`/api/together/coupons/${id}/fulfill`, {
+      method: 'POST',
+    }),
+  );
 
-export function useDeleteCouponMutation() {
-  const qc = useQueryClient();
-  return useMutation({
-    mutationFn: (id: string) =>
-      apiFetch<TogetherSummaryDto>(`/api/together/coupons/${id}`, {
-        method: 'DELETE',
-      }),
-    onSuccess: (data) => {
-      qc.setQueryData(TOGETHER_QUERY_KEY, data);
-    },
-  });
-}
+export const useDeleteCouponMutation = () =>
+  useTogetherMutation((id: string) =>
+    apiFetch<TogetherSummaryDto>(`/api/together/coupons/${id}`, {
+      method: 'DELETE',
+    }),
+  );

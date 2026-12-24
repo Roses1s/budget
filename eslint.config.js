@@ -29,7 +29,13 @@ export default tseslint.config(
     },
   },
   {
-    files: ['apps/api/src/**/*.ts', 'packages/shared/src/**/*.ts', 'e2e/**/*.{ts,mjs}'],
+    files: ['apps/api/src/**/*.ts', 'packages/shared/src/**/*.ts'],
+    languageOptions: {
+      globals: globals.node,
+    },
+  },
+  {
+    files: ['e2e/**/*.{ts,mjs}'],
     languageOptions: {
       globals: {
         ...globals.node,

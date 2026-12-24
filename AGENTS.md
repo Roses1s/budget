@@ -16,7 +16,7 @@
 - **Стек:** `pnpm` monorepo — `packages/shared` (TS, Zod, копейки, движок игр), `apps/api` (Node 22 LTS, Fastify 5, Drizzle ORM, `better-sqlite3` WAL, нативный `ws`, `@node-rs/argon2`), `apps/web` (React 19, Vite 6, Tailwind 3.4, Radix UI, TanStack Query, Zustand, `vite-plugin-pwa`, Chart.js lazy, Lucide), `e2e/` (Playwright).
 - **Целевые устройства:** Samsung Galaxy A55 (Android 14/15, `360–412 px`, Chrome WebAPK / Samsung Internet), iPhone 11 (iOS 16.4+, `414×896`, Safari standalone PWA), Desktop (`≥1280×720`).
 - **Инфраструктура:** VPS без Docker — **Caddy** (TLS + CSP + static SPA + reverse proxy `/api/*` и `/api/ws`), `systemd` (`tanyavanya.service`, `MemoryMax=600M`), атомарные релизы `/opt/tanyavanya/releases` через GitHub Actions.
-- **Деплой (Вариант А):** пуш в `main` или любую ветку `arena/**` автоматически запускает CI (`build + lint + typecheck + Vitest + CSP check + Playwright E2E на 3 профилях`) и при 100% успехе выкатывает релиз на `https://tanyavanya.ru`.
+- **Деплой (Вариант А):** пуш в `main` или любую ветку `arena/**` автоматически запускает CI (`format:check + audit --prod + build + lint + typecheck + Vitest + CSP check + Playwright E2E на 3 профилях`) и при 100% успехе выкатывает релиз на `https://tanyavanya.ru`.
 
 ## 3. Обязательные правила проекта
 
@@ -31,7 +31,7 @@
   - Все `<input>`, `<select>`, `<textarea>` на мобильных — строго `font-size >= 16px` (иначе iOS Safari делает автозум при фокусе).
   - Учитывать `safe-area-inset-*` (`viewport-fit=cover`).
   - Проверять отсутствие горизонтального переполнения на `360`, `390`, `414 px`.
-- **Вес бандла:** начальный JS должен оставаться **`<= 200 КБ gzip`**. Тяжёлые модули (аналитика с Chart.js, каталог и каждая мини-игра) — только через `React.lazy`.
+- **Вес бандла:** начальный JS должен оставаться **`<= 200 КБ gzip`**, а **`zod` не должен попадать в `apps/web/dist/assets/*.js`** (в `packages/shared` чистые константы/хелперы/движки отделены от Zod-схем, `sideEffects: false`). Тяжёлые модули (аналитика с Chart.js, каталог и каждая мини-игра) — только через `React.lazy`.
 
 ### Деньги, даты и доменные правила
 
@@ -70,7 +70,7 @@
    - Встроенный `LOWER()` в SQLite не приводит кириллицу к нижнему регистру. В `apps/api/src/db/index.ts` зарегистрирована функция `ru_lower` — используйте её для регистронезависимого поиска.
 4. **Миграции БД (Drizzle SQLite):**
    - Новые миграции кладутся в `apps/api/drizzle/` + обновляется `apps/api/drizzle/meta/_journal.json`.
-   - На VPS миграции применяются автоматически при деплое через `/opt/tanyavanya/run-migrate.sh` (до перезапуска `tanyavanya.service`).
+   - На VPS миграции применяются автоматически при деплое через `/opt/tanyavanya/run-migrate.sh` — **строго после** переключения симлинка `current` (скрипт запускает `/opt/tanyavanya/api/dist/db/migrate.js` через `current`) и до перезапуска `tanyavanya.service`.
 5. **Новый workspace-пакет и `infra/deploy.sh`:**
    - При деплое `infra/deploy.sh` собирает временный staging-workspace и запускает `pnpm --filter @budget/api... install --prod --frozen-lockfile`.
    - Если добавляете новый пакет в `pnpm-workspace.yaml`, обязательно добавьте копирование его `package.json` в `infra/deploy.sh`, иначе `--frozen-lockfile` упадёт на сервере.

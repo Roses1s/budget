@@ -19,6 +19,10 @@ function isChunkLoadError(error: unknown): boolean {
 
 interface ErrorBoundaryProps {
   children: ReactNode;
+  resetKey?: string;
+  inline?: boolean;
+  fallbackTo?: string;
+  fallbackLabel?: string;
 }
 
 interface ErrorBoundaryState {
@@ -37,6 +41,12 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
       hasError: true,
       isChunkError: isChunkLoadError(error),
     };
+  }
+
+  override componentDidUpdate(prevProps: ErrorBoundaryProps): void {
+    if (this.state.hasError && prevProps.resetKey !== this.props.resetKey) {
+      this.setState({ hasError: false, isChunkError: false });
+    }
   }
 
   override componentDidCatch(error: unknown, _info: ErrorInfo): void {
@@ -59,8 +69,12 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
     void applyAppUpdate();
   };
 
+  private handleRetry = () => {
+    this.setState({ hasError: false, isChunkError: false });
+  };
+
   private handleGoHome = () => {
-    window.location.assign('/');
+    window.location.assign(this.props.fallbackTo ?? '/');
   };
 
   override render(): ReactNode {
@@ -68,8 +82,13 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
       return this.props.children;
     }
 
+    const { inline = false, fallbackLabel = 'На главную' } = this.props;
+    const outerClass = inline
+      ? 'flex min-h-[280px] w-full items-center justify-center rounded-2xl border border-border bg-surface/60 px-4 py-8'
+      : 'flex min-h-[100dvh] w-full items-center justify-center bg-bg px-4 py-8';
+
     return (
-      <div className="flex min-h-[100dvh] w-full items-center justify-center bg-bg px-4 py-8">
+      <div className={outerClass}>
         <div className="w-full max-w-sm rounded-2xl border border-border bg-surface p-6 text-center shadow-sm">
           <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-accent-soft text-accent">
             <RefreshCw className="h-5 w-5" />
@@ -85,18 +104,18 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
           <div className="mt-5 flex flex-col gap-2">
             <button
               type="button"
-              onClick={this.handleReload}
+              onClick={inline && !this.state.isChunkError ? this.handleRetry : this.handleReload}
               className="no-select flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl bg-accent px-4 text-sm font-medium text-accent-fg active:opacity-90"
             >
               <RefreshCw className="h-4 w-4" />
-              Обновить страницу
+              {inline && !this.state.isChunkError ? 'Попробовать снова' : 'Обновить страницу'}
             </button>
             <button
               type="button"
               onClick={this.handleGoHome}
               className="no-select flex min-h-[40px] w-full items-center justify-center rounded-xl border border-border bg-bg px-4 text-sm font-medium text-text-secondary active:bg-surface-subtle"
             >
-              На главную
+              {fallbackLabel}
             </button>
           </div>
         </div>

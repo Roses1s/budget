@@ -1,6 +1,6 @@
-import { type TransactionDto, type TransactionType } from '@budget/shared';
+import { GAME_SLUGS, type TransactionDto, type TransactionType } from '@budget/shared';
 import { Gamepad2, Lock, Ticket, X } from 'lucide-react';
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import {
   Navigate,
   Route,
@@ -13,6 +13,8 @@ import { AppLockScreen } from './components/AppLockScreen';
 import { FridgeNoteBanner } from './components/FridgeNoteBanner';
 import { TransactionFormOverlay, type TransactionDraft } from './components/TransactionFormOverlay';
 import { UpdateBanner } from './components/UpdateBanner';
+import { useAppLiveToasts } from './hooks/useAppLiveToasts';
+import { useAppLockLifecycle } from './hooks/useAppLockLifecycle';
 import { useMeQuery } from './hooks/useAuth';
 import { useGamesAttentionQuery } from './hooks/useGamesAttention';
 import { useHealthQuery } from './hooks/useHealth';
@@ -21,13 +23,11 @@ import { usePushAutoSync } from './hooks/usePush';
 import { useRealtimeSync } from './hooks/useRealtimeSync';
 import { useTogetherQuery } from './hooks/useTogether';
 import { initAppUpdateWatcher, reportServerVersion } from './lib/appUpdate';
-import { isMobileBiometricSupported, setConfiguredBiometricOnDevice } from './lib/webauthn';
 import { DesktopShell } from './layouts/DesktopShell';
 import { MobileShell } from './layouts/MobileShell';
 import { LoginPage } from './pages/LoginPage';
 import { OverviewPage } from './pages/OverviewPage';
 import { TransactionsPage } from './pages/TransactionsPage';
-import { appLockTimeoutToMs, useAppLockStore } from './store/appLock';
 import { applyThemeToDom, usePreferencesStore } from './store/preferences';
 
 // Keep Home (OverviewPage) & TransactionsPage eager; lazy-load secondary screens so initial JS stays super lean
@@ -61,102 +61,31 @@ export function App() {
   const mode = useLayoutMode();
   const meQuery = useMeQuery();
   const healthQuery = useHealthQuery();
-  const { pathname } = useLocation();
+  const { pathname, search } = useLocation();
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
+  const gameRouteMatch = /^\/games\/([^/]+)$/.exec(pathname);
+  const activeGameSlug = GAME_SLUGS.find((slug) => slug === gameRouteMatch?.[1]) ?? null;
+  const activeMatchParam = activeGameSlug ? searchParams.get('match') : null;
+  const activeMatchKey =
+    activeGameSlug && activeMatchParam ? `${activeGameSlug}:${activeMatchParam}` : null;
   const [txOverlayOpen, setTxOverlayOpen] = useState(false);
   const [txInitialType, setTxInitialType] = useState<TransactionType>('expense');
   const [txInitialDraft, setTxInitialDraft] = useState<TransactionDraft | null>(null);
   const [editingTx, setEditingTx] = useState<TransactionDto | null>(null);
-  const [turnToast, setTurnToast] = useState<{
-    gameId: string;
-    matchId: string;
-    label: string;
-  } | null>(null);
-  const [couponToast, setCouponToast] = useState<{
-    id: string;
-    label: string;
-  } | null>(null);
 
   const theme = usePreferencesStore((s) => s.theme);
   const setTheme = usePreferencesStore((s) => s.setTheme);
   const setHapticsEnabled = usePreferencesStore((s) => s.setHapticsEnabled);
   const syncSystemTheme = usePreferencesStore((s) => s.syncSystemTheme);
-  const lockTimeout = useAppLockStore((s) => s.timeout);
-  const isAppLocked = useAppLockStore((s) => s.locked);
-  const privacyCurtain = useAppLockStore((s) => s.privacyCurtain);
-  const unlockedThisMount = useAppLockStore((s) => s.unlockedThisMount);
-  const unlockApp = useAppLockStore((s) => s.unlock);
   const syncedUserIdRef = useRef<string | null>(null);
-  const prevPendingKeyRef = useRef<string | null>(null);
-  const prevCouponKeyRef = useRef<string | null>(null);
 
-  const canBiometricHere = isMobileBiometricSupported();
-  const hasLockMethod = Boolean(
-    meQuery.data &&
-    (meQuery.data.user.hasPin || (canBiometricHere && meQuery.data.user.passkeyCount > 0)),
+  const { effectiveLocked, isUnlockedAuth, privacyCurtain, unlockApp } = useAppLockLifecycle(
+    meQuery.data,
   );
-  const requiresColdStartLock = hasLockMethod && lockTimeout !== 'off' && !unlockedThisMount;
-  const effectiveLocked = hasLockMethod && (isAppLocked || requiresColdStartLock);
-  const isUnlockedAuth = Boolean(meQuery.data) && !effectiveLocked;
-
-  // Keep per-device configured biometric flag aligned with server passkeyCount
-  const passkeyCount = meQuery.data?.user.passkeyCount;
-  useEffect(() => {
-    if (typeof passkeyCount !== 'number') return;
-    setConfiguredBiometricOnDevice(passkeyCount > 0);
-  }, [passkeyCount]);
-
-  // App Lock background timer + privacy curtain for OS app switcher (including iOS Safari pagehide/pageshow)
-  useEffect(() => {
-    if (!hasLockMethod || lockTimeout === 'off') {
-      useAppLockStore.getState().setPrivacyCurtain(false);
-      return;
-    }
-
-    const markHidden = () => {
-      const store = useAppLockStore.getState();
-      if (store.activeWebAuthnCount > 0) return;
-      if (store.hiddenAt === null) {
-        store.setHiddenAt(Date.now());
-      }
-      store.setPrivacyCurtain(true);
-    };
-
-    const markVisible = () => {
-      const store = useAppLockStore.getState();
-      store.setPrivacyCurtain(false);
-      if (store.activeWebAuthnCount > 0) {
-        store.setHiddenAt(null);
-        return;
-      }
-      const ms = appLockTimeoutToMs(store.timeout);
-      if (ms !== null && store.hiddenAt !== null && Date.now() - store.hiddenAt >= ms) {
-        store.lockNow();
-      }
-      store.setHiddenAt(null);
-    };
-
-    const onVisibilityChange = () => {
-      if (document.visibilityState === 'hidden') {
-        markHidden();
-      } else if (document.visibilityState === 'visible') {
-        markVisible();
-      }
-    };
-
-    document.addEventListener('visibilitychange', onVisibilityChange);
-    window.addEventListener('pagehide', markHidden);
-    window.addEventListener('pageshow', markVisible);
-    return () => {
-      document.removeEventListener('visibilitychange', onVisibilityChange);
-      window.removeEventListener('pagehide', markHidden);
-      window.removeEventListener('pageshow', markVisible);
-    };
-  }, [hasLockMethod, lockTimeout]);
 
   // Realtime WebSocket sync (/api/ws) + iOS background recovery ONLY when authenticated AND unlocked
-  useRealtimeSync(isUnlockedAuth);
+  useRealtimeSync(isUnlockedAuth, activeMatchKey);
 
   // Keep existing browser Web Push subscription synced with backend
   usePushAutoSync(isUnlockedAuth);
@@ -169,7 +98,8 @@ export function App() {
       if (
         data?.type === 'PUSH_NAVIGATE' &&
         typeof data.url === 'string' &&
-        data.url.startsWith('/')
+        data.url.startsWith('/') &&
+        !data.url.startsWith('//')
       ) {
         navigate(data.url);
       }
@@ -187,87 +117,18 @@ export function App() {
   // Together badge & live toast when partner redeems a gifted coupon (disabled while locked)
   const togetherQuery = useTogetherQuery(isUnlockedAuth);
   const myUserId = meQuery.data?.user.id ?? '';
-  const pendingCoupons = useMemo(
-    () =>
-      (togetherQuery.data?.coupons ?? []).filter(
-        (c) => c.fromUserId === myUserId && c.status === 'redeemed',
-      ),
-    [togetherQuery.data?.coupons, myUserId],
-  );
-  const togetherBadgeCount = pendingCoupons.length;
-  const latestPendingCoupon = pendingCoupons[0] ?? null;
-  const latestCouponKey = latestPendingCoupon
-    ? `${latestPendingCoupon.id}:${latestPendingCoupon.redeemedAt ?? latestPendingCoupon.updatedAt}`
-    : '';
-  const latestCouponId = latestPendingCoupon?.id ?? '';
-  const latestCouponLabel = latestPendingCoupon
-    ? `${latestPendingCoupon.toUserName} активировал(а) купон: ${latestPendingCoupon.title}`
-    : '';
-
-  useEffect(() => {
-    if (prevCouponKeyRef.current === null) {
-      if (togetherQuery.isSuccess) {
-        prevCouponKeyRef.current = latestCouponKey;
-      }
-      return;
-    }
-
-    if (latestCouponKey && latestCouponKey !== prevCouponKeyRef.current) {
-      prevCouponKeyRef.current = latestCouponKey;
-      if (pathname !== '/together' && latestCouponId) {
-        setCouponToast({
-          id: latestCouponId,
-          label: latestCouponLabel,
-        });
-      }
-    } else if (!latestCouponKey) {
-      prevCouponKeyRef.current = '';
-    }
-  }, [latestCouponKey, latestCouponId, latestCouponLabel, togetherQuery.isSuccess, pathname]);
-
-  useEffect(() => {
-    if (!couponToast) return;
-    if (pathname === '/together') {
-      setCouponToast(null);
-      return;
-    }
-    const timer = setTimeout(() => setCouponToast(null), 7000);
-    return () => clearTimeout(timer);
-  }, [couponToast, pathname]);
-
-  useEffect(() => {
-    const pending = gamesAttention.data?.pendingItem ?? null;
-    const key = pending ? `${pending.gameId}:${pending.matchId}:${pending.updatedAt}` : '';
-    const isOnGames = pathname === '/games' || pathname.startsWith('/games/');
-
-    if (prevPendingKeyRef.current === null) {
-      // Initial load: record baseline without firing a toast
-      if (gamesAttention.isSuccess) {
-        prevPendingKeyRef.current = key;
-      }
-      return;
-    }
-
-    if (key && key !== prevPendingKeyRef.current) {
-      prevPendingKeyRef.current = key;
-      if (!isOnGames && pending && pending.opponentName) {
-        const label = `${pending.gameTitle}: ${pending.actionLabel} (${pending.opponentName})`;
-        setTurnToast({ gameId: pending.gameId, matchId: pending.matchId, label });
-      }
-    } else if (!key) {
-      prevPendingKeyRef.current = '';
-    }
-  }, [gamesAttention.data, gamesAttention.isSuccess, pathname]);
-
-  useEffect(() => {
-    if (!turnToast) return;
-    if (pathname === '/games' || pathname.startsWith('/games/')) {
-      setTurnToast(null);
-      return;
-    }
-    const timer = setTimeout(() => setTurnToast(null), 6500);
-    return () => clearTimeout(timer);
-  }, [turnToast, pathname]);
+  const { togetherBadgeCount, turnToast, couponToast, dismissTurnToast, dismissCouponToast } =
+    useAppLiveToasts({
+      userId: myUserId,
+      pathname,
+      search,
+      activeMatchKey,
+      isUnlockedAuth,
+      pendingItems: gamesAttention.data?.pendingItems,
+      gamesSuccess: gamesAttention.isSuccess,
+      coupons: togetherQuery.data?.coupons,
+      togetherSuccess: togetherQuery.isSuccess,
+    });
 
   // Sync DOM attributes & theme-color
   useEffect(() => {
@@ -352,7 +213,7 @@ export function App() {
 
   if (meQuery.isError && !meQuery.data) {
     return (
-      <div className="safe-pt safe-pb safe-px flex h-[100dvh] w-full flex-col items-center justify-center gap-4 bg-bg px-6 text-center text-text">
+      <div className="safe-pt safe-pb safe-px flex h-[100dvh] w-full flex-col items-center justify-center gap-4 bg-bg text-center text-text [--safe-px-extra:1.5rem]">
         <div className="max-w-xs space-y-1.5">
           <div className="text-base font-semibold">Нет связи с сервером</div>
           <p className="text-xs text-text-muted">
@@ -502,7 +363,7 @@ export function App() {
       {mode === 'mobile' ? (
         <MobileShell
           onQuickAdd={openQuickAdd}
-          gamesBadgeCount={gamesBadgeCount + togetherBadgeCount}
+          togetherBadgeCount={gamesBadgeCount + togetherBadgeCount}
         >
           {routes}
         </MobileShell>
@@ -521,7 +382,9 @@ export function App() {
         style={{ marginTop: 'env(safe-area-inset-top, 0px)' }}
       >
         <UpdateBanner />
-        <FridgeNoteBanner note={togetherQuery.data?.currentNote ?? null} />
+        {!activeMatchKey ? (
+          <FridgeNoteBanner note={togetherQuery.data?.currentNote ?? null} />
+        ) : null}
         {couponToast ? (
           <div
             role="status"
@@ -530,7 +393,7 @@ export function App() {
             <button
               type="button"
               onClick={() => {
-                setCouponToast(null);
+                dismissCouponToast();
                 navigate('/together?tab=coupons');
               }}
               className="no-select flex min-w-0 flex-1 items-center gap-2.5 text-left"
@@ -548,7 +411,7 @@ export function App() {
             <button
               type="button"
               aria-label="Скрыть уведомление"
-              onClick={() => setCouponToast(null)}
+              onClick={dismissCouponToast}
               className="no-select flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-text-muted hover:bg-surface-subtle hover:text-text"
             >
               <X className="h-4 w-4" />
@@ -565,12 +428,8 @@ export function App() {
               onClick={() => {
                 const targetGameId = turnToast.gameId;
                 const targetMatchId = turnToast.matchId;
-                setTurnToast(null);
-                navigate(
-                  targetGameId === 'battleship' || targetGameId === 'uno-deluxe'
-                    ? `/games/${targetGameId}?match=${targetMatchId}`
-                    : `/games/${targetGameId}`,
-                );
+                dismissTurnToast();
+                navigate(`/games/${targetGameId}?match=${targetMatchId}`);
               }}
               className="no-select flex min-w-0 flex-1 items-center gap-2.5 text-left"
             >
@@ -587,7 +446,7 @@ export function App() {
             <button
               type="button"
               aria-label="Скрыть уведомление"
-              onClick={() => setTurnToast(null)}
+              onClick={dismissTurnToast}
               className="no-select flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-text-muted hover:bg-surface-subtle hover:text-text"
             >
               <X className="h-4 w-4" />

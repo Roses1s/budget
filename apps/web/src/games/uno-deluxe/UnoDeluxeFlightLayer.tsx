@@ -43,20 +43,24 @@ const FlyingCardItem = memo(function FlyingCardItem({
 
   useLayoutEffect(() => {
     const el = elRef.current;
+    let cancelled = false;
     const finish = () => {
-      if (doneRef.current) return;
+      if (cancelled || doneRef.current) return;
       doneRef.current = true;
       item.onLand?.();
       onComplete(item.id);
     };
 
     if (!el || prefersReducedMotion() || typeof el.animate !== 'function') {
-      finish();
-      return;
+      // Defer completion so a combo does not synchronously fire several state updates in layout.
+      void Promise.resolve().then(finish);
+      return () => {
+        cancelled = true;
+      };
     }
 
-    const baseWidth = item.kind === 'card' ? 90 : 90;
-    const baseHeight = item.kind === 'card' ? 132 : 132;
+    const baseWidth = 90;
+    const baseHeight = 132;
     const startScale = item.from.width / baseWidth;
     const endScale = item.to.width / baseWidth;
     const midScale = Math.max(startScale, endScale) * 1.07;
@@ -101,12 +105,19 @@ const FlyingCardItem = memo(function FlyingCardItem({
       finish();
     };
     anim.oncancel = () => {
+      // A canceled flight is not a landing, but remove it if the browser cancels it while mounted.
       window.clearTimeout(safetyTimer);
-      finish();
+      if (!cancelled && !doneRef.current) {
+        doneRef.current = true;
+        onComplete(item.id);
+      }
     };
 
     return () => {
+      cancelled = true;
       window.clearTimeout(safetyTimer);
+      anim.onfinish = null;
+      anim.oncancel = null;
       anim.cancel();
     };
   }, [item, onComplete]);

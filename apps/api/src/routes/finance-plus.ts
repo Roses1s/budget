@@ -458,72 +458,80 @@ export function registerFinancePlusRoutes(app: FastifyInstance, deps: FinancePlu
   app.post('/api/purchases/:id/vote', { preHandler: requireAuth }, async (request) => {
     const { id } = idParamSchema.parse(request.params);
     const body = votePlannedPurchaseSchema.parse(request.body);
-    const existing = db.select().from(plannedPurchases).where(eq(plannedPurchases.id, id)).get();
-    if (!existing) {
-      throw new HttpError(404, 'Покупка не найдена');
-    }
-
+    const userId = request.currentUser.id;
     const timestamp = now();
-    const existingVote = db
-      .select()
-      .from(plannedPurchaseVotes)
-      .where(
-        and(
-          eq(plannedPurchaseVotes.purchaseId, id),
-          eq(plannedPurchaseVotes.userId, request.currentUser.id),
-        ),
-      )
-      .get();
 
-    if (body.vote === null) {
-      if (existingVote) {
-        db.delete(plannedPurchaseVotes).where(eq(plannedPurchaseVotes.id, existingVote.id)).run();
+    const { purchaseTitle, prevStatus, prevVote, resolvedStatus } = db.transaction((tx) => {
+      const existing = tx.select().from(plannedPurchases).where(eq(plannedPurchases.id, id)).get();
+      if (!existing) {
+        throw new HttpError(404, 'Покупка не найдена');
       }
-    } else if (existingVote) {
-      db.update(plannedPurchaseVotes)
-        .set({ vote: body.vote, updatedAt: timestamp })
-        .where(eq(plannedPurchaseVotes.id, existingVote.id))
-        .run();
-    } else {
-      db.insert(plannedPurchaseVotes)
-        .values({
-          id: generateId('pvote'),
-          purchaseId: id,
-          userId: request.currentUser.id,
-          vote: body.vote,
-          updatedAt: timestamp,
-        })
-        .run();
-    }
 
-    // Automatically toggle status between 'discussing' and 'approved' when not bought/declined
-    let resolvedStatus = existing.status;
-    if (existing.status === 'discussing' || existing.status === 'approved') {
-      const allVotes = db
+      const existingVote = tx
         .select()
         .from(plannedPurchaseVotes)
-        .where(eq(plannedPurchaseVotes.purchaseId, id))
-        .all();
-      const yesCount = allVotes.filter((v) => v.vote === 'yes').length;
-      const nextStatus = yesCount >= 2 ? 'approved' : 'discussing';
-      resolvedStatus = nextStatus;
-      if (nextStatus !== existing.status) {
-        db.update(plannedPurchases)
-          .set({ status: nextStatus, updatedAt: timestamp })
-          .where(eq(plannedPurchases.id, id))
+        .where(
+          and(eq(plannedPurchaseVotes.purchaseId, id), eq(plannedPurchaseVotes.userId, userId)),
+        )
+        .get();
+
+      if (body.vote === null) {
+        if (existingVote) {
+          tx.delete(plannedPurchaseVotes).where(eq(plannedPurchaseVotes.id, existingVote.id)).run();
+        }
+      } else if (existingVote) {
+        tx.update(plannedPurchaseVotes)
+          .set({ vote: body.vote, updatedAt: timestamp })
+          .where(eq(plannedPurchaseVotes.id, existingVote.id))
+          .run();
+      } else {
+        tx.insert(plannedPurchaseVotes)
+          .values({
+            id: generateId('pvote'),
+            purchaseId: id,
+            userId,
+            vote: body.vote,
+            updatedAt: timestamp,
+          })
           .run();
       }
-    }
+
+      // Automatically toggle status between 'discussing' and 'approved' when not bought/declined
+      let nextResolvedStatus = existing.status;
+      if (existing.status === 'discussing' || existing.status === 'approved') {
+        const allVotes = tx
+          .select({ vote: plannedPurchaseVotes.vote })
+          .from(plannedPurchaseVotes)
+          .where(eq(plannedPurchaseVotes.purchaseId, id))
+          .all();
+        const yesCount = allVotes.filter((v) => v.vote === 'yes').length;
+        const nextStatus = yesCount >= 2 ? 'approved' : 'discussing';
+        nextResolvedStatus = nextStatus;
+        if (nextStatus !== existing.status) {
+          tx.update(plannedPurchases)
+            .set({ status: nextStatus, updatedAt: timestamp })
+            .where(eq(plannedPurchases.id, id))
+            .run();
+        }
+      }
+
+      return {
+        purchaseTitle: existing.title,
+        prevStatus: existing.status,
+        prevVote: existingVote?.vote ?? null,
+        resolvedStatus: nextResolvedStatus,
+      };
+    });
 
     hub?.broadcastSync({
       entities: ['purchases'],
-      actorId: request.currentUser.id,
+      actorId: userId,
     });
 
-    if (body.vote !== null && body.vote !== existingVote?.vote) {
+    if (body.vote !== null && body.vote !== prevVote) {
       const actorName = request.currentUser.name;
-      const titleText = truncatePushText(existing.title, 70);
-      if (resolvedStatus === 'approved' && existing.status !== 'approved') {
+      const titleText = truncatePushText(purchaseTitle, 70);
+      if (resolvedStatus === 'approved' && prevStatus !== 'approved') {
         push?.notifyPartner({
           actorId: request.currentUser.id,
           category: 'approvals',

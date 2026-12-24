@@ -3,6 +3,8 @@ import {
   canPlaceShip,
   coordKey,
   FLEET_SIZES,
+  generateCenterFleet,
+  generateCornerFleet,
   generateEdgeFleet,
   generateRandomFleet,
   getShipCells,
@@ -11,12 +13,22 @@ import {
   type ShipOrientation,
   type ShipPlacement,
 } from '@budget/shared';
-import { Check, Gift, History, LayoutPanelLeft, RotateCw, Shuffle, Trash2, X } from 'lucide-react';
-import { useEffect, useMemo, useState } from 'react';
+import {
+  Check,
+  Crosshair,
+  Gift,
+  History,
+  LayoutGrid,
+  LayoutPanelLeft,
+  RotateCw,
+  Shuffle,
+  Trash2,
+  X,
+} from 'lucide-react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { triggerHaptic } from '../../lib/haptics';
+import { BATTLESHIP_LAST_FLEET_STORAGE_KEY } from '../shared/storageKeys';
 import { BattleshipBoard } from './BattleshipBoard';
-
-const LAST_FLEET_STORAGE_KEY = 'tv-battleship-last-fleet';
 
 const SHIP_TIERS = [
   { length: 4, label: '4-палуб.', total: 1 },
@@ -27,7 +39,7 @@ const SHIP_TIERS = [
 
 function readSavedFleet(): ShipPlacement[] | null {
   try {
-    const raw = localStorage.getItem(LAST_FLEET_STORAGE_KEY);
+    const raw = localStorage.getItem(BATTLESHIP_LAST_FLEET_STORAGE_KEY);
     if (!raw) return null;
     const parsed = JSON.parse(raw) as ShipPlacement[];
     if (Array.isArray(parsed) && validateFleetPlacement(parsed).valid) {
@@ -39,9 +51,9 @@ function readSavedFleet(): ShipPlacement[] | null {
   return null;
 }
 
-function writeSavedFleet(ships: ShipPlacement[]): void {
+export function writeSavedFleet(ships: ShipPlacement[]): void {
   try {
-    localStorage.setItem(LAST_FLEET_STORAGE_KEY, JSON.stringify(ships));
+    localStorage.setItem(BATTLESHIP_LAST_FLEET_STORAGE_KEY, JSON.stringify(ships));
   } catch {
     // ignore
   }
@@ -148,20 +160,34 @@ export function BattleshipSetup({
     setShips((prev) => prev.map((s) => (s.id === selectedShip.id ? rotated : s)));
   };
 
+  const rotateRef = useRef(rotateSelectedShipInPlace);
+  rotateRef.current = rotateSelectedShipInPlace;
+
   // Desktop keyboard shortcut: R / К to rotate ship orientation (works for selected ship too!)
   useEffect(() => {
+    if (submitting) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.ctrlKey || e.metaKey || e.altKey) return;
+      const target = e.target as HTMLElement | null;
+      if (
+        target instanceof HTMLInputElement ||
+        target instanceof HTMLTextAreaElement ||
+        target instanceof HTMLSelectElement ||
+        target?.isContentEditable
+      ) {
+        return;
+      }
+      if (document.querySelector('[aria-modal="true"]')) return;
       if (e.key === 'r' || e.key === 'R' || e.key === 'к' || e.key === 'К') {
         e.preventDefault();
-        rotateSelectedShipInPlace();
+        rotateRef.current();
       } else if (e.key === 'Escape') {
         setSelectedShipId(null);
       }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  });
+  }, [submitting]);
 
   const preview = useMemo(() => {
     if (dragState) {
@@ -318,6 +344,20 @@ export function BattleshipSetup({
     setHint('Применена схема «По краям»');
   };
 
+  const handleCornerPreset = () => {
+    triggerHaptic(10);
+    setShips(generateCornerFleet());
+    setSelectedShipId(null);
+    setHint('Применена схема «Углы»');
+  };
+
+  const handleCenterPreset = () => {
+    triggerHaptic(10);
+    setShips(generateCenterFleet());
+    setSelectedShipId(null);
+    setHint('Применена схема «Центр»');
+  };
+
   const handleLastPreset = () => {
     if (!savedFleet) return;
     triggerHaptic(10);
@@ -335,7 +375,6 @@ export function BattleshipSetup({
   };
 
   const handleConfirm = () => {
-    writeSavedFleet(ships);
     onSubmitFleet(ships);
   };
 
@@ -362,7 +401,7 @@ export function BattleshipSetup({
         {wager ? (
           <div className="mb-3 flex items-center gap-2 rounded-xl border border-accent/35 bg-accent-soft/70 px-3 py-2 text-xs">
             <Gift className="h-4 w-4 shrink-0 text-accent" />
-            <span className="min-w-0 truncate text-text">
+            <span className="min-w-0 flex-1 whitespace-pre-wrap break-words text-text">
               <span className="font-semibold text-accent">Партия на желание:</span> {wager}
             </span>
           </div>
@@ -378,8 +417,9 @@ export function BattleshipSetup({
               {selectedShip.length > 1 ? (
                 <button
                   type="button"
+                  disabled={submitting}
                   onClick={rotateSelectedShipInPlace}
-                  className="no-select inline-flex h-8 items-center gap-1 rounded-lg bg-surface px-2.5 font-medium text-text shadow-sm active:opacity-80"
+                  className="no-select inline-flex h-8 items-center gap-1 rounded-lg bg-surface px-2.5 font-medium text-text shadow-sm active:opacity-80 disabled:opacity-50"
                 >
                   <RotateCw className="h-3.5 w-3.5 text-accent" />
                   <span>Повернуть</span>
@@ -387,8 +427,9 @@ export function BattleshipSetup({
               ) : null}
               <button
                 type="button"
+                disabled={submitting}
                 onClick={handleRemoveSelected}
-                className="no-select inline-flex h-8 items-center gap-1 rounded-lg bg-surface px-2.5 font-medium text-expense shadow-sm active:opacity-80"
+                className="no-select inline-flex h-8 items-center gap-1 rounded-lg bg-surface px-2.5 font-medium text-expense shadow-sm active:opacity-80 disabled:opacity-50"
               >
                 <Trash2 className="h-3.5 w-3.5" />
                 <span>Убрать</span>
@@ -407,13 +448,13 @@ export function BattleshipSetup({
 
         <BattleshipBoard
           ships={ships}
-          interactive
-          draggableShips
+          interactive={!submitting}
+          disabled={submitting}
+          draggableShips={!submitting}
           selectedShipId={selectedShipId}
           draggingShipId={dragState?.ship.id ?? null}
           previewCells={preview.cells}
           previewValid={preview.valid}
-          footerNote={wager}
           onCellClick={handleCellClick}
           onCellHover={setHoverCoord}
           onShipDragStart={handleShipDragStart}
@@ -437,8 +478,9 @@ export function BattleshipSetup({
           <div className="grid grid-cols-2 gap-2">
             <button
               type="button"
+              disabled={submitting}
               onClick={handleRandomize}
-              className="no-select inline-flex h-10 items-center justify-center gap-1.5 rounded-xl border border-border bg-bg px-3 text-xs font-medium text-text transition-colors hover:bg-surface-subtle"
+              className="no-select inline-flex h-10 items-center justify-center gap-1.5 rounded-xl border border-border bg-bg px-3 text-xs font-medium text-text transition-colors hover:bg-surface-subtle disabled:opacity-50"
             >
               <Shuffle className="h-3.5 w-3.5 text-accent" />
               <span>Случайно</span>
@@ -446,18 +488,40 @@ export function BattleshipSetup({
 
             <button
               type="button"
+              disabled={submitting}
               onClick={handleEdgePreset}
-              className="no-select inline-flex h-10 items-center justify-center gap-1.5 rounded-xl border border-border bg-bg px-3 text-xs font-medium text-text transition-colors hover:bg-surface-subtle"
+              className="no-select inline-flex h-10 items-center justify-center gap-1.5 rounded-xl border border-border bg-bg px-3 text-xs font-medium text-text transition-colors hover:bg-surface-subtle disabled:opacity-50"
             >
               <LayoutPanelLeft className="h-3.5 w-3.5 text-accent" />
               <span>По краям</span>
             </button>
 
+            <button
+              type="button"
+              disabled={submitting}
+              onClick={handleCornerPreset}
+              className="no-select inline-flex h-10 items-center justify-center gap-1.5 rounded-xl border border-border bg-bg px-3 text-xs font-medium text-text transition-colors hover:bg-surface-subtle disabled:opacity-50"
+            >
+              <LayoutGrid className="h-3.5 w-3.5 text-accent" />
+              <span>Углы</span>
+            </button>
+
+            <button
+              type="button"
+              disabled={submitting}
+              onClick={handleCenterPreset}
+              className="no-select inline-flex h-10 items-center justify-center gap-1.5 rounded-xl border border-border bg-bg px-3 text-xs font-medium text-text transition-colors hover:bg-surface-subtle disabled:opacity-50"
+            >
+              <Crosshair className="h-3.5 w-3.5 text-accent" />
+              <span>Центр</span>
+            </button>
+
             {savedFleet ? (
               <button
                 type="button"
+                disabled={submitting}
                 onClick={handleLastPreset}
-                className="no-select inline-flex h-10 items-center justify-center gap-1.5 rounded-xl border border-border bg-bg px-3 text-xs font-medium text-text transition-colors hover:bg-surface-subtle"
+                className="no-select inline-flex h-10 items-center justify-center gap-1.5 rounded-xl border border-border bg-bg px-3 text-xs font-medium text-text transition-colors hover:bg-surface-subtle disabled:opacity-50"
               >
                 <History className="h-3.5 w-3.5 text-accent" />
                 <span>Прошлая</span>
@@ -466,8 +530,9 @@ export function BattleshipSetup({
 
             <button
               type="button"
+              disabled={submitting}
               onClick={handleClear}
-              className={`no-select inline-flex h-10 items-center justify-center gap-1.5 rounded-xl border border-border bg-bg px-3 text-xs font-medium text-text-secondary transition-colors hover:bg-surface-subtle hover:text-text ${
+              className={`no-select inline-flex h-10 items-center justify-center gap-1.5 rounded-xl border border-border bg-bg px-3 text-xs font-medium text-text-secondary transition-colors hover:bg-surface-subtle hover:text-text disabled:opacity-50 ${
                 savedFleet ? '' : 'col-span-2'
               }`}
             >

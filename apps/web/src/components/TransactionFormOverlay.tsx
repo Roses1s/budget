@@ -1,4 +1,5 @@
 import {
+  currentMoscowTime,
   formatMoney,
   parseMoneyExpressionToKopecks,
   type QuickTransactionTemplateDto,
@@ -84,6 +85,7 @@ export function TransactionFormOverlay({
   const [type, setType] = useState<TransactionType>(initialType);
   const [amountRaw, setAmountRaw] = useState('');
   const [date, setDate] = useState(todayIso);
+  const [time, setTime] = useState(currentMoscowTime);
   const [accountId, setAccountId] = useState('');
   const [toAccountId, setToAccountId] = useState('');
   const [categoryId, setCategoryId] = useState('');
@@ -150,6 +152,7 @@ export function TransactionFormOverlay({
       setType(transaction.type);
       setAmountRaw(kopecksToInputString(transaction.amount));
       setDate(transaction.date);
+      setTime(transaction.time ?? '');
       setAccountId(transaction.accountId);
       setToAccountId(transaction.toAccountId ?? '');
       setCategoryId(transaction.categoryId ?? '');
@@ -163,6 +166,7 @@ export function TransactionFormOverlay({
         initialDraft?.amountKopecks ? kopecksToInputString(initialDraft.amountKopecks) : '',
       );
       setDate(todayIso());
+      setTime(currentMoscowTime());
       const draftAccount = initialDraft?.accountId
         ? currentAccounts.find((a) => a.id === initialDraft.accountId)
         : undefined;
@@ -270,6 +274,7 @@ export function TransactionFormOverlay({
       type,
       amount: parsedKopecks,
       date,
+      time: time || null,
       accountId,
       toAccountId: type === 'transfer' ? toAccountId : null,
       categoryId: type === 'transfer' ? null : categoryId,
@@ -297,6 +302,7 @@ export function TransactionFormOverlay({
     triggerHaptic(8);
     setIsDuplicating(true);
     setDate(todayIso());
+    setTime(currentMoscowTime());
     setError(null);
   };
 
@@ -560,8 +566,14 @@ export function TransactionFormOverlay({
               </div>
             )}
 
-            {/* Date & Author */}
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            {/* Date, time & author */}
+            <div
+              className={`grid grid-cols-1 gap-3 ${
+                participants.length > 1 && !selectedFromAccount?.isPersonal
+                  ? 'sm:grid-cols-3'
+                  : 'sm:grid-cols-2'
+              }`}
+            >
               <div>
                 <label htmlFor="tx-date" className="block text-xs font-medium text-text-secondary">
                   Дата
@@ -575,8 +587,21 @@ export function TransactionFormOverlay({
                 />
               </div>
 
+              <div>
+                <label htmlFor="tx-time" className="block text-xs font-medium text-text-secondary">
+                  Время
+                </label>
+                <input
+                  id="tx-time"
+                  type="time"
+                  value={time}
+                  onChange={(e) => setTime(e.target.value)}
+                  className="mt-1.5 w-full rounded-xl border border-border bg-bg px-3.5 py-2.5 text-text outline-none focus:border-accent"
+                />
+              </div>
+
               {participants.length > 1 && !selectedFromAccount?.isPersonal ? (
-                <div>
+                <div className="sm:col-span-1">
                   <span className="block text-xs font-medium text-text-secondary">
                     Кто платил / добавил
                   </span>

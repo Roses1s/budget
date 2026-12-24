@@ -202,7 +202,10 @@ export function RecurringSection() {
     setPayingId(item.id);
     setPaidNotice(null);
     try {
-      const res = await payMut.mutateAsync({ id: item.id });
+      const res = await payMut.mutateAsync({
+        id: item.id,
+        data: { expectedNextDueDate: item.nextDueDate },
+      });
       triggerHaptic(16);
       setPaidNotice(
         `Проведено: «${item.title}» (${formatMoney(item.amount)}). Следующий: ${formatRuShortDate(res.item.nextDueDate)}`,

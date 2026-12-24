@@ -443,7 +443,7 @@ export function SecurityAccessCard({ user }: SecurityAccessCardProps) {
               autoComplete="current-password"
               value={registerPassword}
               onChange={(e) => setRegisterPassword(e.target.value)}
-              className="mt-1 h-11 w-full rounded-xl border border-border bg-bg px-3.5 text-sm text-text outline-none focus:border-accent"
+              className="mt-1 h-11 w-full rounded-xl border border-border bg-bg px-3.5 text-base text-text outline-none focus:border-accent lg:text-sm"
             />
           </div>
 
@@ -457,7 +457,7 @@ export function SecurityAccessCard({ user }: SecurityAccessCardProps) {
               value={registerDeviceName}
               onChange={(e) => setRegisterDeviceName(e.target.value)}
               placeholder="Например: iPhone Тани"
-              className="mt-1 h-11 w-full rounded-xl border border-border bg-bg px-3.5 text-sm text-text outline-none focus:border-accent"
+              className="mt-1 h-11 w-full rounded-xl border border-border bg-bg px-3.5 text-base text-text outline-none focus:border-accent lg:text-sm"
             />
           </div>
 
@@ -533,7 +533,7 @@ export function SecurityAccessCard({ user }: SecurityAccessCardProps) {
               autoComplete="current-password"
               value={pinPassword}
               onChange={(e) => setPinPassword(e.target.value)}
-              className="mt-1 h-11 w-full rounded-xl border border-border bg-bg px-3.5 text-sm text-text outline-none focus:border-accent"
+              className="mt-1 h-11 w-full rounded-xl border border-border bg-bg px-3.5 text-base text-text outline-none focus:border-accent lg:text-sm"
             />
           </div>
 
@@ -568,7 +568,7 @@ export function SecurityAccessCard({ user }: SecurityAccessCardProps) {
               autoComplete="current-password"
               value={removePinPassword}
               onChange={(e) => setRemovePinPassword(e.target.value)}
-              className="mt-1 h-11 w-full rounded-xl border border-border bg-bg px-3.5 text-sm text-text outline-none focus:border-accent"
+              className="mt-1 h-11 w-full rounded-xl border border-border bg-bg px-3.5 text-base text-text outline-none focus:border-accent lg:text-sm"
             />
           </div>
 
@@ -597,7 +597,7 @@ export function SecurityAccessCard({ user }: SecurityAccessCardProps) {
             value={renameDraft}
             onChange={(e) => setRenameDraft(e.target.value)}
             placeholder="Например: iPhone Тани"
-            className="h-11 w-full rounded-xl border border-border bg-bg px-3.5 text-sm text-text outline-none focus:border-accent"
+            className="h-11 w-full rounded-xl border border-border bg-bg px-3.5 text-base text-text outline-none focus:border-accent lg:text-sm"
           />
           <button
             type="submit"

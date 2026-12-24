@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { buildApp } from '../app.js';
 import { openDatabase } from '../db/index.js';
 import { runMigrations } from '../db/migrate.js';
@@ -222,6 +222,15 @@ describe('Recurring payments, quick templates & reminder scheduler', () => {
     expect(payRes.statusCode).toBe(200);
     expect(payRes.json().item.nextDueDate).toBe('2027-01-16');
     expect(payRes.json().transactionId).toBeTruthy();
+    const paidTransactions = await h.app.inject({
+      method: 'GET',
+      url: '/api/transactions?from=2026-12-15&to=2026-12-15',
+      headers: { cookie: h.vanyaCookie },
+    });
+    const paidTransaction = paidTransactions
+      .json<{ items: Array<{ id: string; time: string | null }> }>()
+      .items.find((item) => item.id === payRes.json<{ transactionId: string }>().transactionId);
+    expect(paidTransaction?.time).toBe('13:00');
 
     // Check account balance decreased by 850 RUB (50 000 -> 49 150)
     const accRes = await h.app.inject({
@@ -406,5 +415,394 @@ describe('Recurring payments, quick templates & reminder scheduler', () => {
     });
     expect(repeatTick.dateRemindersSent).toBe(0);
     expect(repeatTick.recurringRemindersSent).toBe(0);
+  });
+
+  it('blocks deleting an account or category referenced by recurring payments (even paused) and broadcasts purchases sync on SET NULL', async () => {
+    const h = await createHarness();
+    cleanup = h.close;
+
+    // Create dedicated empty account and custom expense category
+    const accRes = await h.app.inject({
+      method: 'POST',
+      url: '/api/accounts',
+      headers: { cookie: h.vanyaCookie },
+      payload: { name: 'Для подписок', type: 'card', initialBalance: 0, isPersonal: false },
+    });
+    expect(accRes.statusCode).toBe(201);
+    const accId = accRes.json().account.id as string;
+
+    const catRes = await h.app.inject({
+      method: 'POST',
+      url: '/api/categories',
+      headers: { cookie: h.vanyaCookie },
+      payload: { name: 'Подписки тест', type: 'expense', icon: 'Repeat', color: '#2563eb' },
+    });
+    expect(catRes.statusCode).toBe(201);
+    const catId = catRes.json().category.id as string;
+
+    const recRes = await h.app.inject({
+      method: 'POST',
+      url: '/api/recurring',
+      headers: { cookie: h.vanyaCookie },
+      payload: {
+        title: 'Музыка',
+        type: 'expense',
+        amount: 29_900,
+        accountId: accId,
+        categoryId: catId,
+        dayOfMonth: 10,
+      },
+    });
+    expect(recRes.statusCode).toBe(201);
+    const recId = recRes.json().item.id as string;
+
+    // Pause the recurring payment — deletion must still be blocked to avoid silent CASCADE wipe
+    const pauseRes = await h.app.inject({
+      method: 'PATCH',
+      url: `/api/recurring/${recId}`,
+      headers: { cookie: h.vanyaCookie },
+      payload: { isActive: false },
+    });
+    expect(pauseRes.statusCode).toBe(200);
+
+    const delAccBlocked = await h.app.inject({
+      method: 'DELETE',
+      url: `/api/accounts/${accId}`,
+      headers: { cookie: h.vanyaCookie },
+    });
+    expect(delAccBlocked.statusCode).toBe(409);
+
+    const delCatBlocked = await h.app.inject({
+      method: 'DELETE',
+      url: `/api/categories/${catId}`,
+      headers: { cookie: h.vanyaCookie },
+    });
+    expect(delCatBlocked.statusCode).toBe(409);
+
+    // Attach a planned purchase to the category (uses ON DELETE SET NULL)
+    const purchaseRes = await h.app.inject({
+      method: 'POST',
+      url: '/api/purchases',
+      headers: { cookie: h.vanyaCookie },
+      payload: { title: 'Колонка', amountKopecks: 500_000, categoryId: catId },
+    });
+    expect(purchaseRes.statusCode).toBe(201);
+    const purchaseId = (purchaseRes.json() as { items: Array<{ id: string }> }).items[0]!.id;
+
+    // Delete the recurring payment first
+    const delRec = await h.app.inject({
+      method: 'DELETE',
+      url: `/api/recurring/${recId}`,
+      headers: { cookie: h.vanyaCookie },
+    });
+    expect(delRec.statusCode).toBe(200);
+
+    const broadcastSpy = vi.spyOn(RealtimeHub.prototype, 'broadcastSync');
+    try {
+      const delAccOk = await h.app.inject({
+        method: 'DELETE',
+        url: `/api/accounts/${accId}`,
+        headers: { cookie: h.vanyaCookie },
+      });
+      expect(delAccOk.statusCode).toBe(204);
+
+      broadcastSpy.mockClear();
+      const delCatOk = await h.app.inject({
+        method: 'DELETE',
+        url: `/api/categories/${catId}`,
+        headers: { cookie: h.vanyaCookie },
+      });
+      expect(delCatOk.statusCode).toBe(204);
+
+      expect(broadcastSpy).toHaveBeenCalledWith(
+        expect.objectContaining({
+          entities: expect.arrayContaining(['categories', 'budgets', 'purchases']),
+        }),
+      );
+    } finally {
+      broadcastSpy.mockRestore();
+    }
+
+    // Planned purchase stays intact with categoryId cleared to null
+    const purchasesList = await h.app.inject({
+      method: 'GET',
+      url: '/api/purchases',
+      headers: { cookie: h.vanyaCookie },
+    });
+    expect(purchasesList.statusCode).toBe(200);
+    const updatedPurchase = (
+      purchasesList.json().items as Array<{ id: string; categoryId: string | null }>
+    ).find((p) => p.id === purchaseId);
+    expect(updatedPurchase?.categoryId).toBeNull();
+  });
+
+  it('retries a reminder on the next tick when push delivery fails transiently', async () => {
+    const h = await createHarness();
+    cleanup = h.close;
+
+    await h.app.inject({
+      method: 'POST',
+      url: '/api/push/subscriptions',
+      headers: { cookie: h.vanyaCookie },
+      payload: VALID_VANYA_SUB,
+    });
+
+    await h.app.inject({
+      method: 'POST',
+      url: '/api/recurring',
+      headers: { cookie: h.vanyaCookie },
+      payload: {
+        title: 'Спортзал',
+        type: 'expense',
+        amount: 300_000,
+        accountId: h.personalAccountId,
+        categoryId: h.expenseCatId,
+        dayOfMonth: 15,
+        remindBeforeDays: 0,
+      },
+    });
+
+    let shouldFail = true;
+    let calls = 0;
+    const dayMs = Date.UTC(2026, 11, 15, 10, 0, 0);
+    const flakyEnv = loadEnv({
+      NODE_ENV: 'test',
+      DATABASE_PATH: ':memory:',
+      SESSION_TTL_DAYS: '30',
+      VAPID_PUBLIC_KEY:
+        'BEl62iUYgUivxIkv69yViEuiBIa-Ib9-SkvMeAtA3LFgDzkrxZJjSgSnfckjBJuBkr3qBUYIHBQFLXYp5Nksh8U',
+      VAPID_PRIVATE_KEY: 'test-private-key-value-for-unit-tests',
+      VAPID_SUBJECT: 'mailto:test@tanyavanya.ru',
+    });
+    const flakyPush = new PushService(
+      h.db,
+      flakyEnv,
+      new RealtimeHub(h.db, flakyEnv, () => dayMs),
+      {
+        now: () => dayMs,
+        transport: async () => {
+          calls += 1;
+          if (shouldFail) {
+            throw Object.assign(new Error('Push gateway 503'), { statusCode: 503 });
+          }
+        },
+      },
+    );
+
+    const firstTick = await runReminderTick({ db: h.db, push: flakyPush, now: () => dayMs });
+    expect(calls).toBe(1);
+    expect(firstTick.recurringRemindersSent).toBe(0);
+
+    // Gateway recovers -> next tick must deliver the reminder instead of dropping it
+    shouldFail = false;
+    const secondTick = await runReminderTick({
+      db: h.db,
+      push: flakyPush,
+      now: () => dayMs + 30 * 60_000,
+    });
+    expect(calls).toBe(2);
+    expect(secondTick.recurringRemindersSent).toBe(1);
+
+    // Third tick -> already delivered, no duplicate
+    const thirdTick = await runReminderTick({
+      db: h.db,
+      push: flakyPush,
+      now: () => dayMs + 60 * 60_000,
+    });
+    expect(calls).toBe(2);
+    expect(thirdTick.recurringRemindersSent).toBe(0);
+  });
+
+  it('guards archived account/category in PATCH & pay, rejects double-taps, and broadcasts challenges on shared pay', async () => {
+    const h = await createHarness();
+    cleanup = h.close;
+    const baseMs = Date.UTC(2026, 11, 15, 10, 0, 0);
+    h.setTime(baseMs);
+
+    const extraAcc = (
+      await h.app.inject({
+        method: 'POST',
+        url: '/api/accounts',
+        headers: { cookie: h.vanyaCookie },
+        payload: {
+          name: 'Временная карта',
+          type: 'card',
+          initialBalance: 500_000,
+          isPersonal: false,
+        },
+      })
+    ).json<{ account: { id: string } }>().account;
+
+    const extraCat = (
+      await h.app.inject({
+        method: 'POST',
+        url: '/api/categories',
+        headers: { cookie: h.vanyaCookie },
+        payload: { name: 'Подписки', type: 'expense', icon: 'Tag', color: '#6366f1' },
+      })
+    ).json<{ category: { id: string } }>().category;
+
+    const archivedCat = (
+      await h.app.inject({
+        method: 'POST',
+        url: '/api/categories',
+        headers: { cookie: h.vanyaCookie },
+        payload: { name: 'Архив', type: 'expense', icon: 'Tag', color: '#64748b' },
+      })
+    ).json<{ category: { id: string } }>().category;
+    await h.app.inject({
+      method: 'PATCH',
+      url: `/api/categories/${archivedCat.id}`,
+      headers: { cookie: h.vanyaCookie },
+      payload: { isArchived: true },
+    });
+
+    // POST with archived category -> 400
+    const badCreate = await h.app.inject({
+      method: 'POST',
+      url: '/api/recurring',
+      headers: { cookie: h.vanyaCookie },
+      payload: {
+        title: 'Нельзя',
+        type: 'expense',
+        amount: 10_000,
+        accountId: extraAcc.id,
+        categoryId: archivedCat.id,
+        dayOfMonth: 15,
+      },
+    });
+    expect(badCreate.statusCode).toBe(400);
+
+    // Create valid recurring payment on extraAcc + extraCat
+    const rec = (
+      await h.app.inject({
+        method: 'POST',
+        url: '/api/recurring',
+        headers: { cookie: h.vanyaCookie },
+        payload: {
+          title: 'Облако',
+          type: 'expense',
+          amount: 50_000,
+          accountId: extraAcc.id,
+          categoryId: extraCat.id,
+          dayOfMonth: 15,
+          nextDueDate: '2026-12-15',
+        },
+      })
+    ).json<{ item: { id: string; nextDueDate: string } }>().item;
+
+    // Archive the account & category AFTER creation
+    await h.app.inject({
+      method: 'PATCH',
+      url: `/api/accounts/${extraAcc.id}`,
+      headers: { cookie: h.vanyaCookie },
+      payload: { isArchived: true },
+    });
+    await h.app.inject({
+      method: 'PATCH',
+      url: `/api/categories/${extraCat.id}`,
+      headers: { cookie: h.vanyaCookie },
+      payload: { isArchived: true },
+    });
+
+    // Pausing & renaming while keeping archived account/category succeeds
+    const pauseRes = await h.app.inject({
+      method: 'PATCH',
+      url: `/api/recurring/${rec.id}`,
+      headers: { cookie: h.vanyaCookie },
+      payload: { title: 'Облако (пауза)', isActive: false },
+    });
+    expect(pauseRes.statusCode).toBe(200);
+
+    // Reactivating with archived account/category is blocked
+    const reactivateBlocked = await h.app.inject({
+      method: 'PATCH',
+      url: `/api/recurring/${rec.id}`,
+      headers: { cookie: h.vanyaCookie },
+      payload: { isActive: true },
+    });
+    expect(reactivateBlocked.statusCode).toBe(400);
+
+    // Switching to another archived category is blocked
+    const switchArchivedCat = await h.app.inject({
+      method: 'PATCH',
+      url: `/api/recurring/${rec.id}`,
+      headers: { cookie: h.vanyaCookie },
+      payload: { categoryId: archivedCat.id },
+    });
+    expect(switchArchivedCat.statusCode).toBe(400);
+
+    // Switch account to active shared, keep category archived -> /pay blocked with 400
+    await h.app.inject({
+      method: 'PATCH',
+      url: `/api/recurring/${rec.id}`,
+      headers: { cookie: h.vanyaCookie },
+      payload: { accountId: h.sharedAccountId },
+    });
+    const payArchivedCat = await h.app.inject({
+      method: 'POST',
+      url: `/api/recurring/${rec.id}/pay`,
+      headers: { cookie: h.vanyaCookie },
+      payload: {},
+    });
+    expect(payArchivedCat.statusCode).toBe(400);
+
+    // Switch category to active & reactivate -> succeeds
+    const fixRes = await h.app.inject({
+      method: 'PATCH',
+      url: `/api/recurring/${rec.id}`,
+      headers: { cookie: h.vanyaCookie },
+      payload: { categoryId: h.expenseCatId, isActive: true },
+    });
+    expect(fixRes.statusCode).toBe(200);
+
+    // Wrong expectedNextDueDate -> 409
+    const stalePay = await h.app.inject({
+      method: 'POST',
+      url: `/api/recurring/${rec.id}/pay`,
+      headers: { cookie: h.vanyaCookie },
+      payload: { expectedNextDueDate: '2026-11-15' },
+    });
+    expect(stalePay.statusCode).toBe(409);
+
+    const broadcastSpy = vi.spyOn(RealtimeHub.prototype, 'broadcastSync');
+    try {
+      // Valid first pay -> 200 and includes 'challenges' for shared account
+      const pay1 = await h.app.inject({
+        method: 'POST',
+        url: `/api/recurring/${rec.id}/pay`,
+        headers: { cookie: h.vanyaCookie },
+        payload: { expectedNextDueDate: '2026-12-15' },
+      });
+      expect(pay1.statusCode).toBe(200);
+      expect(broadcastSpy).toHaveBeenCalledWith(
+        expect.objectContaining({
+          entities: expect.arrayContaining(['recurring', 'transactions', 'challenges']),
+          onlyUserId: undefined,
+        }),
+      );
+
+      // Immediate double-tap (3s later) -> 409 even with empty body
+      h.setTime(baseMs + 3_000);
+      const doubleTap = await h.app.inject({
+        method: 'POST',
+        url: `/api/recurring/${rec.id}/pay`,
+        headers: { cookie: h.vanyaCookie },
+        payload: {},
+      });
+      expect(doubleTap.statusCode).toBe(409);
+
+      // After 10s window with updated expectedNextDueDate -> 200
+      h.setTime(baseMs + 11_000);
+      const pay2 = await h.app.inject({
+        method: 'POST',
+        url: `/api/recurring/${rec.id}/pay`,
+        headers: { cookie: h.vanyaCookie },
+        payload: { expectedNextDueDate: '2027-01-15' },
+      });
+      expect(pay2.statusCode).toBe(200);
+    } finally {
+      broadcastSpy.mockRestore();
+    }
   });
 });

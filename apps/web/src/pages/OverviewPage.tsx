@@ -413,10 +413,16 @@ export function OverviewPage({ onEditTransaction, onQuickAdd }: OverviewPageProp
                       type="button"
                       disabled={isPaying}
                       onClick={async () => {
+                        if (payingRecId) return;
                         setPayingRecId(item.id);
                         try {
-                          await payRecurringMut.mutateAsync({ id: item.id });
+                          await payRecurringMut.mutateAsync({
+                            id: item.id,
+                            data: { expectedNextDueDate: item.nextDueDate },
+                          });
                           triggerHaptic(14);
+                        } catch {
+                          // onError invalidates ['recurring'] so an already-paid item refreshes cleanly
                         } finally {
                           setPayingRecId(null);
                         }
@@ -535,6 +541,7 @@ export function OverviewPage({ onEditTransaction, onQuickAdd }: OverviewPageProp
                         {tx.comment ? `${tx.comment} · ` : ''}
                         {!isTransfer ? `${tx.accountName} · ` : ''}
                         {tx.userName} · {formatRuShortDate(tx.date)}
+                        {tx.time ? ` · ${tx.time}` : ''}
                       </div>
                     </div>
                   </div>

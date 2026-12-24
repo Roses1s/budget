@@ -1,7 +1,9 @@
+import { eq } from 'drizzle-orm';
 import { afterEach, describe, expect, it } from 'vitest';
 import { buildApp } from '../app.js';
 import { openDatabase } from '../db/index.js';
 import { runMigrations } from '../db/migrate.js';
+import { gameMatches } from '../db/schema.js';
 import { loadEnv } from '../env.js';
 import {
   isAllowedPushEndpoint,
@@ -34,8 +36,9 @@ const VALID_TANYA_SUB = {
   },
 };
 
-async function flushMicrotasks(): Promise<void> {
-  await new Promise((resolve) => setTimeout(resolve, 25));
+async function flushPushTasks(): Promise<void> {
+  // Fire-and-forget push paths settle in the current promise queue; wait for its next turn.
+  await new Promise<void>((resolve) => setImmediate(resolve));
 }
 
 async function createPushHarness(options?: { configured?: boolean; transport?: PushTransport }) {
@@ -104,6 +107,7 @@ async function createPushHarness(options?: { configured?: boolean; transport?: P
 
   return {
     app,
+    db: dbCtx.db,
     delivered,
     advanceTime: (ms: number) => {
       currentTime += ms;
@@ -307,7 +311,7 @@ describe('Web Push notifications (v1.10.0)', () => {
       },
     });
     expect(sharedTxRes.statusCode).toBe(201);
-    await flushMicrotasks();
+    await flushPushTasks();
 
     expect(h.delivered).toHaveLength(1);
     expect(h.delivered[0]!.target.endpoint).toBe(VALID_VANYA_SUB.endpoint);
@@ -334,7 +338,7 @@ describe('Web Push notifications (v1.10.0)', () => {
       },
     });
     expect(personalTxRes.statusCode).toBe(201);
-    await flushMicrotasks();
+    await flushPushTasks();
 
     expect(h.delivered).toHaveLength(1); // unchanged!
   });
@@ -366,7 +370,7 @@ describe('Web Push notifications (v1.10.0)', () => {
       headers: { cookie: tanya },
       payload: { title: 'Молоко', quantity: '2 л' },
     });
-    await flushMicrotasks();
+    await flushPushTasks();
     expect(h.delivered).toHaveLength(0);
 
     // Enable shopping for Vanya -> next item notifies Vanya
@@ -382,7 +386,7 @@ describe('Web Push notifications (v1.10.0)', () => {
       headers: { cookie: tanya },
       payload: { title: 'Хлеб', quantity: '1 шт' },
     });
-    await flushMicrotasks();
+    await flushPushTasks();
     expect(h.delivered).toHaveLength(1);
     expect(h.delivered[0]!.payload.title).toBe('Список покупок');
     expect(h.delivered[0]!.payload.body).toContain('Хлеб');
@@ -400,7 +404,7 @@ describe('Web Push notifications (v1.10.0)', () => {
       url: `/api/together/wishlist/${wishId}/reserve`,
       headers: { cookie: tanya },
     });
-    await flushMicrotasks();
+    await flushPushTasks();
     expect(h.delivered).toHaveLength(1); // still 1 — zero spoiler!
 
     // Fridge note -> notifies partner
@@ -410,7 +414,7 @@ describe('Web Push notifications (v1.10.0)', () => {
       headers: { cookie: vanya },
       payload: { text: 'Купил вкусный торт к чаю!' },
     });
-    await flushMicrotasks();
+    await flushPushTasks();
     expect(h.delivered).toHaveLength(2);
     expect(h.delivered[1]!.target.endpoint).toBe(VALID_TANYA_SUB.endpoint);
     expect(h.delivered[1]!.payload.title).toBe('Записка на холодильник');
@@ -429,7 +433,7 @@ describe('Web Push notifications (v1.10.0)', () => {
       headers: { cookie: vanya },
       payload: { vote: 'want' },
     });
-    await flushMicrotasks();
+    await flushPushTasks();
     expect(h.delivered).toHaveLength(2);
 
     await h.app.inject({
@@ -438,7 +442,7 @@ describe('Web Push notifications (v1.10.0)', () => {
       headers: { cookie: tanya },
       payload: { vote: 'want' },
     });
-    await flushMicrotasks();
+    await flushPushTasks();
     expect(h.delivered).toHaveLength(3);
     expect(h.delivered[2]!.target.endpoint).toBe(VALID_VANYA_SUB.endpoint);
     expect(h.delivered[2]!.payload.title).toContain('Оба хотят');
@@ -451,7 +455,7 @@ describe('Web Push notifications (v1.10.0)', () => {
       payload: { title: 'Кофемашина', amountKopecks: 3_500_000, note: '' },
     });
     expect(buyRes.statusCode).toBe(201);
-    await flushMicrotasks();
+    await flushPushTasks();
     expect(h.delivered).toHaveLength(4);
     expect(h.delivered[3]!.target.endpoint).toBe(VALID_VANYA_SUB.endpoint);
     expect(h.delivered[3]!.payload.title).toBe('Хочу купить');
@@ -463,7 +467,7 @@ describe('Web Push notifications (v1.10.0)', () => {
       headers: { cookie: vanya },
       payload: { vote: 'yes' },
     });
-    await flushMicrotasks();
+    await flushPushTasks();
     expect(h.delivered).toHaveLength(5);
     expect(h.delivered[4]!.target.endpoint).toBe(VALID_TANYA_SUB.endpoint);
     expect(h.delivered[4]!.payload.title).toContain('одобрена');
@@ -476,7 +480,7 @@ describe('Web Push notifications (v1.10.0)', () => {
       payload: { title: 'Массаж спины', description: '30 минут', icon: 'Heart' },
     });
     expect(coupRes.statusCode).toBe(201);
-    await flushMicrotasks();
+    await flushPushTasks();
     expect(h.delivered).toHaveLength(6);
     expect(h.delivered[5]!.target.endpoint).toBe(VALID_TANYA_SUB.endpoint);
     expect(h.delivered[5]!.payload.title).toBe('Новый купон');
@@ -487,7 +491,7 @@ describe('Web Push notifications (v1.10.0)', () => {
       url: `/api/together/coupons/${coupId}/redeem`,
       headers: { cookie: tanya },
     });
-    await flushMicrotasks();
+    await flushPushTasks();
     expect(h.delivered).toHaveLength(7);
     expect(h.delivered[6]!.target.endpoint).toBe(VALID_VANYA_SUB.endpoint);
     expect(h.delivered[6]!.payload.title).toBe('Купон активирован');
@@ -499,7 +503,7 @@ describe('Web Push notifications (v1.10.0)', () => {
       headers: { cookie: vanya },
       payload: { mode: 'bot', botDifficulty: 'medium' },
     });
-    await flushMicrotasks();
+    await flushPushTasks();
     expect(h.delivered).toHaveLength(7);
 
     await h.app.inject({
@@ -508,7 +512,7 @@ describe('Web Push notifications (v1.10.0)', () => {
       headers: { cookie: vanya },
       payload: { mode: 'pvp' },
     });
-    await flushMicrotasks();
+    await flushPushTasks();
     expect(h.delivered).toHaveLength(8);
     expect(h.delivered[7]!.target.endpoint).toBe(VALID_TANYA_SUB.endpoint);
     expect(h.delivered[7]!.payload.title).toBe('5 в ряд');
@@ -537,7 +541,7 @@ describe('Web Push notifications (v1.10.0)', () => {
     });
     expect(matchRes.statusCode).toBe(201);
     const matchId = matchRes.json().match.id;
-    await flushMicrotasks();
+    await flushPushTasks();
     expect(h.delivered).toHaveLength(1);
 
     // Quick reaction -> delivers push to Tanya
@@ -548,7 +552,7 @@ describe('Web Push notifications (v1.10.0)', () => {
       payload: { text: 'Твой ход' },
     });
     expect(react1.statusCode).toBe(200);
-    await flushMicrotasks();
+    await flushPushTasks();
     expect(h.delivered).toHaveLength(2);
     expect(h.delivered[1]!.target.endpoint).toBe(VALID_TANYA_SUB.endpoint);
     expect(h.delivered[1]!.payload.title).toBe('Морской бой');
@@ -564,7 +568,7 @@ describe('Web Push notifications (v1.10.0)', () => {
       payload: { text: 'Почти!' },
     });
     expect(react2.statusCode).toBe(200);
-    await flushMicrotasks();
+    await flushPushTasks();
     expect(h.delivered).toHaveLength(2);
 
     // After 15s cooldown -> sends push again with same tag
@@ -576,9 +580,79 @@ describe('Web Push notifications (v1.10.0)', () => {
       payload: { text: 'Красивый выстрел!' },
     });
     expect(react3.statusCode).toBe(200);
-    await flushMicrotasks();
+    await flushPushTasks();
     expect(h.delivered).toHaveLength(3);
     expect(h.delivered[2]!.payload.body).toBe('Ваня: «Красивый выстрел!»');
+  });
+
+  it('tracks reaction push cooldown per sender so partner reply delivers', async () => {
+    const h = await createPushHarness();
+    cleanups.push(h.close);
+
+    const vanya = await h.loginAs('vanya@tanyavanya.ru', 'Password123!');
+    const tanya = await h.loginAs('tanya@tanyavanya.ru', 'Password456!');
+
+    await h.app.inject({
+      method: 'POST',
+      url: '/api/push/subscriptions',
+      headers: { cookie: vanya },
+      payload: VALID_VANYA_SUB,
+    });
+    await h.app.inject({
+      method: 'POST',
+      url: '/api/push/subscriptions',
+      headers: { cookie: tanya },
+      payload: VALID_TANYA_SUB,
+    });
+
+    const matchRes = await h.app.inject({
+      method: 'POST',
+      url: '/api/games/battleship/matches',
+      headers: { cookie: vanya },
+      payload: { mode: 'pvp', rules: 'classic' },
+    });
+    expect(matchRes.statusCode).toBe(201);
+    const matchId = matchRes.json().match.id;
+    await flushPushTasks();
+    expect(h.delivered).toHaveLength(1);
+
+    // Vanya reacts -> Tanya gets push
+    const v1 = await h.app.inject({
+      method: 'POST',
+      url: `/api/games/battleship/matches/${matchId}/reaction`,
+      headers: { cookie: vanya },
+      payload: { text: 'Красивый ход!' },
+    });
+    expect(v1.statusCode).toBe(200);
+    await flushPushTasks();
+    expect(h.delivered).toHaveLength(2);
+    expect(h.delivered[1]!.target.endpoint).toBe(VALID_TANYA_SUB.endpoint);
+
+    // Tanya replies 5s later (< 15s) -> Vanya MUST still receive push
+    h.advanceTime(5_000);
+    const t1 = await h.app.inject({
+      method: 'POST',
+      url: `/api/games/battleship/matches/${matchId}/reaction`,
+      headers: { cookie: tanya },
+      payload: { text: 'Спасибо!' },
+    });
+    expect(t1.statusCode).toBe(200);
+    await flushPushTasks();
+    expect(h.delivered).toHaveLength(3);
+    expect(h.delivered[2]!.target.endpoint).toBe(VALID_VANYA_SUB.endpoint);
+    expect(h.delivered[2]!.payload.body).toBe('Таня: «Спасибо!»');
+
+    // Tanya's own second reaction 5s later is still throttled
+    h.advanceTime(5_000);
+    const t2 = await h.app.inject({
+      method: 'POST',
+      url: `/api/games/battleship/matches/${matchId}/reaction`,
+      headers: { cookie: tanya },
+      payload: { text: 'Удачи!' },
+    });
+    expect(t2.statusCode).toBe(200);
+    await flushPushTasks();
+    expect(h.delivered).toHaveLength(3);
   });
 
   it('auto-deletes stale subscriptions on 410 Gone from push service', async () => {
@@ -651,7 +725,7 @@ describe('Web Push notifications (v1.10.0)', () => {
     });
     expect(res1.statusCode).toBe(201);
     const idea1Id = res1.json().ideas[0].id as string;
-    await flushMicrotasks();
+    await flushPushTasks();
 
     expect(h.delivered).toHaveLength(1);
     expect(h.delivered[0]!.target.endpoint).toBe(VALID_TANYA_SUB.endpoint);
@@ -673,7 +747,7 @@ describe('Web Push notifications (v1.10.0)', () => {
         budgetTier: 'budget',
       },
     });
-    await flushMicrotasks();
+    await flushPushTasks();
     expect(h.delivered).toHaveLength(1);
 
     // 3) After 10s cooldown -> pushes Tanya again
@@ -690,7 +764,7 @@ describe('Web Push notifications (v1.10.0)', () => {
         budgetTier: 'free',
       },
     });
-    await flushMicrotasks();
+    await flushPushTasks();
     expect(h.delivered).toHaveLength(2);
     expect(h.delivered[1]!.payload.body).toContain('Прогулка у воды на закате');
 
@@ -707,11 +781,220 @@ describe('Web Push notifications (v1.10.0)', () => {
         budgetTier: 'free',
       },
     });
-    await flushMicrotasks();
+    await flushPushTasks();
     expect(h.delivered).toHaveLength(3);
     expect(h.delivered[2]!.target.endpoint).toBe(VALID_VANYA_SUB.endpoint);
     expect(h.delivered[2]!.payload.title).toBe('Оба хотят! ✨');
     expect(h.delivered[2]!.payload.url).toBe('/together?tab=ideas&cat=date');
     expect(h.delivered[2]!.payload.tag).toBe(`idea:match:${idea1Id}`);
+  });
+
+  it('sends notesAndCoupons push on Quiz claim-wager and returns unified 201', async () => {
+    const h = await createPushHarness();
+    cleanups.push(h.close);
+
+    const vanya = await h.loginAs('vanya@tanyavanya.ru', 'Password123!');
+    const tanya = await h.loginAs('tanya@tanyavanya.ru', 'Password456!');
+
+    await h.app.inject({
+      method: 'POST',
+      url: '/api/push/subscriptions',
+      headers: { cookie: vanya },
+      payload: VALID_VANYA_SUB,
+    });
+    // Enable notesAndCoupons explicitly, disable games to ensure category is notesAndCoupons
+    await h.app.inject({
+      method: 'PATCH',
+      url: '/api/push/preferences',
+      headers: { cookie: vanya },
+      payload: { games: false, notesAndCoupons: true },
+    });
+
+    const createRes = await h.app.inject({
+      method: 'POST',
+      url: '/api/games/quiz/matches',
+      headers: { cookie: vanya },
+      payload: {
+        title: 'О Ване',
+        wager: 'Пицца на ужин',
+        questions: [
+          { prompt: 'Любимый напиток?', options: ['Кофе', 'Чай'], correctIndex: 0 },
+          { prompt: 'Любимое время года?', options: ['Лето', 'Зима'], correctIndex: 1 },
+          { prompt: 'Любимый жанр?', options: ['Комедия', 'Фантастика'], correctIndex: 1 },
+        ],
+      },
+    });
+    expect(createRes.statusCode).toBe(201);
+    const quizId = createRes.json().match.id;
+
+    // Tanya answers all 3 correctly and wins
+    const submitRes = await h.app.inject({
+      method: 'POST',
+      url: `/api/games/quiz/matches/${quizId}/submit`,
+      headers: { cookie: tanya },
+      payload: { answers: [0, 1, 1] },
+    });
+    expect(submitRes.statusCode).toBe(200);
+    await flushPushTasks();
+    // Vanya has `games: false`, so submit push is NOT delivered
+    expect(h.delivered).toHaveLength(0);
+
+    // Tanya claims wager -> 201 and delivers push under `notesAndCoupons`
+    const claimRes = await h.app.inject({
+      method: 'POST',
+      url: `/api/games/quiz/matches/${quizId}/claim-wager`,
+      headers: { cookie: tanya },
+    });
+    expect(claimRes.statusCode).toBe(201);
+    const claimed = claimRes.json<{ couponId: string }>();
+    expect(claimed.couponId.startsWith('cpn_')).toBe(true);
+    await flushPushTasks();
+
+    expect(h.delivered).toHaveLength(1);
+    expect(h.delivered[0]!.target.endpoint).toBe(VALID_VANYA_SUB.endpoint);
+    expect(h.delivered[0]!.payload.title).toBe('Купон за победу в «Викторине»');
+    expect(h.delivered[0]!.payload.url).toBe('/together?tab=coupons');
+    expect(h.delivered[0]!.payload.tag).toBe(`coupon:${claimed.couponId}`);
+  });
+
+  it('keeps finish pushes spoiler-free, mentions quiz wager, and uses distinct finish/uno tags (G-042, G-053)', async () => {
+    const h = await createPushHarness();
+    cleanups.push(h.close);
+
+    const vanya = await h.loginAs('vanya@tanyavanya.ru', 'Password123!');
+    const tanya = await h.loginAs('tanya@tanyavanya.ru', 'Password456!');
+
+    await h.app.inject({
+      method: 'POST',
+      url: '/api/push/subscriptions',
+      headers: { cookie: vanya },
+      payload: VALID_VANYA_SUB,
+    });
+    await h.app.inject({
+      method: 'POST',
+      url: '/api/push/subscriptions',
+      headers: { cookie: tanya },
+      payload: VALID_TANYA_SUB,
+    });
+
+    const questions = [
+      { prompt: 'Первый вопрос?', options: ['А', 'Б'], correctIndex: 0 },
+      { prompt: 'Второй вопрос?', options: ['В', 'Г'], correctIndex: 1 },
+      { prompt: 'Третий вопрос?', options: ['Д', 'Е'], correctIndex: 0 },
+    ];
+
+    // Quiz classic with wager -> invite push mentions wager; submit push is spoiler-free with :finish tag
+    const qRes = await h.app.inject({
+      method: 'POST',
+      url: '/api/games/quiz/matches',
+      headers: { cookie: vanya },
+      payload: { mode: 'classic', title: 'Тест', wager: 'Массаж 15 минут', questions },
+    });
+    expect(qRes.statusCode).toBe(201);
+    const quizId = qRes.json<{ match: { id: string } }>().match.id;
+    await flushPushTasks();
+    const invitePush = h.delivered.find((d) => d.payload.tag === `game:quiz:${quizId}`);
+    expect(invitePush?.payload.body).toContain('Массаж 15 минут');
+
+    await h.app.inject({
+      method: 'POST',
+      url: `/api/games/quiz/matches/${quizId}/submit`,
+      headers: { cookie: tanya },
+      payload: { answers: [0, 1, 0] },
+    });
+    await flushPushTasks();
+    const submitPush = h.delivered.find((d) => d.payload.tag === `game:quiz:finish:${quizId}`);
+    expect(submitPush).toBeDefined();
+    expect(submitPush?.payload.body).not.toMatch(/\d+\s+из\s+\d+/);
+
+    // Quiz sync -> spoiler-free with :finish tag
+    const sRes = await h.app.inject({
+      method: 'POST',
+      url: '/api/games/quiz/matches',
+      headers: { cookie: vanya },
+      payload: { mode: 'sync', questions },
+    });
+    const syncId = sRes.json<{ match: { id: string } }>().match.id;
+    await h.app.inject({
+      method: 'POST',
+      url: `/api/games/quiz/matches/${syncId}/submit`,
+      headers: { cookie: tanya },
+      payload: { answers: [0, 1, 0] },
+    });
+    await flushPushTasks();
+    const syncFinishPush = h.delivered.find((d) => d.payload.tag === `game:quiz:finish:${syncId}`);
+    expect(syncFinishPush).toBeDefined();
+    expect(syncFinishPush?.payload.body).not.toMatch(/\d+\s+из\s+\d+/);
+
+    // Gomoku winning move -> :finish tag
+    const gmRes = await h.app.inject({
+      method: 'POST',
+      url: '/api/games/gomoku/matches',
+      headers: { cookie: vanya },
+      payload: { mode: 'pvp', boardSize: 11 },
+    });
+    const gmId = gmRes.json<{ match: { id: string } }>().match.id;
+    for (let i = 0; i < 5; i += 1) {
+      await h.app.inject({
+        method: 'POST',
+        url: `/api/games/gomoku/matches/${gmId}/move`,
+        headers: { cookie: vanya },
+        payload: { x: i, y: 0 },
+      });
+      if (i < 4) {
+        await h.app.inject({
+          method: 'POST',
+          url: `/api/games/gomoku/matches/${gmId}/move`,
+          headers: { cookie: tanya },
+          payload: { x: i, y: 1 },
+        });
+      }
+    }
+    await flushPushTasks();
+    const gmFinish = h.delivered.find((d) => d.payload.tag === `game:gomoku:finish:${gmId}`);
+    expect(gmFinish).toBeDefined();
+
+    // UNO declare -> :uno tag; winning play -> spoiler-free + :finish tag
+    const unoRes = await h.app.inject({
+      method: 'POST',
+      url: '/api/games/uno-deluxe/matches',
+      headers: { cookie: vanya },
+      payload: { mode: 'pvp', rules: 'classic' },
+    });
+    const unoId = unoRes.json<{ match: { id: string } }>().match.id;
+    const unoRow = h.db.select().from(gameMatches).where(eq(gameMatches.id, unoId)).get()!;
+    const unoState = JSON.parse(unoRow.stateJson) as Record<string, unknown>;
+    unoState.discardPile = [{ id: 'top_r1', color: 'red', value: '1' }];
+    unoState.activeColor = 'red';
+    unoState.p1Hand = [{ id: 'p1_r2', color: 'red', value: '2' }];
+    unoState.p2Hand = [{ id: 'p2_b9', color: 'blue', value: '9' }];
+    unoState.unoDeclared = { p1: false, p2: false };
+    unoState.unoVulnerable = 'p1';
+    h.db
+      .update(gameMatches)
+      .set({ stateJson: JSON.stringify(unoState), turnPlayer: 'p1' })
+      .where(eq(gameMatches.id, unoId))
+      .run();
+
+    const unoDeclareRes = await h.app.inject({
+      method: 'POST',
+      url: `/api/games/uno-deluxe/matches/${unoId}/uno`,
+      headers: { cookie: vanya },
+      payload: { action: 'declare' },
+    });
+    expect(unoDeclareRes.statusCode).toBe(200);
+    await flushPushTasks();
+    expect(h.delivered.find((d) => d.payload.tag === `game:uno-deluxe:uno:${unoId}`)).toBeDefined();
+
+    await h.app.inject({
+      method: 'POST',
+      url: `/api/games/uno-deluxe/matches/${unoId}/play`,
+      headers: { cookie: vanya },
+      payload: { cardIds: ['p1_r2'] },
+    });
+    await flushPushTasks();
+    const unoFinish = h.delivered.find((d) => d.payload.tag === `game:uno-deluxe:finish:${unoId}`);
+    expect(unoFinish).toBeDefined();
+    expect(unoFinish?.payload.body).not.toContain('выиграл');
   });
 });

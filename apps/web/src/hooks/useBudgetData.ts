@@ -90,6 +90,7 @@ export function useUpdateAccountMutation() {
       void qc.invalidateQueries({ queryKey: ['accounts'] });
       void qc.invalidateQueries({ queryKey: ['overview'] });
       void qc.invalidateQueries({ queryKey: ['transactions'] });
+      void qc.invalidateQueries({ queryKey: ['recurring'] });
     },
   });
 }
@@ -150,6 +151,11 @@ export function useUpdateCategoryMutation() {
       void qc.invalidateQueries({ queryKey: ['categories'] });
       void qc.invalidateQueries({ queryKey: ['transactions'] });
       void qc.invalidateQueries({ queryKey: ['overview'] });
+      void qc.invalidateQueries({ queryKey: ['budgets'] });
+      void qc.invalidateQueries({ queryKey: ['analytics'] });
+      void qc.invalidateQueries({ queryKey: ['challenges'] });
+      void qc.invalidateQueries({ queryKey: ['purchases'] });
+      void qc.invalidateQueries({ queryKey: ['recurring'] });
     },
   });
 }
@@ -163,6 +169,8 @@ export function useDeleteCategoryMutation() {
       }),
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: ['categories'] });
+      void qc.invalidateQueries({ queryKey: ['budgets'] });
+      void qc.invalidateQueries({ queryKey: ['purchases'] });
     },
   });
 }
@@ -326,6 +334,10 @@ export function usePayRecurringMutation() {
       void qc.invalidateQueries({ queryKey: ['budgets'] });
       void qc.invalidateQueries({ queryKey: ['challenges'] });
       void qc.invalidateQueries({ queryKey: ['analytics'] });
+    },
+    onError: () => {
+      // Refresh due dates in case the partner already paid or a double-tap hit 409
+      void qc.invalidateQueries({ queryKey: ['recurring'] });
     },
   });
 }

@@ -1,8 +1,10 @@
 import { ArrowLeft } from 'lucide-react';
 import { Suspense } from 'react';
-import { Link, Navigate, useParams } from 'react-router-dom';
+import { Link, Navigate, useLocation, useParams } from 'react-router-dom';
+import { ErrorBoundary } from '../components/ErrorBoundary';
 import { getGameModule } from '../games/registry';
 import { GamesLobby } from '../games/shared/GamesLobby';
+import { useLayoutMode } from '../hooks/useLayoutMode';
 
 function GameSkeleton() {
   return (
@@ -15,10 +17,13 @@ function GameSkeleton() {
 
 export function GamesPage() {
   const { gameId } = useParams<{ gameId?: string }>();
+  const { search } = useLocation();
+  const layoutMode = useLayoutMode();
   const activeModule = getGameModule(gameId);
+  const backTo = layoutMode === 'desktop' ? '/games' : '/together?tab=games';
 
   if (gameId === 'uno') {
-    return <Navigate to="/games/uno-deluxe" replace />;
+    return <Navigate to={`/games/uno-deluxe${search}`} replace />;
   }
 
   if (gameId && !activeModule) {
@@ -31,16 +36,18 @@ export function GamesPage() {
       <div className="space-y-4">
         <div className="flex items-center">
           <Link
-            to="/together?tab=games"
+            to={backTo}
             className="no-select inline-flex items-center gap-1.5 text-xs font-medium text-text-muted transition-colors hover:text-text"
           >
             <ArrowLeft className="h-3.5 w-3.5" />
             <span>Все мини-игры</span>
           </Link>
         </div>
-        <Suspense fallback={<GameSkeleton />}>
-          <GameComponent />
-        </Suspense>
+        <ErrorBoundary resetKey={gameId} inline fallbackTo={backTo} fallbackLabel="Все мини-игры">
+          <Suspense fallback={<GameSkeleton />}>
+            <GameComponent />
+          </Suspense>
+        </ErrorBoundary>
       </div>
     );
   }

@@ -181,7 +181,7 @@ curl -s -i https://tanyavanya.ru/api/nonexistent
 
 - `https://tanyavanya.ru` возвращает `HTTP/2 200` (или `HTTP/3 200`) с заголовками `Strict-Transport-Security`, `Content-Security-Policy`, `X-Frame-Options: DENY`.
 - `https://www.tanyavanya.ru` возвращает `301` на `https://tanyavanya.ru/`.
-- `/api/health` возвращает `200` и JSON `{"status":"ok","stage":"bootstrap",...}`.
+- `/api/health` возвращает `200` и JSON `{"status":"ok","stage":"bootstrap",...}` (на чистой заготовке до деплоя; после выкатки приложения — `{"status":"ok","version":"1.22.0","stage":"mvp"}`).
 - `/api/nonexistent` возвращает `404` и JSON `{"error":"Not Found"}` (не HTML).
 - `tanyavanya` и `caddy` в статусе `active (running)`, `swap` = `2.0Gi`, `ufw` = `active`.
 
@@ -198,7 +198,7 @@ mkdir .\backups -Force | Out-Null
 scp "tanyavanya:/opt/tanyavanya/backups/budget-*.sqlite.gz" .\backups\
 ```
 
-Проверить работу `backup.sh` вручную на сервере (после появления БД на Этапе 2):
+Проверить работу `backup.sh` вручную на сервере (после создания БД при первом запуске/миграции):
 
 ```bash
 sudo -u budget /opt/tanyavanya/backup.sh
@@ -207,6 +207,8 @@ ls -lh /opt/tanyavanya/backups/
 
 ---
 
-## Подготовка Windows к будущему деплою (`deploy.sh`)
+## Деплой через GitHub Actions и ручной `deploy.sh`
 
-На Этапе 1 появится `infra/deploy.sh`, который собирает фронтенд локально и копирует файлы через `rsync`. На Windows удобнее всего запускать его из **WSL2 (Ubuntu)** или **Git Bash** (с установленным `rsync`). Убедитесь, что у вас установлен **Node.js 22** (или WSL2 с Node.js 22 и `pnpm`).
+Основной способ выкатки — автоматический деплой через `.github/workflows/deploy.yml` (секрет `VPS_SSH_KEY` обязателен; `VPS_HOST_KEY` опционален — если не задан, CI использует `ssh-keyscan`). `infra/deploy.sh` обновляет релизы API и статики SPA, переключает симлинк `/opt/tanyavanya/releases/current`, запускает `/opt/tanyavanya/run-migrate.sh` и перезапускает `tanyavanya.service`, но **не перезаписывает** `/etc/caddy/Caddyfile`, `/opt/tanyavanya/.env`, `/opt/tanyavanya/backup.sh` и `/etc/systemd/system/tanyavanya.service`.
+
+При необходимости `infra/deploy.sh` можно запустить вручную из WSL2 (Ubuntu) или Git Bash (с установленными `rsync`, Node.js 22 и `pnpm`).

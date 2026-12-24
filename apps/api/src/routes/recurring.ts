@@ -7,6 +7,7 @@ import {
   updateRecurringPaymentSchema,
   type RecurringListResponse,
   type RecurringPaymentDto,
+  type SyncEntity,
 } from '@budget/shared';
 import { asc, eq, sql } from 'drizzle-orm';
 import { type FastifyInstance } from 'fastify';
@@ -23,7 +24,7 @@ import {
 } from '../db/schema.js';
 import { type AppEnv } from '../env.js';
 import { generateId } from '../lib/crypto.js';
-import { currentMoscowDate } from '../lib/date.js';
+import { currentMoscowDate, currentMoscowTime } from '../lib/date.js';
 import { HttpError } from '../lib/errors.js';
 import { createRequireAuth } from '../plugins/auth.js';
 import { formatPushMoney, type PushService } from '../push/service.js';
@@ -33,6 +34,9 @@ import { canAccessAccount } from './accounts.js';
 const idParamSchema = z.object({
   id: z.string().min(1),
 });
+
+/** Reject duplicate /pay taps or network retries for the same recurring item within 10 seconds. */
+const PAY_DOUBLE_TAP_WINDOW_MS = 10_000;
 
 interface RecurringRouteDeps {
   db: AppDb;
@@ -97,8 +101,9 @@ export function registerRecurringRoutes(
   function findAccessibleRecurring(
     id: string,
     userId: string,
+    conn: Pick<AppDb, 'select'> = db,
   ): { rec: RecurringPaymentRow; account: AccountRow } {
-    const row = db
+    const row = conn
       .select({ rec: recurringPayments, account: accounts })
       .from(recurringPayments)
       .innerJoin(accounts, eq(recurringPayments.accountId, accounts.id))
@@ -116,17 +121,23 @@ export function registerRecurringRoutes(
     accountId: string,
     categoryId: string,
     type: 'expense' | 'income',
+    opts?: { existing?: RecurringPaymentRow; isReactivating?: boolean },
   ) {
     const acc = db.select().from(accounts).where(eq(accounts.id, accountId)).get();
     if (!acc || !canAccessAccount(acc, userId)) {
       throw new HttpError(404, 'Счёт не найден');
     }
-    if (acc.isArchived) {
+    const accountChanged = !opts?.existing || opts.existing.accountId !== accountId;
+    if (acc.isArchived && (accountChanged || opts?.isReactivating)) {
       throw new HttpError(400, 'Нельзя привязать архивный счёт');
     }
     const cat = db.select().from(categories).where(eq(categories.id, categoryId)).get();
     if (!cat) {
       throw new HttpError(404, 'Категория не найдена');
+    }
+    const categoryChanged = !opts?.existing || opts.existing.categoryId !== categoryId;
+    if (cat.isArchived && (categoryChanged || opts?.isReactivating)) {
+      throw new HttpError(400, 'Нельзя привязать архивную категорию');
     }
     if (cat.type !== type) {
       throw new HttpError(400, 'Тип категории не совпадает с типом платежа');
@@ -212,11 +223,13 @@ export function registerRecurringRoutes(
     const nextType = (input.type ?? rec.type) as 'expense' | 'income';
     const nextAccountId = input.accountId ?? rec.accountId;
     const nextCategoryId = input.categoryId ?? rec.categoryId;
+    const isReactivating = input.isActive === true && !rec.isActive;
     const { acc: nextAccount } = validateAccountAndCategory(
       userId,
       nextAccountId,
       nextCategoryId,
       nextType,
+      { existing: rec, isReactivating },
     );
 
     const ts = now();
@@ -279,39 +292,67 @@ export function registerRecurringRoutes(
     const { id } = idParamSchema.parse(request.params);
     const input = payRecurringPaymentSchema.parse(request.body ?? {});
     const userId = request.currentUser.id;
-    const { rec, account } = findAccessibleRecurring(id, userId);
-
-    if (account.isArchived) {
-      throw new HttpError(400, 'Счёт в архиве — сначала смените счёт для этого платежа');
-    }
 
     const ts = now();
     const todayIso = currentMoscowDate(ts);
-    const txDate = input.date ?? todayIso;
-    const txAmount = input.amount ?? rec.amount;
-    const txComment =
-      input.comment !== undefined
-        ? input.comment
-        : rec.comment.trim()
-          ? `${rec.title} — ${rec.comment.trim()}`.slice(0, 200)
-          : rec.title;
     const txId = generateId('tx');
-    const nextDueDate = advanceRecurringDueDate(rec.nextDueDate, rec.dayOfMonth);
-    const txType = rec.type as 'expense' | 'income';
-    const delta = txType === 'income' ? txAmount : -txAmount;
 
-    db.transaction((txDb) => {
+    const { rec, account, txAmount } = db.transaction((txDb) => {
+      const found = findAccessibleRecurring(id, userId, txDb);
+      const current = found.rec;
+      const acc = found.account;
+
+      if (acc.isArchived) {
+        throw new HttpError(400, 'Счёт в архиве — сначала смените счёт для этого платежа');
+      }
+
+      const cat = txDb.select().from(categories).where(eq(categories.id, current.categoryId)).get();
+      if (!cat) {
+        throw new HttpError(404, 'Категория не найдена');
+      }
+      if (cat.isArchived) {
+        throw new HttpError(
+          400,
+          'Категория в архиве — сначала смените категорию для этого платежа',
+        );
+      }
+
+      if (input.expectedNextDueDate && current.nextDueDate !== input.expectedNextDueDate) {
+        throw new HttpError(409, 'Этот платёж уже был проведён за указанную дату');
+      }
+
+      if (
+        current.lastPaidAt !== null &&
+        ts - current.lastPaidAt >= 0 &&
+        ts - current.lastPaidAt < PAY_DOUBLE_TAP_WINDOW_MS
+      ) {
+        throw new HttpError(409, 'Этот платёж только что был проведён');
+      }
+
+      const txDate = input.date ?? todayIso;
+      const amount = input.amount ?? current.amount;
+      const txComment =
+        input.comment !== undefined
+          ? input.comment
+          : current.comment.trim()
+            ? `${current.title} — ${current.comment.trim()}`.slice(0, 200)
+            : current.title;
+      const nextDueDate = advanceRecurringDueDate(current.nextDueDate, current.dayOfMonth);
+      const txType = current.type as 'expense' | 'income';
+      const delta = txType === 'income' ? amount : -amount;
+
       txDb
         .insert(transactions)
         .values({
           id: txId,
           type: txType,
-          amount: txAmount,
-          accountId: rec.accountId,
+          amount,
+          accountId: current.accountId,
           toAccountId: null,
-          categoryId: rec.categoryId,
+          categoryId: current.categoryId,
           userId,
           date: txDate,
+          time: currentMoscowTime(ts),
           comment: txComment,
           createdAt: ts,
           updatedAt: ts,
@@ -324,7 +365,7 @@ export function registerRecurringRoutes(
           balance: sql`${accounts.balance} + ${delta}`,
           updatedAt: ts,
         })
-        .where(eq(accounts.id, rec.accountId))
+        .where(eq(accounts.id, current.accountId))
         .run();
 
       txDb
@@ -336,10 +377,24 @@ export function registerRecurringRoutes(
         })
         .where(eq(recurringPayments.id, id))
         .run();
+
+      return { rec: current, account: acc, txAmount: amount };
     });
 
+    const syncEntities: SyncEntity[] = [
+      'recurring',
+      'transactions',
+      'accounts',
+      'overview',
+      'budgets',
+      'analytics',
+    ];
+    if (!account.isPersonal) {
+      syncEntities.push('challenges');
+    }
+
     hub.broadcastSync({
-      entities: ['recurring', 'transactions', 'accounts', 'overview', 'budgets', 'analytics'],
+      entities: syncEntities,
       actorId: userId,
       onlyUserId: account.isPersonal ? userId : undefined,
     });

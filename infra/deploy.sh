@@ -90,11 +90,37 @@ if [[ -L "$CURRENT_LINK" ]]; then
   PREV_TARGET="$(readlink -f "$CURRENT_LINK")"
 fi
 
+DEPLOY_SWITCHED=0
+DEPLOY_SUCCEEDED=0
+
+cleanup_on_exit() {
+  if [[ "$DEPLOY_SUCCEEDED" -eq 1 ]]; then
+    return 0
+  fi
+  # Remove half-built release directory when failing before switching `current`
+  if [[ "$DEPLOY_SWITCHED" -eq 0 && -n "$RELEASE_DIR" && -d "$RELEASE_DIR" && "$RELEASE_DIR" != "$PREV_TARGET" ]]; then
+    echo "[remote] Removing incomplete release ${RELEASE_DIR}..." >&2
+    rm -rf -- "$RELEASE_DIR" || true
+  fi
+}
+trap cleanup_on_exit EXIT
+
 rollback() {
   echo "[remote][ERROR] Deployment failed — rolling back..." >&2
   if [[ -n "$PREV_TARGET" && -d "$PREV_TARGET" ]]; then
     ln -sfn "$PREV_TARGET" "$CURRENT_LINK"
     sudo systemctl restart tanyavanya || true
+    for j in $(seq 1 15); do
+      if curl -fsS --max-time 3 http://127.0.0.1:3000/api/health >/dev/null 2>&1; then
+        echo "[remote] Rollback health check passed." >&2
+        break
+      fi
+      sleep 1
+    done
+    if [[ "$RELEASE_DIR" != "$PREV_TARGET" && -d "$RELEASE_DIR" ]]; then
+      echo "[remote] Removing failed release ${RELEASE_DIR}..." >&2
+      rm -rf -- "$RELEASE_DIR" || true
+    fi
     echo "[remote] Rolled back to ${PREV_TARGET}." >&2
   else
     echo "[remote][WARN] No previous release found to roll back to." >&2
@@ -113,13 +139,30 @@ fi
 ln -sfn "${RELEASE_DIR}/workspace/apps/api" "${RELEASE_DIR}/api"
 chmod -R a+rX "${RELEASE_DIR}"
 
-# Optional pre-deploy DB backup before running migrations (if permitted by sudoers)
-if [[ -x /opt/tanyavanya/backup.sh ]] && sudo -n -u budget /opt/tanyavanya/backup.sh >/dev/null 2>&1; then
-  echo "[remote] Created pre-deploy SQLite backup."
+# Optional pre-deploy DB backup before running migrations (if permitted by sudoers).
+# Note: /opt/tanyavanya/backup.sh is installed by setup.sh (not overwritten by deploy.sh),
+# and older sudoers configs may not grant NOPASSWD for it — warn without failing the deploy
+# when sudo denies permission, but surface output and abort if backup.sh itself fails.
+if [[ -x /opt/tanyavanya/backup.sh ]]; then
+  BACKUP_RC=0
+  BACKUP_OUT="$(LC_ALL=C sudo -n -u budget /opt/tanyavanya/backup.sh 2>&1)" || BACKUP_RC=$?
+  if [[ "$BACKUP_RC" -eq 0 ]]; then
+    echo "[remote] ${BACKUP_OUT:-Created pre-deploy SQLite backup.}"
+  elif grep -qiE '(sudo:.*(password is required|interactive authentication is required|not allowed|may not run|permission denied|authentication failed)|sorry, user .* is not allowed|may not run|not in the sudoers)' <<< "$BACKUP_OUT"; then
+    echo "[remote][WARN] Pre-deploy backup skipped: 'deploy' lacks NOPASSWD sudo for /opt/tanyavanya/backup.sh. Update /etc/sudoers.d/deploy-tanyavanya." >&2
+  else
+    echo "[remote][ERROR] Pre-deploy backup failed (exit ${BACKUP_RC}):" >&2
+    printf '%s\n' "$BACKUP_OUT" >&2
+    rm -rf -- "$RELEASE_DIR"
+    exit 1
+  fi
+else
+  echo "[remote][WARN] /opt/tanyavanya/backup.sh is missing or not executable — skipping pre-deploy backup." >&2
 fi
 
 echo "[remote] Switching current symlink -> ${RELEASE_DIR}..."
 ln -sfn "${RELEASE_DIR}" "${CURRENT_LINK}"
+DEPLOY_SWITCHED=1
 
 if [[ -x /opt/tanyavanya/run-migrate.sh ]]; then
   echo "[remote] Running database migrations..."
@@ -135,8 +178,8 @@ fi
 
 echo "[remote] Checking http://127.0.0.1:3000/api/health..."
 HEALTH_OK=0
-for i in $(seq 1 15); do
-  if curl -fsS http://127.0.0.1:3000/api/health >/dev/null 2>&1; then
+for i in $(seq 1 20); do
+  if curl -fsS --max-time 3 http://127.0.0.1:3000/api/health >/dev/null 2>&1; then
     HEALTH_OK=1
     break
   fi
@@ -149,7 +192,8 @@ if [[ "$HEALTH_OK" -ne 1 ]]; then
   rollback
 fi
 
-echo "[remote] Health OK: $(curl -fsS http://127.0.0.1:3000/api/health)"
+DEPLOY_SUCCEEDED=1
+echo "[remote] Health OK: $(curl -fsS --max-time 5 http://127.0.0.1:3000/api/health)"
 
 # Prune old timestamped releases (keep latest KEEP_RELEASES; never touch 'current' or 'initial')
 mapfile -t OLD_RELEASES < <(
@@ -165,6 +209,17 @@ done
 REMOTE_EOF
 
 log "5/5 Verifying public HTTPS endpoint..."
-curl -fsS https://tanyavanya.ru/api/health
-echo ""
+PUBLIC_HEALTH=""
+for attempt in $(seq 1 6); do
+  if PUBLIC_HEALTH="$(curl -fsS --max-time 10 https://tanyavanya.ru/api/health 2>/dev/null)" && [[ -n "$PUBLIC_HEALTH" ]]; then
+    break
+  fi
+  echo "Public health check attempt ${attempt}/6 failed, retrying in 2s..." >&2
+  sleep 2
+done
+if [[ -z "$PUBLIC_HEALTH" ]]; then
+  echo "[ERROR] Public https://tanyavanya.ru/api/health did not respond after 6 attempts." >&2
+  exit 1
+fi
+printf '%s\n' "$PUBLIC_HEALTH"
 log "Deploy ${RELEASE_ID} succeeded!"

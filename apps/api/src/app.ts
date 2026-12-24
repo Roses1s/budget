@@ -1,9 +1,11 @@
 import fastifyCookie from '@fastify/cookie';
 import Fastify, { type FastifyInstance } from 'fastify';
+import { readFileSync } from 'node:fs';
 import { ZodError } from 'zod';
 import { type AppDb } from './db/index.js';
 import { type AppEnv } from './env.js';
 import { HttpError } from './lib/errors.js';
+import { createGameRateLimiters } from './lib/game-routes.js';
 import { isAllowedHttpOrigin } from './lib/origin.js';
 import { LoginRateLimiter } from './lib/rate-limit.js';
 import { runReminderTick } from './push/reminders.js';
@@ -19,13 +21,20 @@ import { registerFinancePlusRoutes } from './routes/finance-plus.js';
 import { registerGamesAttentionRoutes } from './routes/games-attention.js';
 import { registerGoalRoutes } from './routes/goals.js';
 import { registerGomokuRoutes } from './routes/gomoku.js';
+import { registerOverviewRoutes } from './routes/overview.js';
 import { registerPushRoutes } from './routes/push.js';
 import { registerQuizRoutes } from './routes/quiz.js';
 import { registerRecurringRoutes } from './routes/recurring.js';
 import { registerSecurityRoutes } from './routes/security.js';
-import { registerTogetherRoutes } from './routes/together.js';
+import { registerTogetherRoutes } from './routes/together/index.js';
 import { registerTransactionRoutes } from './routes/transactions.js';
 import { registerUnoRoutes } from './routes/uno.js';
+
+export const API_VERSION = (
+  JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')) as {
+    version: string;
+  }
+).version;
 
 export interface BuildAppOptions {
   env: AppEnv;
@@ -95,6 +104,14 @@ export function buildApp({
     now,
   });
 
+  const userPinRateLimiter = new LoginRateLimiter({
+    maxAttempts: 10,
+    windowMs: 15 * 60 * 1000, // 10 failed PIN checks per 15 min across all sessions of a user
+    now,
+  });
+
+  const gameRateLimiters = createGameRateLimiters(now);
+
   const hub = new RealtimeHub(db, env, now);
   hub.attach(app);
 
@@ -107,7 +124,7 @@ export function buildApp({
   app.get('/api/health', async () => {
     return {
       status: 'ok',
-      version: '1.21.1',
+      version: API_VERSION,
       stage: 'mvp',
       time: new Date().toISOString(),
     };
@@ -119,6 +136,7 @@ export function buildApp({
     loginRateLimiter: limiter,
     globalLoginRateLimiter,
     profilePasswordRateLimiter,
+    userPinRateLimiter,
     hub,
     push,
     now,
@@ -129,6 +147,7 @@ export function buildApp({
     loginRateLimiter: limiter,
     globalLoginRateLimiter,
     profilePasswordRateLimiter,
+    userPinRateLimiter,
     hub,
     push,
     now,
@@ -137,26 +156,17 @@ export function buildApp({
   registerAccountRoutes(app, { db, env, hub, now });
   registerCategoryRoutes(app, { db, env, hub, now });
   registerTransactionRoutes(app, { db, env, hub, push, now });
+  registerOverviewRoutes(app, { db, env, now });
   registerBudgetRoutes(app, { db, env, hub, now });
   registerFinancePlusRoutes(app, { db, env, hub, push, now });
   registerRecurringRoutes(app, { db, env, hub, push, now });
   registerGoalRoutes(app, { db, env, hub, now });
   registerAnalyticsRoutes(app, { db, env, now });
-  registerGamesAttentionRoutes(app, { db, env, now });
-  registerBattleshipRoutes(app, { db, env, hub, push, now });
-  registerGomokuRoutes(app, { db, env, hub, push, now });
-  registerQuizRoutes(app, { db, env, hub, push, now });
-  registerUnoRoutes(
-    app,
-    { db, env, hub, push, now },
-    {
-      gameId: 'uno-deluxe',
-      routePrefix: '/api/games/uno-deluxe',
-      gameTitle: 'УНО',
-      urlBase: '/games/uno-deluxe',
-      previousTopLimit: 4,
-    },
-  );
+  registerGamesAttentionRoutes(app, { db, env, hub, push, rateLimiters: gameRateLimiters, now });
+  registerBattleshipRoutes(app, { db, env, hub, push, rateLimiters: gameRateLimiters, now });
+  registerGomokuRoutes(app, { db, env, hub, push, rateLimiters: gameRateLimiters, now });
+  registerQuizRoutes(app, { db, env, hub, push, rateLimiters: gameRateLimiters, now });
+  registerUnoRoutes(app, { db, env, hub, push, rateLimiters: gameRateLimiters, now });
   registerTogetherRoutes(app, { db, env, hub, push, now });
 
   // Background scheduler for important-date and recurring-payment Web Push reminders
@@ -198,6 +208,13 @@ export function buildApp({
     }
 
     if (error instanceof HttpError) {
+      if (error.retryAfterSeconds !== undefined) {
+        reply.header('Retry-After', String(error.retryAfterSeconds));
+        return reply.code(error.statusCode).send({
+          error: error.message,
+          retryAfterSeconds: error.retryAfterSeconds,
+        });
+      }
       return reply.code(error.statusCode).send({
         error: error.message,
       });

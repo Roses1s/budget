@@ -7,7 +7,8 @@ import {
   type UpdateProfileInput,
   type UserDto,
 } from '@budget/shared';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
+import { clearPrivateGameStorage } from '../games/shared/storageKeys';
 import { ApiError, apiFetch } from '../lib/api';
 import { shouldRetryQuery } from '../lib/queryRetry';
 import { useAppLockStore } from '../store/appLock';
@@ -15,6 +16,26 @@ import { usePreferencesStore } from '../store/preferences';
 
 export const AUTH_ME_KEY = ['auth', 'me'] as const;
 export const AUTH_SESSIONS_KEY = ['auth', 'sessions'] as const;
+
+export function clearSessionLocalState(queryClient: QueryClient): void {
+  useAppLockStore.getState().resetOnLogout();
+  usePreferencesStore.getState().setOverviewAccountId(null);
+  clearPrivateGameStorage();
+  queryClient.clear();
+  queryClient.setQueryData(AUTH_ME_KEY, null);
+}
+
+export function applyAuthenticatedSession(queryClient: QueryClient, data: MeResponse): void {
+  const prevUserId = queryClient.getQueryData<MeResponse | null>(AUTH_ME_KEY)?.user.id;
+  if (prevUserId !== data.user.id) {
+    clearPrivateGameStorage();
+  }
+  useAppLockStore.getState().markFreshlyUnlocked();
+  queryClient.removeQueries({
+    predicate: (q) => q.queryKey[0] !== AUTH_ME_KEY[0] || q.queryKey[1] !== AUTH_ME_KEY[1],
+  });
+  queryClient.setQueryData(AUTH_ME_KEY, data);
+}
 
 export function useMeQuery() {
   return useQuery({
@@ -24,6 +45,7 @@ export function useMeQuery() {
         return await apiFetch<MeResponse>('/api/auth/me');
       } catch (err) {
         if (err instanceof ApiError && err.status === 401) {
+          clearPrivateGameStorage();
           return null;
         }
         throw err;
@@ -43,9 +65,7 @@ export function useLoginMutation() {
         body: JSON.stringify(input),
       }),
     onSuccess: (data) => {
-      useAppLockStore.getState().markFreshlyUnlocked();
-      queryClient.setQueryData(AUTH_ME_KEY, data);
-      void queryClient.invalidateQueries();
+      applyAuthenticatedSession(queryClient, data);
     },
   });
 }
@@ -55,10 +75,7 @@ export function useLogoutMutation() {
   return useMutation({
     mutationFn: () => apiFetch<void>('/api/auth/logout', { method: 'POST' }),
     onSuccess: () => {
-      useAppLockStore.getState().resetOnLogout();
-      usePreferencesStore.getState().setOverviewAccountId(null);
-      queryClient.clear();
-      queryClient.setQueryData(AUTH_ME_KEY, null);
+      clearSessionLocalState(queryClient);
     },
   });
 }
@@ -68,10 +85,7 @@ export function useLogoutAllMutation() {
   return useMutation({
     mutationFn: () => apiFetch<void>('/api/auth/logout-all', { method: 'POST' }),
     onSuccess: () => {
-      useAppLockStore.getState().resetOnLogout();
-      usePreferencesStore.getState().setOverviewAccountId(null);
-      queryClient.clear();
-      queryClient.setQueryData(AUTH_ME_KEY, null);
+      clearSessionLocalState(queryClient);
     },
   });
 }
@@ -84,12 +98,20 @@ export function useUpdateProfileMutation() {
         method: 'PATCH',
         body: JSON.stringify(input),
       }),
-    onSuccess: ({ user }) => {
+    onSuccess: ({ user }, vars) => {
       queryClient.setQueryData<MeResponse | null>(AUTH_ME_KEY, (prev) =>
         prev ? { ...prev, user } : null,
       );
-      void queryClient.invalidateQueries({ queryKey: ['transactions'] });
-      void queryClient.invalidateQueries({ queryKey: ['overview'] });
+      if (vars.name !== undefined || vars.avatarColor !== undefined) {
+        void queryClient.invalidateQueries({ queryKey: ['transactions'] });
+        void queryClient.invalidateQueries({ queryKey: ['overview'] });
+        void queryClient.invalidateQueries({ queryKey: ['goals'] });
+        void queryClient.invalidateQueries({ queryKey: ['together'] });
+        void queryClient.invalidateQueries({ queryKey: ['games'] });
+        void queryClient.invalidateQueries({ queryKey: ['analytics'] });
+        void queryClient.invalidateQueries({ queryKey: ['purchases'] });
+        void queryClient.invalidateQueries({ queryKey: ['recurring'] });
+      }
     },
   });
 }

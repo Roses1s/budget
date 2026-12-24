@@ -129,6 +129,108 @@ describe('Accounts, Privacy (Personal/Shared), Categories, Transactions & Transf
     }
   });
 
+  it('stores optional transaction times and sorts same-day operations by their event time', async () => {
+    const h = await createTestHarness(true);
+    try {
+      const cookie = await h.loginAs('vanya@tanyavanya.ru', 'Password123!');
+      const accountRes = await h.app.inject({
+        method: 'POST',
+        url: '/api/accounts',
+        headers: { cookie },
+        payload: { name: 'Карта для времени', type: 'card', initialBalance: 100_000 },
+      });
+      expect(accountRes.statusCode).toBe(201);
+      const accountId = accountRes.json<{ account: AccountDto }>().account.id;
+
+      const createTx = (time?: string) =>
+        h.app.inject({
+          method: 'POST',
+          url: '/api/transactions',
+          headers: { cookie },
+          payload: {
+            type: 'expense',
+            amount: 1_000,
+            date: '2026-12-10',
+            ...(time !== undefined ? { time } : {}),
+            accountId,
+            categoryId: 'cat_exp_groceries',
+          },
+        });
+
+      const earlyRes = await createTx('08:15');
+      h.advanceTime(1_000);
+      const lateRes = await createTx('19:40');
+      h.advanceTime(1_000);
+      const dateOnlyRes = await createTx();
+      h.advanceTime(1_000);
+      const laterDateOnlyRes = await createTx();
+      expect(earlyRes.statusCode).toBe(201);
+      expect(lateRes.statusCode).toBe(201);
+      expect(dateOnlyRes.statusCode).toBe(201);
+      expect(laterDateOnlyRes.statusCode).toBe(201);
+
+      const early = earlyRes.json<{ transaction: TransactionDto }>().transaction;
+      const late = lateRes.json<{ transaction: TransactionDto }>().transaction;
+      const dateOnly = dateOnlyRes.json<{ transaction: TransactionDto }>().transaction;
+      const laterDateOnly = laterDateOnlyRes.json<{ transaction: TransactionDto }>().transaction;
+      expect(early.time).toBe('08:15');
+      expect(late.time).toBe('19:40');
+      expect(dateOnly.time).toBeNull();
+      expect(laterDateOnly.time).toBeNull();
+
+      const listUrl = '/api/transactions?from=2026-12-10&to=2026-12-10';
+      const listed = await h.app.inject({
+        method: 'GET',
+        url: listUrl,
+        headers: { cookie },
+      });
+      expect(listed.statusCode).toBe(200);
+      expect(listed.json<TransactionsListResponse>().items.map((item) => item.id)).toEqual([
+        late.id,
+        early.id,
+        laterDateOnly.id,
+        dateOnly.id,
+      ]);
+
+      const changed = await h.app.inject({
+        method: 'PATCH',
+        url: `/api/transactions/${early.id}`,
+        headers: { cookie },
+        payload: { time: '21:10' },
+      });
+      expect(changed.statusCode).toBe(200);
+      expect(changed.json<{ transaction: TransactionDto }>().transaction.time).toBe('21:10');
+
+      const cleared = await h.app.inject({
+        method: 'PATCH',
+        url: `/api/transactions/${late.id}`,
+        headers: { cookie },
+        payload: { time: null },
+      });
+      expect(cleared.statusCode).toBe(200);
+      expect(cleared.json<{ transaction: TransactionDto }>().transaction.time).toBeNull();
+
+      const overview = await h.app.inject({
+        method: 'GET',
+        url: '/api/overview?month=2026-12',
+        headers: { cookie },
+      });
+      expect(overview.statusCode).toBe(200);
+      expect(overview.json<OverviewResponse>().recentTransactions.map((item) => item.id)).toEqual([
+        early.id,
+        laterDateOnly.id,
+        dateOnly.id,
+        late.id,
+      ]);
+      expect(overview.json<OverviewResponse>().recentTransactions[0]?.time).toBe('21:10');
+
+      const invalid = await createTx('24:00');
+      expect(invalid.statusCode).toBe(400);
+    } finally {
+      await h.close();
+    }
+  });
+
   it('maintains exact integer kopeck balances across create, edit, delete, and atomic transfers (Decision 1A)', async () => {
     const h = await createTestHarness(true);
     try {

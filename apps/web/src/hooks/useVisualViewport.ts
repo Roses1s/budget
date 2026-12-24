@@ -5,29 +5,36 @@ interface ViewportState {
   visibleHeight: number | null;
 }
 
+const INITIAL_STATE: ViewportState = {
+  keyboardInset: 0,
+  visibleHeight: null,
+};
+
 /**
  * Tracks iOS/Android soft keyboard overlap via window.visualViewport so
  * inputs and submit buttons inside BottomSheets remain visible above the keyboard.
  */
 export function useVisualViewport(active: boolean): ViewportState {
-  const [state, setState] = useState<ViewportState>({
-    keyboardInset: 0,
-    visibleHeight: null,
-  });
+  const [state, setState] = useState<ViewportState>(INITIAL_STATE);
 
   useEffect(() => {
     if (!active || typeof window === 'undefined' || !window.visualViewport) {
-      setState({ keyboardInset: 0, visibleHeight: null });
+      setState((prev) =>
+        prev.keyboardInset === 0 && prev.visibleHeight === null ? prev : INITIAL_STATE,
+      );
       return;
     }
 
     const vv = window.visualViewport;
     const update = () => {
-      const inset = Math.max(0, Math.round(window.innerHeight - vv.height - vv.offsetTop));
-      setState({
-        keyboardInset: inset > 40 ? inset : 0,
-        visibleHeight: Math.round(vv.height),
-      });
+      const rawInset = Math.max(0, Math.round(window.innerHeight - vv.height - vv.offsetTop));
+      const keyboardInset = rawInset > 40 ? rawInset : 0;
+      const visibleHeight = Math.round(vv.height);
+      setState((prev) =>
+        prev.keyboardInset === keyboardInset && prev.visibleHeight === visibleHeight
+          ? prev
+          : { keyboardInset, visibleHeight },
+      );
     };
 
     update();

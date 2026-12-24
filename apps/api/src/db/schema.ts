@@ -1,3 +1,4 @@
+import { sql } from 'drizzle-orm';
 import { index, integer, sqliteTable, text, uniqueIndex } from 'drizzle-orm/sqlite-core';
 
 export const users = sqliteTable('users', {
@@ -24,6 +25,7 @@ export const sessions = sqliteTable(
       .references(() => users.id, { onDelete: 'cascade' }),
     tokenHash: text('token_hash').notNull().unique(),
     userAgent: text('user_agent').notNull().default(''),
+    pinFailedAttempts: integer('pin_failed_attempts').notNull().default(0),
     createdAt: integer('created_at').notNull(),
     lastSeenAt: integer('last_seen_at').notNull(),
     expiresAt: integer('expires_at').notNull(),
@@ -81,6 +83,7 @@ export const transactions = sqliteTable(
     type: text('type', { enum: ['expense', 'income', 'transfer'] }).notNull(),
     amount: integer('amount').notNull(), // strictly positive integer kopecks
     date: text('date').notNull(), // YYYY-MM-DD
+    time: text('time'), // Nullable local HH:mm
     accountId: text('account_id')
       .notNull()
       .references(() => accounts.id, { onDelete: 'restrict' }),
@@ -94,10 +97,11 @@ export const transactions = sqliteTable(
     updatedAt: integer('updated_at').notNull(),
   },
   (table) => [
-    index('idx_transactions_date_created').on(table.date, table.createdAt),
+    index('idx_transactions_date_time_created').on(table.date, table.time, table.createdAt),
     index('idx_transactions_account_id').on(table.accountId),
     index('idx_transactions_to_account_id').on(table.toAccountId),
     index('idx_transactions_category_id').on(table.categoryId),
+    index('idx_transactions_user_id').on(table.userId),
     index('idx_transactions_type_date').on(table.type, table.date),
   ],
 );
@@ -116,7 +120,7 @@ export const budgets = sqliteTable(
   },
   (table) => [
     uniqueIndex('uq_budgets_month_category').on(table.month, table.categoryId),
-    index('idx_budgets_month').on(table.month),
+    index('idx_budgets_category_id').on(table.categoryId),
   ],
 );
 
@@ -163,15 +167,17 @@ export const gameMatches = sqliteTable(
   'game_matches',
   {
     id: text('id').primaryKey(),
-    gameId: text('game_id').notNull(), // e.g. 'battleship'
-    mode: text('mode').notNull(), // 'bot_easy' | 'bot_medium' | 'pvp'
-    status: text('status').notNull(), // 'setup' | 'playing' | 'finished' | 'abandoned'
+    gameId: text('game_id', { enum: ['battleship', 'uno-deluxe', 'gomoku', 'quiz'] }).notNull(),
+    mode: text('mode', { enum: ['bot_easy', 'bot_medium', 'bot_hard', 'bot', 'pvp'] }).notNull(),
+    status: text('status', { enum: ['setup', 'playing', 'finished', 'abandoned'] }).notNull(),
     player1Id: text('player1_id')
       .notNull()
       .references(() => users.id, { onDelete: 'restrict' }),
     player2Id: text('player2_id').references(() => users.id, { onDelete: 'restrict' }),
-    turnPlayer: text('turn_player').notNull().default('p1'), // 'p1' | 'p2'
-    winnerRole: text('winner_role'), // 'p1' | 'p2' | null
+    turnPlayer: text('turn_player', { enum: ['p1', 'p2'] })
+      .notNull()
+      .default('p1'),
+    winnerRole: text('winner_role', { enum: ['p1', 'p2'] }),
     stateJson: text('state_json').notNull(),
     createdAt: integer('created_at').notNull(),
     updatedAt: integer('updated_at').notNull(),
@@ -179,8 +185,35 @@ export const gameMatches = sqliteTable(
   },
   (table) => [
     index('idx_game_matches_game_status').on(table.gameId, table.status, table.updatedAt),
-    index('idx_game_matches_players').on(table.player1Id, table.player2Id),
+    index('idx_game_matches_status_updated').on(table.status, table.updatedAt),
+    index('idx_game_matches_status_mode_finished').on(
+      table.status,
+      table.mode,
+      table.finishedAt,
+      table.updatedAt,
+    ),
+    index('idx_game_matches_status_finished').on(table.status, table.finishedAt),
+    index('idx_game_matches_game_updated')
+      .on(table.gameId, table.updatedAt)
+      .where(sql`${table.status} != 'abandoned'`),
   ],
+);
+
+export const quizCustomQuestions = sqliteTable(
+  'quiz_custom_questions',
+  {
+    id: text('id').primaryKey(),
+    authorId: text('author_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'restrict' }),
+    category: text('category', { enum: ['everyday', 'romance', 'fun', 'who'] })
+      .notNull()
+      .default('everyday'),
+    prompt: text('prompt').notNull(),
+    optionsJson: text('options_json').notNull(),
+    createdAt: integer('created_at').notNull(),
+  },
+  (table) => [index('idx_quiz_custom_questions_created').on(table.createdAt)],
 );
 
 export const fridgeNotes = sqliteTable(
@@ -343,7 +376,10 @@ export const plannedPurchases = sqliteTable(
     createdAt: integer('created_at').notNull(),
     updatedAt: integer('updated_at').notNull(),
   },
-  (table) => [index('idx_planned_purchases_status_created').on(table.status, table.createdAt)],
+  (table) => [
+    index('idx_planned_purchases_status_created').on(table.status, table.createdAt),
+    index('idx_planned_purchases_category_id').on(table.categoryId),
+  ],
 );
 
 export const plannedPurchaseVotes = sqliteTable(
@@ -379,7 +415,10 @@ export const monthlyChallenges = sqliteTable(
     createdAt: integer('created_at').notNull(),
     updatedAt: integer('updated_at').notNull(),
   },
-  (table) => [index('idx_monthly_challenges_month').on(table.month, table.createdAt)],
+  (table) => [
+    index('idx_monthly_challenges_month').on(table.month, table.createdAt),
+    index('idx_monthly_challenges_category_id').on(table.categoryId),
+  ],
 );
 
 export const pushSubscriptions = sqliteTable(
@@ -390,7 +429,7 @@ export const pushSubscriptions = sqliteTable(
       .notNull()
       .references(() => users.id, { onDelete: 'cascade' }),
     sessionId: text('session_id').references(() => sessions.id, { onDelete: 'set null' }),
-    endpoint: text('endpoint').notNull().unique(),
+    endpoint: text('endpoint').notNull(),
     p256dh: text('p256dh').notNull(),
     auth: text('auth').notNull(),
     deviceLabel: text('device_label').notNull().default(''),
@@ -424,7 +463,7 @@ export const webauthnCredentials = sqliteTable(
     userId: text('user_id')
       .notNull()
       .references(() => users.id, { onDelete: 'cascade' }),
-    credentialId: text('credential_id').notNull().unique(),
+    credentialId: text('credential_id').notNull(),
     publicKey: text('public_key').notNull(), // base64-encoded COSE public key
     counter: integer('counter').notNull().default(0),
     transports: text('transports').notNull().default('[]'), // JSON string[]
@@ -445,7 +484,7 @@ export const recurringPayments = sqliteTable(
   {
     id: text('id').primaryKey(),
     title: text('title').notNull(),
-    type: text('type').notNull(), // 'expense' | 'income'
+    type: text('type', { enum: ['expense', 'income'] }).notNull(), // 'expense' | 'income'
     amount: integer('amount').notNull(), // kopecks
     accountId: text('account_id')
       .notNull()
@@ -467,7 +506,9 @@ export const recurringPayments = sqliteTable(
   },
   (table) => [
     index('idx_recurring_payments_next_due').on(table.nextDueDate),
+    index('idx_recurring_payments_active_due').on(table.isActive, table.nextDueDate),
     index('idx_recurring_payments_account').on(table.accountId),
+    index('idx_recurring_payments_category').on(table.categoryId),
   ],
 );
 
@@ -492,6 +533,7 @@ export type BudgetRow = typeof budgets.$inferSelect;
 export type GoalRow = typeof goals.$inferSelect;
 export type GoalContributionRow = typeof goalContributions.$inferSelect;
 export type GameMatchRow = typeof gameMatches.$inferSelect;
+export type QuizCustomQuestionRow = typeof quizCustomQuestions.$inferSelect;
 export type FridgeNoteRow = typeof fridgeNotes.$inferSelect;
 export type ShoppingItemRow = typeof shoppingItems.$inferSelect;
 export type ImportantDateRow = typeof importantDates.$inferSelect;

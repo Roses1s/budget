@@ -77,10 +77,8 @@ export function TransactionsPage({ onEditTransaction }: TransactionsPageProps) {
   // Sync URL query params (?q=, ?categoryId=, ?month=, ?from=, ?to=, ?type=) when navigating from Desktop bar, Analytics, or Budget
   useEffect(() => {
     const urlQ = searchParams.get('q') ?? '';
-    if (urlQ !== searchInput) {
-      setSearchInput(urlQ);
-      setDebouncedQ(urlQ);
-    }
+    setSearchInput((prev) => (prev === urlQ ? prev : urlQ));
+    setDebouncedQ((prev) => (prev === urlQ ? prev : urlQ));
 
     const nextCat = searchParams.get('categoryId');
     if (nextCat !== null) {
@@ -109,7 +107,6 @@ export function TransactionsPage({ onEditTransaction }: TransactionsPageProps) {
       setFrom(nextFrom ?? '');
       setTo(nextTo ?? '');
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [searchParams]);
 
   // Debounce search input
@@ -580,6 +577,7 @@ export function TransactionsPage({ onEditTransaction }: TransactionsPageProps) {
                               {tx.comment ? `${tx.comment} · ` : ''}
                               {!isTransfer ? `${tx.accountName} · ` : ''}
                               {tx.userName}
+                              {tx.time ? ` · ${tx.time}` : ''}
                             </div>
                           </div>
                         </div>
@@ -629,8 +627,13 @@ export function TransactionsPage({ onEditTransaction }: TransactionsPageProps) {
                         onClick={() => onEditTransaction(tx)}
                         className="cursor-pointer transition-colors hover:bg-surface-subtle"
                       >
-                        <td className="tabular-nums whitespace-nowrap px-4 py-3 text-xs text-text-secondary">
-                          {formatRuShortDate(tx.date)}
+                        <td className="whitespace-nowrap px-4 py-3 text-xs text-text-secondary">
+                          <div className="tabular-nums">{formatRuShortDate(tx.date)}</div>
+                          {tx.time ? (
+                            <div className="mt-0.5 tabular-nums text-[11px] text-text-muted">
+                              {tx.time}
+                            </div>
+                          ) : null}
                         </td>
                         <td className="px-4 py-3">
                           <div className="flex items-center gap-2.5">

@@ -75,11 +75,12 @@ self.addEventListener('push', (event: PushEvent) => {
   }
 
   // Always show a visible notification on every push event (required by Apple APNs for iOS Web Push)
-  const options: NotificationOptions = {
+  const options: NotificationOptions & { renotify?: boolean } = {
     body,
     icon: '/icons/icon-192.png',
     badge: '/icons/badge-96.png',
     tag,
+    ...(tag ? { renotify: true } : {}),
     data: { url },
   };
 

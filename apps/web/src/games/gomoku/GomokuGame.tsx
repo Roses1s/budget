@@ -1,15 +1,13 @@
 import {
+  GAME_WAGER_MAX_LENGTH,
   GOMOKU_BOARD_SIZES,
   GOMOKU_QUICK_PHRASES,
   createEmptyGomokuBoard,
-  type CreateGomokuMatchInput,
   type GomokuBoardSize,
   type GomokuCoord,
   type GomokuDifficulty,
-  type GomokuListResponse,
   type GomokuMatchDto,
 } from '@budget/shared';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   Bot,
   Check,
@@ -21,45 +19,36 @@ import {
   Gift,
   Grid3x3,
   Loader2,
+  Palette,
   RefreshCw,
   RotateCcw,
   Trophy,
   Users,
   Volume2,
   VolumeX,
+  ZoomIn,
+  ZoomOut,
 } from 'lucide-react';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { ConfirmDialog } from '../../components/ConfirmDialog';
-import { apiFetch } from '../../lib/api';
 import { triggerHaptic } from '../../lib/haptics';
-import { useRealtimeStore } from '../../store/realtime';
 import { GameReactionBar } from '../shared/GameReactionBar';
+import { CleanupBotMatchesButton } from '../shared/CleanupBotMatchesButton';
 import { GameSummaryModal } from '../shared/GameSummaryModal';
 import { GameWagerPicker } from '../shared/GameWagerPicker';
 import { PartnerOnlineBadge } from '../shared/PartnerOnlineBadge';
 import { playGameSound, readGameSoundEnabled, saveGameSoundEnabled } from '../shared/sound';
-
-const GOMOKU_LIST_KEY = ['games', 'gomoku', 'matches'] as const;
-
-function applyGomokuMatchToCache(
-  prev: GomokuListResponse | undefined,
-  match: GomokuMatchDto,
-): GomokuListResponse | undefined {
-  if (!prev) return prev;
-  const activeMatches = prev.activeMatches.filter((m) => m.id !== match.id);
-  const recentMatches = prev.recentMatches.filter((m) => m.id !== match.id);
-  if (match.status === 'playing') {
-    activeMatches.unshift(match);
-  } else {
-    recentMatches.unshift(match);
-  }
-  return {
-    ...prev,
-    activeMatches,
-    recentMatches: recentMatches.slice(0, 15),
-    pendingCount: activeMatches.filter((m) => m.isMyTurn).length,
-  };
-}
+import {
+  useAbandonGomokuMatchMutation,
+  useClaimGomokuWagerMutation,
+  useCreateGomokuMatchMutation,
+  useGomokuMatchesQuery,
+  useGomokuMatchQuery,
+  useGomokuMoveMutation,
+  useGomokuReactionMutation,
+  useRematchGomokuMutation,
+} from './hooks';
 
 const DIFFICULTY_LABELS: Record<GomokuDifficulty, string> = {
   easy: 'Лёгкий',
@@ -67,10 +56,55 @@ const DIFFICULTY_LABELS: Record<GomokuDifficulty, string> = {
   hard: 'Сложный',
 };
 
+type GomokuBoardTheme = 'classic' | 'wood' | 'amoled';
+type GomokuZoom = '1x' | '1.5x';
+
+const GOMOKU_THEME_KEY = 'tv-gomoku-theme';
+const GOMOKU_ZOOM_KEY = 'tv-gomoku-zoom';
+
+const GOMOKU_THEMES: ReadonlyArray<{ id: GomokuBoardTheme; label: string }> = [
+  { id: 'classic', label: 'Классика' },
+  { id: 'wood', label: 'Дерево' },
+  { id: 'amoled', label: 'Ночь' },
+];
+
+function readGomokuTheme(): GomokuBoardTheme {
+  try {
+    const raw = localStorage.getItem(GOMOKU_THEME_KEY);
+    return raw === 'wood' || raw === 'amoled' ? raw : 'classic';
+  } catch {
+    return 'classic';
+  }
+}
+
+function readGomokuZoom(): GomokuZoom {
+  try {
+    return localStorage.getItem(GOMOKU_ZOOM_KEY) === '1.5x' ? '1.5x' : '1x';
+  } catch {
+    return '1x';
+  }
+}
+
 export default function GomokuGame() {
-  const qc = useQueryClient();
-  const wsStatus = useRealtimeStore((s) => s.status);
-  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [searchParams, setSearchParams] = useSearchParams();
+  const selectedId = searchParams.get('match');
+  const setSelectedId = useCallback(
+    (id: string | null) => {
+      setSearchParams(
+        (prev) => {
+          const next = new URLSearchParams(prev);
+          if (id) {
+            next.set('match', id);
+          } else {
+            next.delete('match');
+          }
+          return next;
+        },
+        { replace: true },
+      );
+    },
+    [setSearchParams],
+  );
   const [botDifficulty, setBotDifficulty] = useState<GomokuDifficulty>('medium');
   const [boardSize, setBoardSize] = useState<GomokuBoardSize>(() =>
     typeof window !== 'undefined' && window.innerWidth < 640 ? 11 : 15,
@@ -82,11 +116,40 @@ export default function GomokuGame() {
   const [pendingCell, setPendingCell] = useState<GomokuCoord | null>(null);
   const [abandonOpen, setAbandonOpen] = useState(false);
   const [errorText, setErrorText] = useState<string | null>(null);
-  const [wagerOpen, setWagerOpen] = useState(false);
-  const [wagerInput, setWagerInput] = useState('');
+  const [wagerOpen, setWagerOpen] = useState(() => Boolean(searchParams.get('wager')?.trim()));
+  const [wagerInput, setWagerInput] = useState(() =>
+    (searchParams.get('wager') ?? '').slice(0, GAME_WAGER_MAX_LENGTH),
+  );
   const [soundEnabled, setSoundEnabled] = useState<boolean>(() => readGameSoundEnabled());
+  const [boardTheme, setBoardTheme] = useState<GomokuBoardTheme>(() => readGomokuTheme());
+  const [boardZoom, setBoardZoom] = useState<GomokuZoom>(() => readGomokuZoom());
   const [summaryOpen, setSummaryOpen] = useState(false);
-  const announcedFinishIdRef = useRef<string | null>(null);
+
+  const selectBoardTheme = (next: GomokuBoardTheme) => {
+    setBoardTheme(next);
+    try {
+      localStorage.setItem(GOMOKU_THEME_KEY, next);
+    } catch {
+      // ignore
+    }
+    triggerHaptic(6);
+  };
+
+  const toggleBoardZoom = () => {
+    setBoardZoom((prev) => {
+      const next: GomokuZoom = prev === '1x' ? '1.5x' : '1x';
+      try {
+        localStorage.setItem(GOMOKU_ZOOM_KEY, next);
+      } catch {
+        // ignore
+      }
+      triggerHaptic(6);
+      return next;
+    });
+  };
+  const prevMatchStatusRef = useRef<{ id: string; status: string } | null>(null);
+  const lastPlayedFinishIdRef = useRef<string | null>(null);
+  const prevSelectedIdRef = useRef<string | null>(selectedId);
 
   const toggleSound = () => {
     setSoundEnabled((prev) => {
@@ -96,21 +159,7 @@ export default function GomokuGame() {
     });
   };
 
-  const listQuery = useQuery({
-    queryKey: GOMOKU_LIST_KEY,
-    queryFn: () => apiFetch<GomokuListResponse>('/api/games/gomoku/matches'),
-    staleTime: 10_000,
-    refetchInterval: (query) => {
-      const data = query.state.data;
-      if (!data) return false;
-      const hasWaitingPvp = data.activeMatches.some((m) => m.mode === 'pvp' && !m.isMyTurn);
-      if (hasWaitingPvp || (data.activeMatches.length > 0 && wsStatus !== 'connected')) {
-        return 4_000;
-      }
-      return false;
-    },
-    refetchIntervalInBackground: false,
-  });
+  const listQuery = useGomokuMatchesQuery();
 
   const activeMatches = useMemo(
     () => listQuery.data?.activeMatches ?? [],
@@ -121,27 +170,35 @@ export default function GomokuGame() {
     [listQuery.data?.recentMatches],
   );
 
-  const activeMatch: GomokuMatchDto | null = useMemo(() => {
-    const all = [...activeMatches, ...recentMatches];
-    if (selectedId) {
-      const found = all.find((m) => m.id === selectedId);
-      if (found) return found;
-    }
-    return activeMatches.find((m) => m.isMyTurn) ?? activeMatches[0] ?? null;
+  const matchedInList = useMemo(() => {
+    if (!selectedId) return null;
+    return (
+      activeMatches.find((m) => m.id === selectedId) ??
+      recentMatches.find((m) => m.id === selectedId) ??
+      null
+    );
   }, [activeMatches, recentMatches, selectedId]);
 
-  const createMut = useMutation({
-    mutationFn: (input: CreateGomokuMatchInput) =>
-      apiFetch<{ match: GomokuMatchDto }>('/api/games/gomoku/matches', {
-        method: 'POST',
-        body: JSON.stringify(input),
-      }),
+  const directMatchQuery = useGomokuMatchQuery(
+    selectedId,
+    !listQuery.isPending && Boolean(selectedId) && !matchedInList,
+  );
+
+  const isSelectedMissing = Boolean(
+    selectedId && !listQuery.isPending && !matchedInList && directMatchQuery.isError,
+  );
+  const isSelectedLoading = Boolean(
+    selectedId && !matchedInList && (listQuery.isPending || directMatchQuery.isPending),
+  );
+
+  const activeMatch: GomokuMatchDto | null = useMemo(() => {
+    if (matchedInList) return matchedInList;
+    if (selectedId) return directMatchQuery.data ?? null;
+    return activeMatches.find((m) => m.isMyTurn) ?? activeMatches[0] ?? null;
+  }, [activeMatches, directMatchQuery.data, matchedInList, selectedId]);
+
+  const createMut = useCreateGomokuMatchMutation({
     onSuccess: (res) => {
-      qc.setQueryData<GomokuListResponse>(GOMOKU_LIST_KEY, (prev) =>
-        applyGomokuMatchToCache(prev, res.match),
-      );
-      void qc.invalidateQueries({ queryKey: ['games', 'attention'] });
-      void qc.invalidateQueries({ queryKey: GOMOKU_LIST_KEY });
       setSelectedId(res.match.id);
       setPendingCell(null);
       setWagerInput('');
@@ -155,24 +212,12 @@ export default function GomokuGame() {
     },
   });
 
-  const moveMut = useMutation({
-    mutationFn: ({ id, x, y }: { id: string; x: number; y: number }) =>
-      apiFetch<{ match: GomokuMatchDto }>(`/api/games/gomoku/matches/${id}/move`, {
-        method: 'POST',
-        body: JSON.stringify({ x, y }),
-      }),
+  const moveMut = useGomokuMoveMutation({
     onSuccess: (res) => {
-      qc.setQueryData<GomokuListResponse>(GOMOKU_LIST_KEY, (prev) =>
-        applyGomokuMatchToCache(prev, res.match),
-      );
-      void qc.invalidateQueries({ queryKey: ['games', 'attention'] });
-      if (res.match.status === 'finished') {
-        void qc.invalidateQueries({ queryKey: GOMOKU_LIST_KEY });
-        void qc.invalidateQueries({ queryKey: ['games', 'overview'] });
-      }
       setPendingCell(null);
       setErrorText(null);
       if (res.match.status === 'finished') {
+        lastPlayedFinishIdRef.current = res.match.id;
         const won = !res.match.isDraw && res.match.winnerSymbol === res.match.mySymbol;
         playGameSound(res.match.isDraw ? 'draw' : won ? 'win' : 'lose', soundEnabled);
         triggerHaptic(won ? 30 : 20);
@@ -184,84 +229,121 @@ export default function GomokuGame() {
     onError: (err) => {
       setErrorText(err instanceof Error ? err.message : 'Не удалось сделать ход');
       setPendingCell(null);
-      void qc.invalidateQueries({ queryKey: GOMOKU_LIST_KEY });
       triggerHaptic(30);
     },
   });
 
-  const abandonMut = useMutation({
-    mutationFn: (id: string) =>
-      apiFetch<{ match: GomokuMatchDto }>(`/api/games/gomoku/matches/${id}/abandon`, {
-        method: 'POST',
-      }),
+  const abandonMut = useAbandonGomokuMatchMutation({
     onSuccess: (res) => {
-      qc.setQueryData<GomokuListResponse>(GOMOKU_LIST_KEY, (prev) =>
-        applyGomokuMatchToCache(prev, res.match),
-      );
-      void qc.invalidateQueries({ queryKey: ['games'] });
       setPendingCell(null);
+      setErrorText(null);
+      setAbandonOpen(false);
+      if (res.match.status === 'abandoned') {
+        setSelectedId(null);
+      }
       triggerHaptic(10);
     },
+    onError: (err) => {
+      setErrorText(err instanceof Error ? err.message : 'Не удалось завершить партию');
+      triggerHaptic(30);
+    },
   });
 
-  const reactionMut = useMutation({
-    mutationFn: ({ id, text }: { id: string; text: string }) =>
-      apiFetch<{ match: GomokuMatchDto }>(`/api/games/gomoku/matches/${id}/reaction`, {
-        method: 'POST',
-        body: JSON.stringify({ text }),
-      }),
-    onSuccess: (res) => {
-      qc.setQueryData<GomokuListResponse>(GOMOKU_LIST_KEY, (prev) =>
-        applyGomokuMatchToCache(prev, res.match),
-      );
+  const reactionMut = useGomokuReactionMutation({
+    onSuccess: () => {
+      setErrorText(null);
       playGameSound('reaction', soundEnabled);
     },
-  });
-
-  const claimWagerMut = useMutation({
-    mutationFn: (id: string) =>
-      apiFetch<{ match: GomokuMatchDto; couponId: string }>(
-        `/api/games/gomoku/matches/${id}/claim-wager`,
-        { method: 'POST' },
-      ),
-    onSuccess: (res) => {
-      qc.setQueryData<GomokuListResponse>(GOMOKU_LIST_KEY, (prev) =>
-        applyGomokuMatchToCache(prev, res.match),
-      );
-      void qc.invalidateQueries({ queryKey: ['together'] });
-      playGameSound('win', soundEnabled);
+    onError: (err) => {
+      setErrorText(err instanceof Error ? err.message : 'Не удалось отправить реакцию');
+      triggerHaptic(25);
     },
   });
 
-  const rematchMut = useMutation({
-    mutationFn: (id: string) =>
-      apiFetch<{ match: GomokuMatchDto }>(`/api/games/gomoku/matches/${id}/rematch`, {
-        method: 'POST',
-      }),
+  const claimWagerMut = useClaimGomokuWagerMutation({
+    onSuccess: () => {
+      setErrorText(null);
+      playGameSound('win', soundEnabled);
+    },
+    onError: (err) => {
+      setErrorText(err instanceof Error ? err.message : 'Не удалось забрать желание');
+      triggerHaptic(25);
+    },
+  });
+
+  const rematchMut = useRematchGomokuMutation({
     onSuccess: (res) => {
-      qc.setQueryData<GomokuListResponse>(GOMOKU_LIST_KEY, (prev) =>
-        applyGomokuMatchToCache(prev, res.match),
-      );
-      void qc.invalidateQueries({ queryKey: ['games', 'attention'] });
       setSummaryOpen(false);
       setSelectedId(res.match.id);
       setPendingCell(null);
+      setErrorText(null);
       triggerHaptic(15);
+    },
+    onError: (err) => {
+      setErrorText(err instanceof Error ? err.message : 'Не удалось создать реванш');
+      triggerHaptic(25);
     },
   });
 
   const activeMatchId = activeMatch?.id ?? null;
   const activeMatchStatus = activeMatch?.status ?? null;
+
+  // Consume ?wager= passed from the roulette overlay and clean it from the URL
   useEffect(() => {
-    if (!activeMatchId) return;
-    setReplayStep(null);
-    if (activeMatchStatus === 'finished' && announcedFinishIdRef.current !== activeMatchId) {
-      announcedFinishIdRef.current = activeMatchId;
-      setSummaryOpen(true);
+    const incomingWager = searchParams.get('wager');
+    if (!incomingWager) return;
+    const trimmed = incomingWager.trim().slice(0, GAME_WAGER_MAX_LENGTH);
+    if (trimmed) {
+      setWagerInput(trimmed);
+      setWagerOpen(true);
     }
-  }, [activeMatchId, activeMatchStatus]);
+    setSearchParams(
+      (prev) => {
+        const next = new URLSearchParams(prev);
+        next.delete('wager');
+        return next;
+      },
+      { replace: true },
+    );
+  }, [searchParams, setSearchParams]);
+
+  // Keep ?match= synced on direct entry when an active match is auto-selected
+  // so WS presence ("За этим столом") and FridgeNoteBanner hiding stay active.
+  useEffect(() => {
+    const wasEmpty = prevSelectedIdRef.current === null;
+    prevSelectedIdRef.current = selectedId;
+    if (wasEmpty && !selectedId && activeMatchId && activeMatchStatus === 'playing') {
+      setSelectedId(activeMatchId);
+    }
+  }, [selectedId, activeMatchId, activeMatchStatus, setSelectedId]);
+
+  const activeMatchIsDraw = activeMatch?.isDraw ?? false;
+  const activeMatchWon =
+    activeMatch !== null &&
+    !activeMatch.isDraw &&
+    activeMatch.winnerSymbol === activeMatch.mySymbol;
+
+  useEffect(() => {
+    if (!activeMatchId || !activeMatchStatus) return;
+    const prev = prevMatchStatusRef.current;
+    if (prev?.id !== activeMatchId) {
+      setReplayStep(null);
+      setSummaryOpen(false);
+    } else if (prev.status !== 'finished' && activeMatchStatus === 'finished') {
+      setReplayStep(null);
+      setSummaryOpen(true);
+      if (lastPlayedFinishIdRef.current !== activeMatchId) {
+        lastPlayedFinishIdRef.current = activeMatchId;
+        playGameSound(activeMatchIsDraw ? 'draw' : activeMatchWon ? 'win' : 'lose', soundEnabled);
+        triggerHaptic(activeMatchWon ? 30 : 20);
+      }
+    }
+    prevMatchStatusRef.current = { id: activeMatchId, status: activeMatchStatus };
+  }, [activeMatchId, activeMatchStatus, activeMatchIsDraw, activeMatchWon, soundEnabled]);
 
   const activeBoardSize: GomokuBoardSize = activeMatch?.boardSize ?? 15;
+  const replayLength = activeMatch?.moveHistory.length ?? 0;
+  const currentReplayStep = replayStep ?? replayLength;
   const replayActive =
     replayStep !== null &&
     Boolean(activeMatch && activeMatch.status !== 'playing' && activeMatch.moveHistory.length > 0);
@@ -329,7 +411,15 @@ export default function GomokuGame() {
             <div className="flex items-center gap-1.5 rounded-xl border border-border bg-surface px-2.5 py-1.5 text-xs text-text-secondary">
               <Trophy className="h-3.5 w-3.5 text-warning" />
               <span className="tabular-nums">
-                Побед {stats.wins} из {stats.played}
+                {stats.pvpPlayed > 0
+                  ? `Вдвоём ${stats.pvpWins}:${stats.pvpLosses}${stats.pvpDraws > 0 ? ` (${stats.pvpDraws} нич.)` : ''}`
+                  : null}
+                {stats.pvpPlayed > 0 && stats.botWins + stats.botLosses + stats.botDraws > 0
+                  ? ' · '
+                  : null}
+                {stats.botWins + stats.botLosses + stats.botDraws > 0
+                  ? `Бот ${stats.botWins}:${stats.botLosses}${stats.botDraws > 0 ? ` (${stats.botDraws} нич.)` : ''}`
+                  : null}
               </span>
             </div>
           ) : null}
@@ -427,39 +517,84 @@ export default function GomokuGame() {
 
       {/* Active matches switcher */}
       {activeMatches.length > 0 ? (
-        <div className="flex flex-wrap gap-1.5">
-          {activeMatches.map((m) => {
-            const isSelected = activeMatch?.id === m.id;
-            return (
-              <button
-                key={m.id}
-                type="button"
-                onClick={() => {
-                  setSelectedId(m.id);
-                  setPendingCell(null);
-                  setErrorText(null);
-                }}
-                className={`no-select inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-medium transition-colors ${
-                  isSelected
-                    ? 'border-accent bg-accent-soft text-accent'
-                    : 'border-border bg-surface text-text-secondary hover:text-text'
-                }`}
-              >
-                <span>
-                  {m.mode === 'pvp'
-                    ? `vs ${m.opponentName ?? 'партнёр'}`
-                    : `Бот (${DIFFICULTY_LABELS[m.botDifficulty ?? 'medium']})`}
-                </span>
-                <span className="text-[11px] opacity-75 tabular-nums">ход {m.moveCount}</span>
-                {m.isMyTurn ? <span className="h-2 w-2 rounded-full bg-accent" /> : null}
-              </button>
-            );
-          })}
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap gap-1.5">
+            {activeMatches.map((m) => {
+              const isSelected = activeMatch?.id === m.id;
+              return (
+                <button
+                  key={m.id}
+                  type="button"
+                  onClick={() => {
+                    setSelectedId(m.id);
+                    setPendingCell(null);
+                    setErrorText(null);
+                  }}
+                  className={`no-select inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-medium transition-colors ${
+                    isSelected
+                      ? 'border-accent bg-accent-soft text-accent'
+                      : 'border-border bg-surface text-text-secondary hover:text-text'
+                  }`}
+                >
+                  <span>
+                    {m.mode === 'pvp'
+                      ? `vs ${m.opponentName ?? 'партнёр'}`
+                      : `Бот (${DIFFICULTY_LABELS[m.botDifficulty ?? 'medium']})`}
+                  </span>
+                  <span className="text-[11px] opacity-75 tabular-nums">ход {m.moveCount}</span>
+                  {m.isMyTurn ? <span className="h-2 w-2 rounded-full bg-accent" /> : null}
+                </button>
+              );
+            })}
+          </div>
+          <CleanupBotMatchesButton
+            gameSlug="gomoku"
+            count={activeMatches.filter((m) => m.mode !== 'pvp').length}
+            onCleaned={() => {
+              if (activeMatch && activeMatch.mode !== 'pvp') {
+                prevSelectedIdRef.current = null;
+                setSelectedId(null);
+              }
+            }}
+          />
         </div>
       ) : null}
 
       {/* Active Board */}
-      {activeMatch ? (
+      {(listQuery.isPending && !listQuery.data) || isSelectedLoading ? (
+        <div className="h-80 animate-pulse rounded-2xl border border-border bg-surface" />
+      ) : listQuery.isError && !listQuery.data ? (
+        <div className="space-y-3 rounded-2xl border border-expense/35 bg-surface p-5 text-center">
+          <p className="text-sm font-medium text-expense">Не удалось загрузить партии «5 в ряд».</p>
+          <button
+            type="button"
+            onClick={() => void listQuery.refetch()}
+            className="no-select inline-flex h-9 items-center rounded-xl border border-border bg-bg px-3.5 text-xs font-semibold text-text hover:bg-surface-subtle"
+          >
+            Повторить
+          </button>
+        </div>
+      ) : isSelectedMissing ? (
+        <div className="space-y-3 rounded-2xl border border-border bg-surface p-5 text-center">
+          <p className="text-sm font-medium text-expense">Партия не найдена или недоступна.</p>
+          <div className="flex items-center justify-center gap-2">
+            <button
+              type="button"
+              onClick={() => void directMatchQuery.refetch()}
+              className="no-select inline-flex h-9 items-center rounded-xl border border-border bg-bg px-3.5 text-xs font-semibold text-text hover:bg-surface-subtle"
+            >
+              Повторить
+            </button>
+            <button
+              type="button"
+              onClick={() => setSelectedId(null)}
+              className="no-select inline-flex h-9 items-center rounded-xl bg-accent px-3.5 text-xs font-semibold text-accent-fg"
+            >
+              К списку партий
+            </button>
+          </div>
+        </div>
+      ) : activeMatch ? (
         <section className="rounded-2xl border border-border bg-surface p-3 sm:p-4">
           <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2 text-xs">
@@ -494,7 +629,7 @@ export default function GomokuGame() {
                       `Победил(а) ${activeMatch.opponentName ?? 'Бот'}`
                     )
                   ) : (
-                    'Партия завершена'
+                    'Партия отменена'
                   )}
                 </div>
                 <div className="text-[11px] text-text-muted">
@@ -507,23 +642,29 @@ export default function GomokuGame() {
 
             <div className="flex flex-wrap items-center gap-1.5">
               {activeMatch.mode === 'pvp' && activeMatch.status === 'playing' ? (
-                <PartnerOnlineBadge partnerName={activeMatch.opponentName} />
+                <PartnerOnlineBadge
+                  partnerName={activeMatch.opponentName}
+                  matchKey={`gomoku:${activeMatch.id}`}
+                />
               ) : null}
               {activeMatch.status === 'playing' ? (
                 <>
                   <button
                     type="button"
-                    disabled={listQuery.isFetching}
+                    disabled={listQuery.isFetching || directMatchQuery.isFetching}
                     onClick={() => {
                       triggerHaptic(6);
                       void listQuery.refetch();
+                      if (selectedId && !matchedInList) void directMatchQuery.refetch();
                     }}
                     aria-label="Обновить партию"
                     title="Обновить партию"
                     className="no-select inline-flex h-7 w-7 items-center justify-center rounded-lg border border-border text-text-muted hover:bg-surface-subtle hover:text-text disabled:opacity-50"
                   >
                     <RefreshCw
-                      className={`h-3.5 w-3.5 ${listQuery.isFetching ? 'animate-spin' : ''}`}
+                      className={`h-3.5 w-3.5 ${
+                        listQuery.isFetching || directMatchQuery.isFetching ? 'animate-spin' : ''
+                      }`}
                     />
                   </button>
                   <button
@@ -547,7 +688,7 @@ export default function GomokuGame() {
                     className="no-select inline-flex items-center gap-1 rounded-lg border border-border px-2 py-1 text-[11px] font-medium text-text-muted hover:bg-surface-subtle hover:text-text"
                   >
                     <Flag className="h-3 w-3" />
-                    <span>Сдаться</span>
+                    <span>{activeMatch.moveCount === 0 ? 'Отменить' : 'Сдаться'}</span>
                   </button>
                 </>
               ) : (
@@ -605,10 +746,80 @@ export default function GomokuGame() {
             </div>
           ) : null}
 
-          {/* Responsive 11x11 or 15x15 Board */}
-          <div className="mx-auto aspect-square w-full max-w-[480px] overflow-hidden rounded-xl border border-border bg-bg p-1">
+          {/* Board appearance (3 themes incl. AMOLED #000000) & 15x15 zoom toggle */}
+          <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2">
             <div
-              className="grid h-full w-full gap-[1px] bg-border/60"
+              role="group"
+              aria-label="Тема доски"
+              className="inline-flex items-center gap-1 rounded-xl border border-border bg-bg p-0.5"
+            >
+              <Palette className="ml-1.5 h-3 w-3 text-text-muted" aria-hidden="true" />
+              {GOMOKU_THEMES.map((t) => {
+                const active = boardTheme === t.id;
+                return (
+                  <button
+                    key={t.id}
+                    type="button"
+                    aria-pressed={active}
+                    onClick={() => selectBoardTheme(t.id)}
+                    className={`no-select rounded-lg px-2 py-1 text-[11px] font-medium transition-colors ${
+                      active ? 'bg-accent text-accent-fg' : 'text-text-secondary hover:text-text'
+                    }`}
+                  >
+                    {t.label}
+                  </button>
+                );
+              })}
+            </div>
+
+            {activeBoardSize === 15 ? (
+              <button
+                type="button"
+                onClick={toggleBoardZoom}
+                aria-pressed={boardZoom === '1.5x'}
+                aria-label={
+                  boardZoom === '1.5x' ? 'Уменьшить доску до 1×' : 'Увеличить доску до 1.5×'
+                }
+                className={`no-select inline-flex items-center gap-1 rounded-xl border px-2.5 py-1 text-[11px] font-semibold tabular-nums transition-colors ${
+                  boardZoom === '1.5x'
+                    ? 'border-accent/50 bg-accent-soft text-accent'
+                    : 'border-border bg-bg text-text-secondary hover:text-text'
+                }`}
+              >
+                {boardZoom === '1.5x' ? (
+                  <ZoomOut className="h-3.5 w-3.5" />
+                ) : (
+                  <ZoomIn className="h-3.5 w-3.5" />
+                )}
+                <span>{boardZoom === '1.5x' ? '1.5×' : '1×'}</span>
+              </button>
+            ) : null}
+          </div>
+
+          {/* Responsive 11x11 or 15x15 Board */}
+          <div
+            className={`mx-auto w-full max-w-[480px] rounded-xl border ${
+              boardTheme === 'wood'
+                ? 'border-[#9c7236] bg-[#d9b070]'
+                : boardTheme === 'amoled'
+                  ? 'border-zinc-800 bg-black'
+                  : 'border-border bg-bg'
+            } ${
+              activeBoardSize === 15 && boardZoom === '1.5x'
+                ? 'max-h-[70dvh] overflow-auto overscroll-contain scroll-smooth p-1 touch-pan-x touch-pan-y'
+                : 'overflow-hidden p-1'
+            }`}
+          >
+            <div
+              className={`grid aspect-square gap-[1px] ${
+                activeBoardSize === 15 && boardZoom === '1.5x' ? 'w-[150%] max-w-none' : 'w-full'
+              } ${
+                boardTheme === 'wood'
+                  ? 'bg-[#a97d3e]'
+                  : boardTheme === 'amoled'
+                    ? 'bg-zinc-800'
+                    : 'bg-border/60'
+              }`}
               style={{
                 gridTemplateColumns: `repeat(${activeBoardSize}, minmax(0, 1fr))`,
                 gridTemplateRows: `repeat(${activeBoardSize}, minmax(0, 1fr))`,
@@ -622,6 +833,71 @@ export default function GomokuGame() {
                   const isPending = pendingCell?.x === x && pendingCell?.y === y;
                   const starCoords = activeBoardSize === 11 ? [2, 5, 8] : [3, 7, 11];
                   const isStarPoint = starCoords.includes(x) && starCoords.includes(y);
+                  const cellMarkLabel =
+                    cell === 1
+                      ? 'крестик X'
+                      : cell === 2
+                        ? 'нолик O'
+                        : isPending
+                          ? `предварительно поставлен ${activeMatch.mySymbol === 1 ? 'крестик X' : 'нолик O'}`
+                          : 'пустая клетка';
+                  const cellStateSuffix = [
+                    isLast ? 'последний ход' : null,
+                    isWin ? 'выигрышная линия' : null,
+                  ]
+                    .filter((state): state is string => state !== null)
+                    .join(', ');
+                  const cellLabel = `Клетка ${x + 1}, ${y + 1}: ${cellMarkLabel}${cellStateSuffix ? `, ${cellStateSuffix}` : ''}`;
+
+                  const isZoomed = activeBoardSize === 15 && boardZoom === '1.5x';
+                  const cellBg =
+                    boardTheme === 'wood'
+                      ? isWin
+                        ? 'bg-emerald-200 ring-2 ring-inset ring-emerald-700'
+                        : isPending
+                          ? 'bg-amber-200 ring-2 ring-inset ring-amber-800'
+                          : isLast
+                            ? 'bg-amber-100 ring-2 ring-inset ring-amber-700/80'
+                            : 'bg-[#f0d19c] hover:bg-[#e8c383]'
+                      : boardTheme === 'amoled'
+                        ? isWin
+                          ? 'bg-emerald-950 ring-2 ring-inset ring-emerald-400'
+                          : isPending
+                            ? 'bg-sky-950 ring-2 ring-inset ring-sky-400'
+                            : isLast
+                              ? 'bg-zinc-900 ring-2 ring-inset ring-amber-400/80'
+                              : 'bg-black hover:bg-zinc-950'
+                        : isWin
+                          ? 'bg-income-soft text-income ring-2 ring-inset ring-income'
+                          : isPending
+                            ? 'bg-accent-soft ring-2 ring-inset ring-accent'
+                            : isLast
+                              ? 'bg-warning-soft ring-2 ring-inset ring-warning/70'
+                              : 'bg-surface hover:bg-surface-subtle';
+
+                  const xTone = isWin
+                    ? boardTheme === 'amoled'
+                      ? 'text-emerald-400'
+                      : boardTheme === 'wood'
+                        ? 'text-emerald-800'
+                        : 'text-income'
+                    : boardTheme === 'amoled'
+                      ? 'text-sky-400'
+                      : boardTheme === 'wood'
+                        ? 'text-zinc-900'
+                        : 'text-accent';
+
+                  const oTone = isWin
+                    ? boardTheme === 'amoled'
+                      ? 'text-emerald-400'
+                      : boardTheme === 'wood'
+                        ? 'text-emerald-800'
+                        : 'text-income'
+                    : boardTheme === 'amoled'
+                      ? 'text-rose-400'
+                      : boardTheme === 'wood'
+                        ? 'text-rose-700'
+                        : 'text-expense';
 
                   return (
                     <button
@@ -629,28 +905,32 @@ export default function GomokuGame() {
                       type="button"
                       disabled={!activeMatch.isMyTurn || cell !== 0 || moveMut.isPending}
                       onClick={() => handleCellClick(x, y)}
-                      aria-label={`Клетка ${x + 1}, ${y + 1}`}
+                      aria-label={cellLabel}
                       className={`no-select relative flex items-center justify-center font-extrabold leading-none transition-colors ${
-                        activeBoardSize === 11 ? 'text-sm sm:text-base' : 'text-[11px] sm:text-sm'
-                      } ${
-                        isWin
-                          ? 'bg-income-soft text-income ring-2 ring-inset ring-income'
-                          : isPending
-                            ? 'bg-accent-soft ring-2 ring-inset ring-accent'
-                            : isLast
-                              ? 'bg-warning-soft ring-2 ring-inset ring-warning/70'
-                              : 'bg-surface hover:bg-surface-subtle'
-                      }`}
+                        activeBoardSize === 11 || isZoomed
+                          ? 'text-sm sm:text-base'
+                          : 'text-[11px] sm:text-sm'
+                      } ${cellBg}`}
                     >
                       {cell === 0 && isStarPoint && !isPending ? (
-                        <span className="h-1 w-1 rounded-full bg-text-muted/40" />
+                        <span
+                          className={`h-1 w-1 rounded-full ${
+                            boardTheme === 'wood'
+                              ? 'bg-[#6e4e1f]/70'
+                              : boardTheme === 'amoled'
+                                ? 'bg-zinc-600'
+                                : 'bg-text-muted/40'
+                          }`}
+                        />
                       ) : null}
                       {cell === 1 ? (
-                        <span className={isWin ? 'text-income' : 'text-accent'}>X</span>
+                        <span className={xTone}>X</span>
                       ) : cell === 2 ? (
-                        <span className={isWin ? 'text-income' : 'text-expense'}>O</span>
+                        <span className={oTone}>O</span>
                       ) : isPending ? (
-                        <span className="text-accent/60">
+                        <span
+                          className={`${activeMatch.mySymbol === 1 ? xTone : oTone} opacity-60`}
+                        >
                           {activeMatch.mySymbol === 1 ? 'X' : 'O'}
                         </span>
                       ) : null}
@@ -672,26 +952,29 @@ export default function GomokuGame() {
                 <button
                   type="button"
                   aria-label="В начало партии"
+                  disabled={currentReplayStep <= 0}
                   onClick={() => setReplayStep(0)}
-                  className="no-select flex h-7 w-7 items-center justify-center rounded-lg border border-border bg-surface text-text-secondary hover:text-text"
+                  className="no-select flex h-7 w-7 items-center justify-center rounded-lg border border-border bg-surface text-text-secondary hover:text-text disabled:cursor-not-allowed disabled:opacity-40"
                 >
                   <ChevronsLeft className="h-3.5 w-3.5" />
                 </button>
                 <button
                   type="button"
                   aria-label="Предыдущий ход"
+                  disabled={currentReplayStep <= 0}
                   onClick={() =>
                     setReplayStep((prev) =>
                       Math.max(0, (prev ?? activeMatch.moveHistory.length) - 1),
                     )
                   }
-                  className="no-select flex h-7 w-7 items-center justify-center rounded-lg border border-border bg-surface text-text-secondary hover:text-text"
+                  className="no-select flex h-7 w-7 items-center justify-center rounded-lg border border-border bg-surface text-text-secondary hover:text-text disabled:cursor-not-allowed disabled:opacity-40"
                 >
                   <ChevronLeft className="h-3.5 w-3.5" />
                 </button>
                 <button
                   type="button"
                   aria-label="Следующий ход"
+                  disabled={currentReplayStep >= replayLength}
                   onClick={() =>
                     setReplayStep((prev) =>
                       Math.min(
@@ -700,15 +983,16 @@ export default function GomokuGame() {
                       ),
                     )
                   }
-                  className="no-select flex h-7 w-7 items-center justify-center rounded-lg border border-border bg-surface text-text-secondary hover:text-text"
+                  className="no-select flex h-7 w-7 items-center justify-center rounded-lg border border-border bg-surface text-text-secondary hover:text-text disabled:cursor-not-allowed disabled:opacity-40"
                 >
                   <ChevronRight className="h-3.5 w-3.5" />
                 </button>
                 <button
                   type="button"
                   aria-label="В конец партии"
+                  disabled={currentReplayStep >= replayLength}
                   onClick={() => setReplayStep(null)}
-                  className="no-select flex h-7 w-7 items-center justify-center rounded-lg border border-border bg-surface text-text-secondary hover:text-text"
+                  className="no-select flex h-7 w-7 items-center justify-center rounded-lg border border-border bg-surface text-text-secondary hover:text-text disabled:cursor-not-allowed disabled:opacity-40"
                 >
                   <ChevronsRight className="h-3.5 w-3.5" />
                 </button>
@@ -736,13 +1020,13 @@ export default function GomokuGame() {
             </div>
           ) : null}
 
-          {activeMatch.mode === 'pvp' ? (
+          {activeMatch.mode === 'pvp' && activeMatch.status !== 'abandoned' ? (
             <div className="mt-3 border-t border-border pt-3">
               <GameReactionBar
                 phrases={GOMOKU_QUICK_PHRASES}
                 lastReaction={activeMatch.lastReaction}
                 pending={reactionMut.isPending}
-                onSend={(text) => reactionMut.mutate({ id: activeMatch.id, text })}
+                onSend={(text) => reactionMut.mutateAsync({ id: activeMatch.id, text })}
               />
             </div>
           ) : null}
@@ -768,7 +1052,11 @@ export default function GomokuGame() {
               <button
                 key={m.id}
                 type="button"
-                onClick={() => setSelectedId(m.id)}
+                onClick={() => {
+                  setErrorText(null);
+                  setPendingCell(null);
+                  setSelectedId(m.id);
+                }}
                 className="no-select flex w-full items-center justify-between gap-2 py-2 text-left text-xs hover:text-accent"
               >
                 <span className="truncate text-text">
@@ -786,13 +1074,7 @@ export default function GomokuGame() {
                         : 'text-text-muted'
                   }`}
                 >
-                  {m.status === 'abandoned'
-                    ? 'Сдано'
-                    : m.isDraw
-                      ? 'Ничья'
-                      : m.winnerSymbol === m.mySymbol
-                        ? 'Победа'
-                        : 'Поражение'}
+                  {m.isDraw ? 'Ничья' : m.winnerSymbol === m.mySymbol ? 'Победа' : 'Поражение'}
                 </span>
               </button>
             ))}
@@ -803,14 +1085,20 @@ export default function GomokuGame() {
       <ConfirmDialog
         open={abandonOpen}
         onOpenChange={setAbandonOpen}
-        title="Сдаться в этой партии?"
-        description="Текущая партия «5 в ряд» будет завершена."
-        confirmLabel="Сдаться"
+        title={activeMatch?.moveCount === 0 ? 'Отменить эту партию?' : 'Сдаться в этой партии?'}
+        description={
+          activeMatch?.moveCount === 0
+            ? 'Ходов ещё не было — партия будет отменена без учёта в счёте.'
+            : 'Победа в этой партии «5 в ряд» будет засчитана сопернику.'
+        }
+        confirmLabel={activeMatch?.moveCount === 0 ? 'Отменить партию' : 'Сдаться'}
         danger
         pending={abandonMut.isPending}
+        error={errorText}
         onConfirm={() => {
           if (!activeMatch) return;
-          abandonMut.mutate(activeMatch.id, { onSettled: () => setAbandonOpen(false) });
+          setErrorText(null);
+          abandonMut.mutate(activeMatch.id);
         }}
       />
 
@@ -818,6 +1106,8 @@ export default function GomokuGame() {
         <GameSummaryModal
           open={summaryOpen}
           onClose={() => setSummaryOpen(false)}
+          gameSlug="gomoku"
+          isPvp={activeMatch.mode === 'pvp'}
           outcome={
             activeMatch.isDraw
               ? 'draw'
@@ -852,10 +1142,17 @@ export default function GomokuGame() {
             activeMatch.winnerSymbol === activeMatch.mySymbol
           }
           claimPending={claimWagerMut.isPending}
-          onClaimWager={() => claimWagerMut.mutate(activeMatch.id)}
+          onClaimWager={() => {
+            setErrorText(null);
+            claimWagerMut.mutate(activeMatch.id);
+          }}
+          error={errorText}
           primaryActionLabel={activeMatch.rematchMatchId ? 'К реваншу' : 'Реванш'}
           primaryActionPending={rematchMut.isPending}
-          onPrimaryAction={() => rematchMut.mutate(activeMatch.id)}
+          onPrimaryAction={() => {
+            setErrorText(null);
+            rematchMut.mutate(activeMatch.id);
+          }}
         />
       ) : null}
     </div>

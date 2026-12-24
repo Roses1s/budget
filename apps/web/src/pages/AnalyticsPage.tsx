@@ -1,4 +1,4 @@
-import { formatMoney, type AnalyticsScope } from '@budget/shared';
+import { formatMoney, pluralizeRu, type AnalyticsScope } from '@budget/shared';
 import {
   ArcElement,
   BarController,
@@ -570,14 +570,25 @@ export function AnalyticsPage() {
                     <span>Игры за месяц</span>
                   </div>
                   <p className="mt-1 text-xs text-text-muted">
-                    {data.wrapped.games.totalFinished === 0
-                      ? 'Завершённых партий в этом месяце пока нет'
-                      : data.wrapped.games.winsByUser
-                          .map((u) => `${u.userName}: ${u.wins}`)
-                          .join(' · ') +
-                        (data.wrapped.games.botWins > 0
-                          ? ` · Бот: ${data.wrapped.games.botWins}`
-                          : '')}
+                    {(() => {
+                      const g = data.wrapped.games;
+                      if (g.totalFinished === 0) {
+                        return 'Завершённых партий вдвоём в этом месяце пока нет';
+                      }
+                      const competitive =
+                        g.winsByUser.reduce((sum, u) => sum + u.wins, 0) + g.draws;
+                      if (competitive === 0 && g.syncFinished > 0) {
+                        return `${g.syncFinished} ${pluralizeRu(g.syncFinished, 'блиц', 'блица', 'блицев')} на совпадение`;
+                      }
+                      const parts = g.winsByUser.map((u) => `${u.userName}: ${u.wins}`);
+                      if (g.draws > 0) parts.push(`ничьих: ${g.draws}`);
+                      if (g.syncFinished > 0) {
+                        parts.push(
+                          `${g.syncFinished} ${pluralizeRu(g.syncFinished, 'блиц', 'блица', 'блицев')}`,
+                        );
+                      }
+                      return parts.join(' · ');
+                    })()}
                   </p>
                 </div>
                 <Link

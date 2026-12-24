@@ -14,11 +14,16 @@ export const isoDateSchema = z
     return dt.getUTCFullYear() === y && dt.getUTCMonth() === m - 1 && dt.getUTCDate() === d;
   }, 'Некорректная календарная дата');
 
+export const transactionTimeSchema = z
+  .string()
+  .regex(/^(?:[01]\d|2[0-3]):[0-5]\d$/, 'Время должно быть в формате HH:mm');
+
 export const createTransactionSchema = z
   .object({
     type: transactionTypeSchema,
     amount: positiveKopecksSchema,
     date: isoDateSchema,
+    time: transactionTimeSchema.nullable().optional(),
     accountId: z.string().min(1, 'Выберите счёт'),
     toAccountId: z.string().min(1).nullable().optional(),
     categoryId: z.string().min(1).nullable().optional(),
@@ -71,6 +76,7 @@ export const updateTransactionSchema = z.object({
   type: transactionTypeSchema.optional(),
   amount: positiveKopecksSchema.optional(),
   date: isoDateSchema.optional(),
+  time: transactionTimeSchema.nullable().optional(),
   accountId: z.string().min(1).optional(),
   toAccountId: z.string().min(1).nullable().optional(),
   categoryId: z.string().min(1).nullable().optional(),
@@ -99,6 +105,7 @@ export interface TransactionDto {
   type: TransactionType;
   amount: number; // integer kopecks (> 0)
   date: string; // YYYY-MM-DD
+  time: string | null; // Local HH:mm without a timezone, null when no transaction time is known
   accountId: string;
   accountName: string;
   accountIsPersonal: boolean;
