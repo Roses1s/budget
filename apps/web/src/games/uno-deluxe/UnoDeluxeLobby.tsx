@@ -129,6 +129,11 @@ export function UnoDeluxeLobby({
               <div className="mt-0.5 text-sm font-bold tabular-nums">
                 {stats.pvpWins} : {stats.pvpLosses}
               </div>
+              {stats.currentWinStreak > 0 ? (
+                <div className="mt-0.5 text-[10px] font-medium text-amber-200/90">
+                  Серия побед: {stats.currentWinStreak}
+                </div>
+              ) : null}
             </div>
             <div className="rounded-2xl bg-black/30 px-3 py-2 backdrop-blur-sm">
               <div className="text-[10px] uppercase tracking-wide text-white/65">Против бота</div>
@@ -172,8 +177,18 @@ export function UnoDeluxeLobby({
       {activeMatches.length > 0 ? (
         <section className="space-y-2 rounded-2xl border border-accent/35 bg-accent-soft/30 p-3.5">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="text-xs font-semibold text-text">
-              Активные партии ({activeMatches.length})
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="text-xs font-semibold text-text">
+                Активные партии ({activeMatches.length})
+              </div>
+              {listData && listData.pendingTurnsCount > 0 ? (
+                <span
+                  role="status"
+                  className="rounded-full bg-accent-soft px-2 py-0.5 text-[10px] font-semibold text-accent"
+                >
+                  Ждут вашего действия: {listData.pendingTurnsCount}
+                </span>
+              ) : null}
             </div>
             <CleanupBotMatchesButton
               gameSlug="uno-deluxe"
@@ -199,7 +214,9 @@ export function UnoDeluxeLobby({
                     </span>
                   </div>
                   <div className="mt-0.5 text-[11px] text-text-muted">
-                    {m.isMyTurn ? (
+                    {m.canCatchOpponentUno ? (
+                      <span className="font-semibold text-expense">Можно поймать «УНО!»</span>
+                    ) : m.isMyTurn ? (
                       <span className="font-semibold text-accent">Ваш ход</span>
                     ) : (
                       'Ожидание соперника'

@@ -72,6 +72,27 @@ describe('UnoDeluxeLobby', () => {
     expect(description).not.toMatch(/fullscreen|60\s*fps|полноэкранный/i);
   });
 
+  it('shows PvP streak and lobby actions that await the player', () => {
+    const listData = createListData();
+    listData.stats.currentWinStreak = 3;
+    listData.pendingTurnsCount = 1;
+    listData.activeMatches = [
+      {
+        ...createMatch('active-match', 'pvp'),
+        status: 'playing',
+        isMyTurn: false,
+        canCatchOpponentUno: true,
+        finishedAt: null,
+      },
+    ];
+
+    renderLobby(listData);
+
+    expect(screen.getByText('Серия побед: 3')).toBeTruthy();
+    expect(screen.getByRole('status').textContent).toBe('Ждут вашего действия: 1');
+    expect(screen.getByText('Можно поймать «УНО!»')).toBeTruthy();
+  });
+
   it('exposes the selected game mode, rules, and history filter as pressed buttons', () => {
     renderLobby();
 
