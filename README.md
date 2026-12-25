@@ -65,7 +65,7 @@ pnpm run user:create      # CLI создания пользователя (жё�
 
 ### Обновление (CI/CD)
 
-Каждый `push` в рабочую ветку `arena/**` (или `main`) запускает `.github/workflows/deploy.yml`:
+Push в рабочую ветку `arena/**` (или `main`) запускает `.github/workflows/deploy.yml`, если среди изменений есть хотя бы один файл не в Markdown; push, меняющий только Markdown-файлы, workflow пропускает:
 
 1. `pnpm format:check && pnpm audit --prod && pnpm build && pnpm lint && pnpm typecheck && pnpm test` (включая `[csp-check] OK`).
 2. `pnpm test:e2e` — прогон Playwright E2E; подтверждённый CI-набор — `33/33` сценария на трёх профилях: WebKit iPhone 11, Chromium Android A55 и Desktop.
