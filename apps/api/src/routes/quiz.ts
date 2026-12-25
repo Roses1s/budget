@@ -15,7 +15,7 @@ import {
   type QuizMode,
   type QuizStatus,
 } from '@budget/shared';
-import { and, desc, eq } from 'drizzle-orm';
+import { desc, eq } from 'drizzle-orm';
 import { type FastifyInstance } from 'fastify';
 import {
   gameMatches,
@@ -31,9 +31,9 @@ import {
   createReactionPushCooldown,
   executeClaimGameWager,
   executeGameReaction,
+  executeGameRematch,
   GAME_META,
   gameIdParamSchema,
-  getGameRole,
   loadParticipantGameMatch,
   loadPublicUsersMap,
   loadUserGameMatches,
@@ -483,95 +483,71 @@ export function registerQuizRoutes(app: FastifyInstance, deps: GameRouteDeps): v
       const userId = request.currentUser.id;
       const usersMap = loadPublicUsersMap(db);
       const authorName = usersMap.get(userId)?.name ?? 'Партнёр';
-      const ts = now();
 
-      const result = db.transaction((tx) => {
-        const { row } = loadParticipantGameMatch(tx, SLUG, id, userId);
-        if (row.status === 'playing') {
-          throw new HttpError(409, 'Сначала завершите текущую викторину');
-        }
-        const prevState = parseState(row);
-        if (prevState.rematchMatchId) {
-          const existing = tx
-            .select()
-            .from(gameMatches)
-            .where(and(eq(gameMatches.id, prevState.rematchMatchId), eq(gameMatches.gameId, SLUG)))
-            .get();
-          if (existing && existing.status !== 'abandoned' && getGameRole(existing, userId)) {
-            return {
-              matchRow: existing,
-              matchState: parseState(existing),
-              created: false as const,
-            };
-          }
-        }
+      const result = executeGameRematch({
+        db,
+        hub,
+        push,
+        slug: SLUG,
+        matchId: id,
+        userId,
+        actorName: request.currentUser.name,
+        timestamp: now(),
+        allowAbandoned: true,
+        // Quiz rounds are asynchronous, so multiple active PvP rounds are intentional.
+        enforceSingleActivePvp: false,
+        parseState,
+        pushBody: (match) =>
+          `${authorName} зовёт на реванш в викторине: ${truncatePushText(parseState(match).title, 55)}`,
+        createRematchRow: (tx, { prevRow, prevState, timestamp }) => {
+          const input = rematchQuizMatchSchema.parse(request.body);
+          const partnerId = prevRow.player1Id === userId ? prevRow.player2Id : prevRow.player1Id;
+          const resolvedPartnerId = partnerId ?? requireGamePartnerId(tx, userId);
+          const quizMode: QuizMode = input.mode ?? (prevState.mode === 'sync' ? 'sync' : 'classic');
 
-        const input = rematchQuizMatchSchema.parse(request.body);
-        const partnerId = row.player1Id === userId ? row.player2Id : row.player1Id;
-        const resolvedPartnerId = partnerId ?? requireGamePartnerId(tx, userId);
-        const quizMode: QuizMode = input.mode ?? (prevState.mode === 'sync' ? 'sync' : 'classic');
+          const nextState: QuizInternalState = {
+            mode: quizMode,
+            title:
+              input.title?.trim() ||
+              (quizMode === 'sync'
+                ? `Реванш: Блиц от ${authorName}`
+                : `Реванш: Вопросы от ${authorName}`),
+            questions: input.questions.map((q) => ({
+              prompt: q.prompt,
+              options: q.options,
+              correctIndex: q.correctIndex,
+            })),
+            answers: null,
+            correctCount: null,
+            percent: null,
+            wager: null,
+            wagerCouponId: null,
+            rematchMatchId: null,
+            lastReaction: null,
+          };
 
-        // Wager is uniformly reset to null on rematch across all games
-        const nextState: QuizInternalState = {
-          mode: quizMode,
-          title:
-            input.title?.trim() ||
-            (quizMode === 'sync'
-              ? `Реванш: Блиц от ${authorName}`
-              : `Реванш: Вопросы от ${authorName}`),
-          questions: input.questions.map((q) => ({
-            prompt: q.prompt,
-            options: q.options,
-            correctIndex: q.correctIndex,
-          })),
-          answers: null,
-          correctCount: null,
-          percent: null,
-          wager: null,
-          wagerCouponId: null,
-          rematchMatchId: null,
-          lastReaction: null,
-        };
-
-        const newId = generateId('gm');
-        const createdRow: GameMatchRow = {
-          id: newId,
-          gameId: SLUG,
-          mode: 'pvp',
-          status: 'playing',
-          player1Id: userId,
-          player2Id: resolvedPartnerId,
-          turnPlayer: 'p2',
-          winnerRole: null,
-          stateJson: JSON.stringify(nextState),
-          createdAt: ts,
-          updatedAt: ts,
-          finishedAt: null,
-        };
-        tx.insert(gameMatches).values(createdRow).run();
-
-        prevState.rematchMatchId = newId;
-        tx.update(gameMatches)
-          .set({ stateJson: JSON.stringify(prevState) })
-          .where(eq(gameMatches.id, row.id))
-          .run();
-
-        return { matchRow: createdRow, matchState: nextState, created: true as const };
+          const createdRow: GameMatchRow = {
+            id: generateId('gm'),
+            gameId: SLUG,
+            mode: 'pvp',
+            status: 'playing',
+            player1Id: userId,
+            player2Id: resolvedPartnerId,
+            turnPlayer: 'p2',
+            winnerRole: null,
+            stateJson: JSON.stringify(nextState),
+            createdAt: timestamp,
+            updatedAt: timestamp,
+            finishedAt: null,
+          };
+          tx.insert(gameMatches).values(createdRow).run();
+          return createdRow;
+        },
       });
 
-      if (result.created) {
-        broadcastGameSync(hub, { actorId: userId, mode: 'pvp' });
-        notifyGamePartner(push, {
-          actorId: userId,
-          slug: SLUG,
-          matchId: result.matchRow.id,
-          body: `${authorName} зовёт на реванш в викторине: ${truncatePushText(result.matchState.title, 55)}`,
-        });
-      }
-
       return reply
-        .code(result.created ? 201 : 200)
-        .send({ match: toQuizDto(result.matchRow, userId, usersMap, result.matchState) });
+        .code(result.createdNew ? 201 : 200)
+        .send({ match: toQuizDto(result.match, userId, usersMap) });
     },
   );
 

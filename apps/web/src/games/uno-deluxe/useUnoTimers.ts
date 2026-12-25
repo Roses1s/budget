@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef } from 'react';
 
-export type UnoTimerKey =
+type UnoTimerKey =
   | 'shake'
   | 'deckShuffle'
   | 'botStart'
@@ -12,7 +12,7 @@ export type UnoTimerKey =
   | 'summary'
   | 'dragSpring';
 
-export type UnoRafKey = 'shake' | 'drawnHighlight' | 'deckShuffle';
+type UnoRafKey = 'shake' | 'drawnHighlight' | 'deckShuffle';
 
 /**
  * Централизованный реестр `setTimeout` и `requestAnimationFrame` для стола УНО.

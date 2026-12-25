@@ -15,13 +15,13 @@ import { currentMoscowHour, currentMoscowMonth } from '../../lib/date.js';
 
 const GAME_SLUG_SET: ReadonlySet<string> = new Set(GAME_SLUGS);
 
-export interface MatchSortKey {
+interface MatchSortKey {
   id: string;
   finishedAt: number | null;
   updatedAt: number;
 }
 
-export function compareMatchesByFinishedAsc(a: MatchSortKey, b: MatchSortKey): number {
+function compareMatchesByFinishedAsc(a: MatchSortKey, b: MatchSortKey): number {
   const diff = (a.finishedAt ?? a.updatedAt) - (b.finishedAt ?? b.updatedAt);
   return diff !== 0 ? diff : a.id.localeCompare(b.id);
 }
@@ -30,7 +30,7 @@ export function compareMatchesByFinishedDesc(a: MatchSortKey, b: MatchSortKey): 
   return compareMatchesByFinishedAsc(b, a);
 }
 
-export interface ScoreCounters {
+interface ScoreCounters {
   myWins: number;
   partnerWins: number;
   draws: number;
@@ -59,7 +59,7 @@ export function applyOutcomeToCounters(
   else if (outcome === 'draw') counters.draws += 1;
 }
 
-export function resolveCompetitiveLeader(
+function resolveCompetitiveLeader(
   counters: Pick<ScoreCounters, 'myWins' | 'partnerWins' | 'draws'>,
 ): 'me' | 'partner' | 'tie' | null {
   if (counters.myWins + counters.partnerWins + counters.draws === 0) return null;
@@ -147,7 +147,7 @@ export function extractEffectiveLastNudgeAt(
   return raw;
 }
 
-export interface MatchTurnEvaluation {
+interface MatchTurnEvaluation {
   needsMyAction: boolean;
   waitingForPartner: boolean;
   myActionLabel: string;
@@ -329,12 +329,12 @@ function formatMatchSummary(
   return null;
 }
 
-export type FinishedPvpMatchRow = Pick<
+type FinishedPvpMatchRow = Pick<
   GameMatchRow,
   'id' | 'gameId' | 'player1Id' | 'winnerRole' | 'stateJson' | 'finishedAt' | 'updatedAt'
 >;
 
-export interface BuildGamesHistoryOptions {
+interface BuildGamesHistoryOptions {
   rows: FinishedPvpMatchRow[];
   userId: string;
   myName: string;

@@ -1,7 +1,7 @@
 import { useCallback } from 'react';
 import { useRealtimeStore, type RealtimeStatus } from '../../store/realtime';
 
-export interface GamePollingOptions<TData> {
+interface GamePollingOptions<TData> {
   /** Whether the query currently holds at least one unfinished match worth keeping fresh. */
   hasActive: (data: TData) => boolean;
   /** Whether the local player is waiting on a partner's turn or action in PvP. */

@@ -11,13 +11,13 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { apiFetch } from '../../lib/api';
 import { useGamePolling } from '../shared/useGamePolling';
 
-export const QUIZ_LIST_KEY = ['games', 'quiz', 'matches'] as const;
-export const QUIZ_CUSTOM_QUESTIONS_KEY = ['games', 'quiz', 'custom-questions'] as const;
+const QUIZ_LIST_KEY = ['games', 'quiz', 'matches'] as const;
+const QUIZ_CUSTOM_QUESTIONS_KEY = ['games', 'quiz', 'custom-questions'] as const;
 
 const hasActiveQuizList = (data: QuizListResponse) => data.activeMatches.length > 0;
 const isWaitingQuizList = (data: QuizListResponse) => data.activeMatches.some((m) => !m.canSubmit);
 
-export function applyQuizMatchToCache(
+function applyQuizMatchToCache(
   prev: QuizListResponse | undefined,
   match: QuizMatchDto,
 ): QuizListResponse | undefined {
@@ -149,7 +149,12 @@ export function useAbandonQuizMatchMutation(
       } else {
         qc.setQueryData(['games', 'quiz', 'match', res.match.id], res);
       }
-      void qc.invalidateQueries({ queryKey: ['games'] });
+      void qc.invalidateQueries({ queryKey: QUIZ_LIST_KEY });
+      void qc.invalidateQueries({ queryKey: ['games', 'attention'] });
+      void qc.invalidateQueries({ queryKey: ['games', 'overview'] });
+      if (res.match.status === 'finished') {
+        void qc.invalidateQueries({ queryKey: ['games', 'history'] });
+      }
       callbacks?.onSuccess?.(res);
     },
     onError: (err) => {

@@ -7,7 +7,6 @@ import {
   QUIZ_MAX_QUESTIONS,
   QUIZ_MIN_QUESTIONS,
   QUIZ_QUESTION_BANK,
-  QUIZ_QUICK_PHRASES,
   QUIZ_TEMPLATE_COUNT,
   resolveQuizOptions,
   resolveQuizTemplateOptions,
@@ -16,38 +15,18 @@ import {
   type QuizMatchDto,
   type QuizMode,
 } from '@budget/shared';
-import {
-  BookmarkCheck,
-  BookmarkPlus,
-  Check,
-  CheckCircle2,
-  Flag,
-  Gift,
-  HeartHandshake,
-  Plus,
-  RefreshCw,
-  RotateCcw,
-  Shuffle,
-  Sparkles,
-  Trash2,
-  Trophy,
-  Volume2,
-  VolumeX,
-  X,
-  XCircle,
-  Zap,
-} from 'lucide-react';
+import { Plus, Trophy, Volume2, VolumeX, Zap } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { AdaptiveOverlay } from '../../components/AdaptiveOverlay';
 import { ConfirmDialog } from '../../components/ConfirmDialog';
 import { useMeQuery } from '../../hooks/useAuth';
 import { triggerHaptic } from '../../lib/haptics';
-import { GameReactionBar } from '../shared/GameReactionBar';
 import { GameSummaryModal } from '../shared/GameSummaryModal';
-import { GameWagerPicker } from '../shared/GameWagerPicker';
-import { PartnerOnlineBadge } from '../shared/PartnerOnlineBadge';
+import { QuizBuilderOverlay } from './QuizBuilderOverlay';
 import { playGameSound, readGameSoundEnabled, saveGameSoundEnabled } from '../shared/sound';
+import { QuizActiveView } from './QuizActiveView';
+import { QuizRecentMatches } from './QuizRecentMatches';
+import type { BuilderCategoryTab, DraftQuestion } from './types';
 import {
   useAbandonQuizMatchMutation,
   useClaimQuizWagerMutation,
@@ -61,15 +40,6 @@ import {
   useRematchQuizMatchMutation,
   useSubmitQuizAnswersMutation,
 } from './hooks';
-
-interface DraftQuestion {
-  key: string;
-  prompt: string;
-  options: string[];
-  correctIndex: number;
-}
-
-type BuilderCategoryTab = QuizCategory | 'all' | 'custom';
 
 const EMPTY_USED_PROMPTS: ReadonlySet<string> = new Set();
 
@@ -154,6 +124,21 @@ export default function QuizGame() {
     () => new Set(listQuery.data?.usedPrompts ?? []),
     [listQuery.data?.usedPrompts],
   );
+  const draftPromptSet = useMemo(
+    () => new Set(draftQuestions.map((q) => normalizeQuizPrompt(q.prompt))),
+    [draftQuestions],
+  );
+  const freshQuestionStats = useMemo(() => {
+    if (builderCategory === 'custom') return { freshCount: 0, poolLength: 0 };
+    const pool =
+      builderCategory === 'all'
+        ? QUIZ_QUESTION_BANK
+        : QUIZ_QUESTION_BANK.filter((q) => q.category === builderCategory);
+    return {
+      freshCount: pool.filter((q) => !usedPromptsSet.has(normalizeQuizPrompt(q.prompt))).length,
+      poolLength: pool.length,
+    };
+  }, [builderCategory, usedPromptsSet]);
   const customQuestions = useMemo(() => customQuery.data?.items ?? [], [customQuery.data?.items]);
   const savedCustomPromptSet = useMemo(
     () => new Set(customQuestions.map((q) => normalizeQuizPrompt(q.prompt))),
@@ -195,6 +180,27 @@ export default function QuizGame() {
     if (selectedId) return directMatchQuery.data ?? null;
     return activeMatches.find((m) => m.canSubmit) ?? activeMatches[0] ?? null;
   }, [activeMatches, directMatchQuery.data, matchedInList, selectedId]);
+
+  const endedActiveMatchId =
+    activeMatch?.status === 'finished' || activeMatch?.status === 'abandoned'
+      ? activeMatch.id
+      : null;
+
+  useEffect(() => {
+    const endedMatchIds = new Set(recentMatches.map((match) => match.id));
+    if (endedActiveMatchId) endedMatchIds.add(endedActiveMatchId);
+    if (endedMatchIds.size === 0) return;
+
+    setAnswersMap((prev) => {
+      const idsToClear = [...endedMatchIds].filter((id) =>
+        Object.prototype.hasOwnProperty.call(prev, id),
+      );
+      if (idsToClear.length === 0) return prev;
+      const next = { ...prev };
+      for (const id of idsToClear) delete next[id];
+      return next;
+    });
+  }, [endedActiveMatchId, recentMatches]);
 
   const createMut = useCreateQuizMatchMutation({
     onSuccess: (res) => {
@@ -443,7 +449,7 @@ export default function QuizGame() {
   };
 
   const replaceDraftWithRandom = (idx: number) => {
-    const exclude = new Set(draftQuestions.map((q) => normalizeQuizPrompt(q.prompt)));
+    const exclude = draftPromptSet;
     const cat: QuizCategory | 'all' = builderCategory === 'custom' ? 'all' : builderCategory;
     const [picked] = pickRandomDraftQuestions(1, cat, myName, partnerName, usedPromptsSet, exclude);
     if (!picked) return;
@@ -452,7 +458,7 @@ export default function QuizGame() {
 
   const addDraftQuestion = () => {
     if (draftQuestions.length >= QUIZ_MAX_QUESTIONS) return;
-    const exclude = new Set(draftQuestions.map((q) => normalizeQuizPrompt(q.prompt)));
+    const exclude = draftPromptSet;
     const cat: QuizCategory | 'all' = builderCategory === 'custom' ? 'all' : builderCategory;
     const [picked] = pickRandomDraftQuestions(1, cat, myName, partnerName, usedPromptsSet, exclude);
     if (!picked) return;
@@ -461,7 +467,7 @@ export default function QuizGame() {
 
   const addCustomToDraft = (item: QuizCustomQuestionDto) => {
     const norm = normalizeQuizPrompt(item.prompt);
-    if (draftQuestions.some((q) => normalizeQuizPrompt(q.prompt) === norm)) {
+    if (draftPromptSet.has(norm)) {
       setBuilderNotice('Этот вопрос уже в текущем раунде');
       return;
     }
@@ -663,769 +669,146 @@ export default function QuizGame() {
         </div>
       ) : null}
 
-      {/* Active / Selected Quiz View */}
-      {(listQuery.isPending && !listQuery.data) || isSelectedLoading ? (
-        <div className="h-72 animate-pulse rounded-2xl border border-border bg-surface" />
-      ) : listQuery.isError && !listQuery.data ? (
-        <div className="space-y-3 rounded-2xl border border-expense/35 bg-surface p-5 text-center">
-          <p className="text-sm font-medium text-expense">Не удалось загрузить раунды викторины.</p>
-          <button
-            type="button"
-            onClick={() => void listQuery.refetch()}
-            className="no-select inline-flex h-9 items-center rounded-xl border border-border bg-bg px-3.5 text-xs font-semibold text-text hover:bg-surface-subtle"
-          >
-            Повторить
-          </button>
-        </div>
-      ) : isSelectedMissing ? (
-        <div className="space-y-3 rounded-2xl border border-border bg-surface p-5 text-center">
-          <p className="text-sm font-medium text-expense">Раунд не найден или недоступен.</p>
-          <div className="flex items-center justify-center gap-2">
-            <button
-              type="button"
-              onClick={() => void directMatchQuery.refetch()}
-              className="no-select inline-flex h-9 items-center rounded-xl border border-border bg-bg px-3.5 text-xs font-semibold text-text hover:bg-surface-subtle"
-            >
-              Повторить
-            </button>
-            <button
-              type="button"
-              onClick={() => setSelectedId(null)}
-              className="no-select inline-flex h-9 items-center rounded-xl bg-accent px-3.5 text-xs font-semibold text-accent-fg"
-            >
-              К списку раундов
-            </button>
-          </div>
-        </div>
-      ) : activeMatch ? (
-        <section className="space-y-3 rounded-2xl border border-border bg-surface p-4">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div>
-              <div className="flex items-center gap-2">
-                <h2 className="text-base font-semibold text-text">{activeMatch.title}</h2>
-                {activeMatch.mode === 'sync' ? (
-                  <span className="rounded-full bg-accent-soft px-2 py-0.5 text-[10px] font-semibold text-accent">
-                    Блиц-совпадение
-                  </span>
-                ) : null}
-                {activeMatch.status === 'abandoned' ? (
-                  <span className="rounded-full bg-surface-subtle px-2 py-0.5 text-[10px] font-medium text-text-muted">
-                    Отменён
-                  </span>
-                ) : null}
-              </div>
-              <p className="text-xs text-text-muted">
-                {activeMatch.mode === 'sync'
-                  ? `Начал(а): ${activeMatch.authorName} · Отвечает: ${activeMatch.guesserName} · ${activeMatch.totalCount} вопр.`
-                  : `Автор: ${activeMatch.authorName} · Угадывает: ${activeMatch.guesserName} · ${activeMatch.totalCount} вопр.`}
-              </p>
-            </div>
-            {activeMatch.status === 'playing' ? (
-              <div className="flex flex-wrap items-center gap-1.5">
-                <PartnerOnlineBadge
-                  partnerName={
-                    activeMatch.role === 'author' ? activeMatch.guesserName : activeMatch.authorName
-                  }
-                  matchKey={`quiz:${activeMatch.id}`}
-                />
-                <button
-                  type="button"
-                  disabled={listQuery.isFetching || directMatchQuery.isFetching}
-                  onClick={() => {
-                    triggerHaptic(6);
-                    void listQuery.refetch();
-                    if (selectedId && !matchedInList) void directMatchQuery.refetch();
-                  }}
-                  aria-label="Обновить раунд"
-                  title="Обновить раунд"
-                  className="no-select inline-flex h-7 w-7 items-center justify-center rounded-lg border border-border text-text-muted hover:bg-surface-subtle hover:text-text disabled:opacity-50"
-                >
-                  <RefreshCw
-                    className={`h-3.5 w-3.5 ${
-                      listQuery.isFetching || directMatchQuery.isFetching ? 'animate-spin' : ''
-                    }`}
-                  />
-                </button>
-                <button
-                  type="button"
-                  disabled={abandonMut.isPending}
-                  onClick={() => setAbandonOpen(true)}
-                  className="no-select inline-flex items-center gap-1 rounded-lg border border-border px-2.5 py-1 text-[11px] font-medium text-text-muted hover:bg-surface-subtle hover:text-text"
-                >
-                  <Flag className="h-3 w-3" />
-                  <span>Отменить</span>
-                </button>
-              </div>
-            ) : (
-              <div className="flex items-center gap-1.5">
-                {activeMatch.status === 'finished' ? (
-                  <button
-                    type="button"
-                    onClick={() => setSummaryOpen(true)}
-                    className="no-select inline-flex items-center gap-1 rounded-lg border border-border px-2.5 py-1.5 text-xs font-medium text-text-secondary hover:bg-surface-subtle"
-                  >
-                    <Trophy className="h-3.5 w-3.5 text-warning" />
-                    <span>Итог</span>
-                  </button>
-                ) : null}
-                <button
-                  type="button"
-                  onClick={() => handleOpenRematch(activeMatch)}
-                  className="no-select inline-flex items-center gap-1 rounded-lg bg-accent px-3 py-1.5 text-xs font-semibold text-accent-fg hover:opacity-90"
-                >
-                  <RotateCcw className="h-3.5 w-3.5" />
-                  <span>{activeMatch.rematchMatchId ? 'К реваншу' : 'Реванш'}</span>
-                </button>
-              </div>
-            )}
-          </div>
-
-          {activeMatch.wager ? (
-            <div className="flex items-center justify-between gap-2 rounded-xl border border-accent/35 bg-accent-soft/50 px-3 py-2 text-xs">
-              <span className="inline-flex min-w-0 items-center gap-1.5 text-text">
-                <Gift className="h-3.5 w-3.5 shrink-0 text-accent" />
-                <span className="truncate">
-                  <strong className="font-semibold text-accent">На кону:</strong>{' '}
-                  {activeMatch.wager}
-                </span>
-              </span>
-              {activeMatch.status === 'finished' && activeMatch.winnerId === myId ? (
-                <button
-                  type="button"
-                  onClick={() => setSummaryOpen(true)}
-                  className="shrink-0 font-semibold text-accent hover:underline"
-                >
-                  {activeMatch.wagerCouponId ? 'Купон получен' : 'Забрать →'}
-                </button>
-              ) : null}
-            </div>
-          ) : null}
-
-          {/* Finished score summary */}
-          {activeMatch.status === 'finished' && activeMatch.percent !== null ? (
-            <div className="rounded-xl border border-accent/30 bg-accent-soft/50 p-3.5">
-              <div className="flex flex-wrap items-baseline justify-between gap-2">
-                <div className="text-xl font-bold text-text tabular-nums">
-                  {activeMatch.correctCount} из {activeMatch.totalCount} ({activeMatch.percent}%)
-                </div>
-                <span className="rounded-full bg-surface px-2.5 py-0.5 text-xs font-semibold text-accent">
-                  {activeMatch.mode === 'sync'
-                    ? activeMatch.percent >= 60
-                      ? 'На одной волне!'
-                      : 'Разные взгляды!'
-                    : activeMatch.percent >= 60
-                      ? 'Отличное попадание!'
-                      : 'Есть о чём поболтать'}
-                </span>
-              </div>
-              {activeMatch.verdict ? (
-                <p className="mt-1 text-xs text-text-secondary">{activeMatch.verdict}</p>
-              ) : null}
-            </div>
-          ) : null}
-
-          {errorText ? (
-            <div className="rounded-xl bg-expense-soft px-3 py-2 text-xs font-medium text-expense">
-              {errorText}
-            </div>
-          ) : null}
-
-          {/* Questions list */}
-          <div className="space-y-3">
-            {activeMatch.questions.map((q, qIdx) => {
-              const selectedOpt = activeMatch.canSubmit
-                ? currentAnswers[qIdx]
-                : q.partnerAnswerIndex;
-              return (
-                <div key={qIdx} className="rounded-xl border border-border bg-bg/60 p-3.5">
-                  <div className="mb-2.5 text-sm font-medium text-text">
-                    <span className="mr-1.5 text-xs font-bold text-text-muted tabular-nums">
-                      {qIdx + 1}.
-                    </span>
-                    {q.prompt}
-                  </div>
-                  <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
-                    {q.options.map((opt, optIdx) => {
-                      const isCorrectOption = q.correctIndex === optIdx;
-                      const isPartnerPick = selectedOpt === optIdx;
-                      const isFinished = activeMatch.status === 'finished';
-                      const isSync = activeMatch.mode === 'sync';
-
-                      let cls = 'border-border bg-surface text-text-secondary hover:text-text';
-                      if (activeMatch.canSubmit) {
-                        if (isPartnerPick) {
-                          cls = 'border-accent bg-accent-soft text-accent font-semibold';
-                        }
-                      } else if (isFinished) {
-                        if (isSync) {
-                          if (isCorrectOption && isPartnerPick) {
-                            cls = 'border-income bg-income-soft text-income font-semibold';
-                          } else if (isCorrectOption || isPartnerPick) {
-                            cls = 'border-accent/50 bg-accent-soft/60 text-text font-medium';
-                          }
-                        } else if (isCorrectOption) {
-                          cls = 'border-income bg-income-soft text-income font-semibold';
-                        } else if (isPartnerPick) {
-                          cls = 'border-expense bg-expense-soft text-expense';
-                        }
-                      } else if (
-                        isCorrectOption &&
-                        activeMatch.role === 'author' &&
-                        activeMatch.status === 'playing'
-                      ) {
-                        // Author waiting for partner
-                        cls = 'border-accent/50 bg-accent-soft/60 text-accent font-medium';
-                      }
-
-                      return (
-                        <button
-                          key={optIdx}
-                          type="button"
-                          disabled={!activeMatch.canSubmit}
-                          onClick={() => setQuestionAnswer(qIdx, optIdx)}
-                          className={`no-select flex items-center justify-between gap-2 rounded-xl border px-3 py-2 text-left text-xs transition-colors disabled:cursor-default ${cls}`}
-                        >
-                          <span className="min-w-0">{opt}</span>
-                          {isFinished && isSync ? (
-                            isCorrectOption && isPartnerPick ? (
-                              <span className="shrink-0 rounded-full bg-income/15 px-1.5 py-0.5 text-[10px] font-semibold text-income">
-                                Оба!
-                              </span>
-                            ) : isCorrectOption ? (
-                              <span className="shrink-0 rounded-full bg-surface px-1.5 py-0.5 text-[10px] font-medium text-accent">
-                                {activeMatch.authorName}
-                              </span>
-                            ) : isPartnerPick ? (
-                              <span className="shrink-0 rounded-full bg-surface px-1.5 py-0.5 text-[10px] font-medium text-text-secondary">
-                                {activeMatch.guesserName}
-                              </span>
-                            ) : null
-                          ) : isFinished && isCorrectOption ? (
-                            <CheckCircle2 className="h-4 w-4 shrink-0 text-income" />
-                          ) : isFinished && isPartnerPick && !isCorrectOption ? (
-                            <XCircle className="h-4 w-4 shrink-0 text-expense" />
-                          ) : !isFinished && isPartnerPick ? (
-                            <Check className="h-3.5 w-3.5 shrink-0" />
-                          ) : null}
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-
-          {activeMatch.canSubmit ? (
-            <button
-              type="button"
-              disabled={submitMut.isPending || answeredCount < activeMatch.totalCount}
-              onClick={handleSubmitAnswers}
-              className="no-select h-11 w-full rounded-xl bg-accent text-sm font-semibold text-accent-fg hover:opacity-95 disabled:opacity-50"
-            >
-              {submitMut.isPending
-                ? activeMatch.mode === 'sync'
-                  ? 'Отправляем...'
-                  : 'Проверяем...'
-                : `${activeMatch.mode === 'sync' ? 'Отправить ответы' : 'Проверить ответы'} (${answeredCount}/${activeMatch.totalCount})`}
-            </button>
-          ) : activeMatch.status === 'playing' && activeMatch.role === 'author' ? (
-            <p className="text-center text-xs text-text-muted">
-              Ждём, пока {activeMatch.guesserName ?? 'партнёр'} пройдёт викторину — результаты
-              появятся сразу!
-            </p>
-          ) : null}
-
-          {activeMatch.status !== 'abandoned' ? (
-            <div className="border-t border-border pt-3">
-              <GameReactionBar
-                phrases={QUIZ_QUICK_PHRASES}
-                lastReaction={activeMatch.lastReaction}
-                pending={reactionMut.isPending}
-                onSend={(text) => reactionMut.mutateAsync({ id: activeMatch.id, text })}
-              />
-            </div>
-          ) : null}
-        </section>
-      ) : (
-        <div className="rounded-2xl border border-dashed border-border bg-surface/60 p-8 text-center">
-          <HeartHandshake className="mx-auto h-7 w-7 text-accent" />
-          <div className="mt-2 text-sm font-semibold text-text">Создайте первый раунд</div>
-          <p className="mt-1 text-xs text-text-muted">
-            Выберите 3–7 вопросов из готового банка (или напишите свои), отметьте правильные ответы
-            о себе и отправьте партнёру!
-          </p>
-          <div className="mt-3 flex flex-wrap justify-center gap-2">
-            <button
-              type="button"
-              onClick={() => openBuilder('classic')}
-              className="no-select inline-flex h-10 items-center gap-1.5 rounded-xl bg-accent px-4 text-xs font-semibold text-accent-fg"
-            >
-              <Plus className="h-4 w-4" />
-              <span>Вопросы о себе</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => openBuilder('sync')}
-              className="no-select inline-flex h-10 items-center gap-1.5 rounded-xl border border-accent/40 bg-accent-soft px-4 text-xs font-semibold text-accent"
-            >
-              <Sparkles className="h-3.5 w-3.5" />
-              <span>Блиц-совпадение</span>
-            </button>
-          </div>
-        </div>
-      )}
-
-      {/* Recent history */}
-      {recentMatches.length > 0 ? (
-        <section className="rounded-2xl border border-border bg-surface p-4">
-          <h2 className="mb-2 text-xs font-semibold uppercase tracking-wide text-text-muted">
-            Прошлые раунды
-          </h2>
-          <div className="divide-y divide-border">
-            {recentMatches.slice(0, 6).map((m) => (
-              <button
-                key={m.id}
-                type="button"
-                onClick={() => {
-                  setErrorText(null);
-                  setSelectedId(m.id);
-                }}
-                className="no-select flex w-full items-center justify-between gap-2 py-2 text-left text-xs hover:text-accent"
-              >
-                <span className="truncate font-medium text-text">
-                  {m.title}{' '}
-                  <span className="font-normal text-text-muted">
-                    ({m.authorName} → {m.guesserName})
-                  </span>
-                </span>
-                <span className="shrink-0 font-semibold text-accent tabular-nums">
-                  {m.percent !== null ? `${m.correctCount}/${m.totalCount} (${m.percent}%)` : '—'}
-                </span>
-              </button>
-            ))}
-          </div>
-        </section>
-      ) : null}
-
-      {/* Quiz Builder Overlay */}
-      <AdaptiveOverlay
-        open={builderOpen}
-        onOpenChange={(next) => {
-          setBuilderOpen(next);
-          if (!next) setRematchSourceId(null);
+      <QuizActiveView
+        match={activeMatch}
+        myId={myId}
+        loading={(listQuery.isPending && !listQuery.data) || isSelectedLoading}
+        listError={listQuery.isError && !listQuery.data}
+        selectedMissing={isSelectedMissing}
+        listFetching={listQuery.isFetching}
+        directFetching={directMatchQuery.isFetching}
+        errorText={errorText}
+        answers={currentAnswers}
+        answeredCount={answeredCount}
+        submitPending={submitMut.isPending}
+        abandonPending={abandonMut.isPending}
+        reactionPending={reactionMut.isPending}
+        onRetryList={() => {
+          void listQuery.refetch();
         }}
-        title={
-          rematchSourceId
-            ? builderMode === 'sync'
-              ? 'Реванш: Блиц-совпадение'
-              : 'Реванш: Викторина о себе'
-            : builderMode === 'sync'
-              ? 'Блиц «Насколько мы совпадаем»'
-              : 'Собрать викторину о себе'
-        }
-        description={
-          builderMode === 'sync'
-            ? 'Отметьте свои ответы вслепую — партнёр ответит на те же вопросы, и вы увидите % совпадений'
-            : 'Отметьте галочкой свой правильный ответ в каждом вопросе'
-        }
-      >
-        <form onSubmit={handleCreateQuiz} className="space-y-4">
-          {builderError ? (
-            <div className="rounded-xl bg-expense-soft px-3.5 py-2.5 text-xs font-medium text-expense">
-              {builderError}
-            </div>
-          ) : null}
-          {builderNotice ? (
-            <div className="rounded-xl bg-income-soft px-3.5 py-2 text-xs font-medium text-income">
-              {builderNotice}
-            </div>
-          ) : null}
+        onRetrySelected={() => {
+          void directMatchQuery.refetch();
+        }}
+        onReturnToLobby={() => setSelectedId(null)}
+        onRefresh={() => {
+          triggerHaptic(6);
+          void listQuery.refetch();
+          if (selectedId && !matchedInList) void directMatchQuery.refetch();
+        }}
+        onOpenAbandon={() => setAbandonOpen(true)}
+        onOpenSummary={() => setSummaryOpen(true)}
+        onOpenRematch={handleOpenRematch}
+        onSelectAnswer={setQuestionAnswer}
+        onSubmitAnswers={handleSubmitAnswers}
+        onSendReaction={(matchId, text) => reactionMut.mutateAsync({ id: matchId, text })}
+        onOpenBuilder={(mode) => openBuilder(mode)}
+      />
 
-          {/* Mode toggle */}
-          <div
-            role="group"
-            aria-label="Режим викторины"
-            className="grid grid-cols-2 gap-1.5 rounded-xl border border-border bg-bg p-1"
-          >
-            <button
-              type="button"
-              aria-pressed={builderMode === 'classic'}
-              onClick={() => setBuilderMode('classic')}
-              className={`no-select rounded-lg px-2.5 py-1.5 text-xs font-medium transition-colors ${
-                builderMode === 'classic'
-                  ? 'bg-accent text-accent-fg'
-                  : 'text-text-secondary hover:text-text'
-              }`}
-            >
-              Вопросы о себе
-            </button>
-            <button
-              type="button"
-              aria-pressed={builderMode === 'sync'}
-              onClick={() => setBuilderMode('sync')}
-              className={`no-select rounded-lg px-2.5 py-1.5 text-xs font-medium transition-colors ${
-                builderMode === 'sync'
-                  ? 'bg-accent text-accent-fg'
-                  : 'text-text-secondary hover:text-text'
-              }`}
-            >
-              Блиц на совпадение
-            </button>
-          </div>
+      <QuizRecentMatches
+        matches={recentMatches}
+        myId={myId}
+        onSelect={(matchId) => {
+          setErrorText(null);
+          setSelectedId(matchId);
+        }}
+      />
 
-          {/* Category filter chips + «Наши вопросы» bank tab */}
-          <div className="space-y-1.5">
-            <div role="group" aria-label="Категория вопросов" className="flex flex-wrap gap-1.5">
-              {(['all', 'everyday', 'romance', 'fun', 'who', 'custom'] as const).map((cat) => (
-                <button
-                  key={cat}
-                  type="button"
-                  aria-pressed={builderCategory === cat}
-                  onClick={() => handleCategoryChange(cat)}
-                  className={`no-select rounded-full border px-2.5 py-1 text-[11px] font-medium transition-colors ${
-                    builderCategory === cat
-                      ? 'border-accent bg-accent-soft text-accent'
-                      : 'border-border bg-surface text-text-secondary hover:text-text'
-                  }`}
-                >
-                  {cat === 'all'
-                    ? `Все темы (${QUIZ_TEMPLATE_COUNT})`
-                    : cat === 'custom'
-                      ? `Наши вопросы (${customQuestions.length})`
-                      : QUIZ_CATEGORY_LABELS[cat]}
-                </button>
-              ))}
-            </div>
-            {builderCategory !== 'custom'
-              ? (() => {
-                  const pool =
-                    builderCategory === 'all'
-                      ? QUIZ_QUESTION_BANK
-                      : QUIZ_QUESTION_BANK.filter((q) => q.category === builderCategory);
-                  const freshCount = pool.filter(
-                    (q) => !usedPromptsSet.has(normalizeQuizPrompt(q.prompt)),
-                  ).length;
-                  return (
-                    <p className="text-[11px] text-text-muted tabular-nums">
-                      {freshCount > 0
-                        ? `Без повторов: ${freshCount} из ${pool.length} ещё не играли`
-                        : `Все ${pool.length} вопросов темы уже играли — идёт новый круг`}
-                    </p>
-                  );
-                })()
-              : null}
-          </div>
-
-          {builderCategory === 'custom' ? (
-            <div className="space-y-2 rounded-xl border border-border bg-bg/70 p-3">
-              {customQuery.isLoading ? (
-                <div className="h-20 animate-pulse rounded-lg bg-surface-subtle" />
-              ) : customQuery.isError ? (
-                <div className="flex items-center justify-between gap-2 text-xs text-expense">
-                  <span>Не удалось загрузить банк вопросов.</span>
-                  <button
-                    type="button"
-                    onClick={() => void customQuery.refetch()}
-                    className="no-select rounded-lg border border-expense/35 bg-surface px-2 py-1 font-semibold hover:bg-surface-subtle"
-                  >
-                    Повторить
-                  </button>
-                </div>
-              ) : customQuestions.length === 0 ? (
-                <p className="text-xs text-text-muted">
-                  Пока пусто. Нажмите значок закладки на любом вопросе ниже, чтобы сохранить его в
-                  общий банк пары.
-                </p>
-              ) : (
-                <div className="max-h-52 space-y-1.5 overflow-y-auto pr-0.5">
-                  {customQuestions.map((item) => {
-                    const inDraft = draftQuestions.some(
-                      (q) => normalizeQuizPrompt(q.prompt) === normalizeQuizPrompt(item.prompt),
-                    );
-                    return (
-                      <div
-                        key={item.id}
-                        className="flex items-start justify-between gap-2 rounded-lg border border-border bg-surface px-2.5 py-2"
-                      >
-                        <div className="min-w-0 flex-1">
-                          <div className="text-xs font-medium text-text">{item.prompt}</div>
-                          <div className="mt-0.5 truncate text-[10px] text-text-muted">
-                            {resolveQuizOptions(item.options, myName, partnerName).join(' · ')}
-                          </div>
-                        </div>
-                        <div className="flex shrink-0 items-center gap-1">
-                          <button
-                            type="button"
-                            disabled={inDraft || draftQuestions.length >= QUIZ_MAX_QUESTIONS}
-                            onClick={() => addCustomToDraft(item)}
-                            className="no-select rounded-lg border border-accent/40 bg-accent-soft px-2 py-1 text-[11px] font-semibold text-accent hover:opacity-90 disabled:opacity-45"
-                          >
-                            {inDraft ? 'В раунде' : '+ В раунд'}
-                          </button>
-                          {item.authorId === myId ? (
-                            <button
-                              type="button"
-                              disabled={deleteCustomMut.isPending}
-                              onClick={() => {
-                                setBuilderError(null);
-                                setDeletingCustomId(item.id);
-                              }}
-                              aria-label="Удалить из банка"
-                              className="no-select flex h-7 w-7 items-center justify-center rounded-lg border border-border text-text-muted hover:text-expense disabled:opacity-45"
-                            >
-                              <Trash2 className="h-3.5 w-3.5" />
-                            </button>
-                          ) : null}
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              )}
-            </div>
-          ) : null}
-
-          <div className="flex flex-wrap items-center gap-2">
-            <input
-              type="text"
-              value={quizTitle}
-              aria-label="Название раунда"
-              onChange={(e) => setQuizTitle(e.target.value)}
-              maxLength={60}
-              placeholder="Название раунда (необязательно)"
-              className="h-10 min-w-0 flex-1 rounded-xl border border-border bg-bg px-3 text-base text-text outline-none focus:border-accent lg:text-sm"
-            />
-            <button
-              type="button"
-              onClick={() => {
-                const cat: QuizCategory | 'all' =
-                  builderCategory === 'custom' ? 'all' : builderCategory;
-                if (isDraftDirty) {
-                  setPendingCategory(cat);
-                  return;
-                }
-                applyCategoryChange(cat);
-              }}
-              className="no-select inline-flex h-10 shrink-0 items-center gap-1.5 rounded-xl border border-border bg-surface px-3 text-xs font-medium text-accent hover:bg-surface-subtle"
-            >
-              <Shuffle className="h-3.5 w-3.5" />
-              <span>5 новых</span>
-            </button>
-          </div>
-
-          <div className="space-y-3">
-            {draftQuestions.map((q, qIdx) => (
-              <div key={q.key} className="rounded-xl border border-border bg-bg/60 p-3">
-                <div className="mb-2 flex items-center gap-1.5">
-                  <span className="text-xs font-bold text-text-muted tabular-nums">
-                    {qIdx + 1}.
-                  </span>
-                  <input
-                    type="text"
-                    value={q.prompt}
-                    aria-label={`Вопрос ${qIdx + 1}`}
-                    placeholder="Введите вопрос"
-                    onChange={(e) => {
-                      setIsDraftDirty(true);
-                      setDraftQuestions((prev) =>
-                        prev.map((item, i) =>
-                          i === qIdx ? { ...item, prompt: e.target.value } : item,
-                        ),
-                      );
-                    }}
-                    maxLength={140}
-                    className="h-10 min-w-0 flex-1 rounded-lg border border-border bg-surface px-2.5 text-base font-medium text-text outline-none focus:border-accent lg:h-9 lg:text-xs"
-                  />
-                  {(() => {
-                    const isSaved = savedCustomPromptSet.has(normalizeQuizPrompt(q.prompt));
-                    return (
-                      <button
-                        type="button"
-                        disabled={isSaved || saveCustomMut.isPending}
-                        onClick={() => handleSaveDraftToBank(q)}
-                        aria-label={
-                          isSaved ? 'Уже сохранён в «Наши вопросы»' : 'Сохранить в «Наши вопросы»'
-                        }
-                        title={isSaved ? 'Уже в «Наших вопросах»' : 'Сохранить в «Наши вопросы»'}
-                        className={`no-select flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-border bg-surface transition-colors ${
-                          isSaved
-                            ? 'text-income'
-                            : 'text-text-muted hover:text-accent disabled:opacity-50'
-                        }`}
-                      >
-                        {isSaved ? (
-                          <BookmarkCheck className="h-3.5 w-3.5" />
-                        ) : (
-                          <BookmarkPlus className="h-3.5 w-3.5" />
-                        )}
-                      </button>
-                    );
-                  })()}
-                  <button
-                    type="button"
-                    onClick={() => replaceDraftWithRandom(qIdx)}
-                    aria-label="Заменить вопрос"
-                    title="Другой вопрос"
-                    className="no-select flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-border bg-surface text-text-muted hover:text-accent"
-                  >
-                    <RefreshCw className="h-3.5 w-3.5" />
-                  </button>
-                  {draftQuestions.length > QUIZ_MIN_QUESTIONS ? (
-                    <button
-                      type="button"
-                      onClick={() => setDraftQuestions((prev) => prev.filter((_, i) => i !== qIdx))}
-                      aria-label="Удалить вопрос"
-                      className="no-select flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-border bg-surface text-text-muted hover:text-expense"
-                    >
-                      <Trash2 className="h-3.5 w-3.5" />
-                    </button>
-                  ) : null}
-                </div>
-
-                <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
-                  {q.options.map((opt, optIdx) => {
-                    const isSelected = q.correctIndex === optIdx;
-                    return (
-                      <div key={optIdx} className="flex items-center gap-1.5">
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setDraftQuestions((prev) =>
-                              prev.map((item, i) =>
-                                i === qIdx ? { ...item, correctIndex: optIdx } : item,
-                              ),
-                            )
-                          }
-                          aria-label={
-                            builderMode === 'sync'
-                              ? `Мой ответ в вопросе ${qIdx + 1}, вариант ${optIdx + 1}`
-                              : `Правильный вариант ${optIdx + 1} в вопросе ${qIdx + 1}`
-                          }
-                          aria-pressed={isSelected}
-                          className={`no-select flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border transition-colors ${
-                            isSelected
-                              ? 'border-income bg-income text-white'
-                              : 'border-border bg-surface text-text-muted hover:border-accent'
-                          }`}
-                        >
-                          <Check className="h-3.5 w-3.5" />
-                        </button>
-                        <input
-                          type="text"
-                          value={opt}
-                          aria-label={`Вариант ${optIdx + 1} ответа на вопрос ${qIdx + 1}`}
-                          placeholder={`Вариант ${optIdx + 1}`}
-                          onChange={(e) => {
-                            setIsDraftDirty(true);
-                            setDraftQuestions((prev) =>
-                              prev.map((item, i) => {
-                                if (i !== qIdx) return item;
-                                const nextOpts = [...item.options];
-                                nextOpts[optIdx] = e.target.value;
-                                return { ...item, options: nextOpts };
-                              }),
-                            );
-                          }}
-                          maxLength={70}
-                          className="h-10 min-w-0 flex-1 rounded-lg border border-border bg-surface px-2 text-base text-text outline-none focus:border-accent lg:h-8 lg:text-xs"
-                        />
-                        {q.options.length > 2 ? (
-                          <button
-                            type="button"
-                            aria-label={`Удалить вариант ${optIdx + 1}`}
-                            onClick={() => {
-                              setIsDraftDirty(true);
-                              setDraftQuestions((prev) =>
-                                prev.map((item, i) => {
-                                  if (i !== qIdx) return item;
-                                  const nextOpts = item.options.filter((_, oi) => oi !== optIdx);
-                                  let nextCorrect = item.correctIndex;
-                                  if (optIdx === item.correctIndex) nextCorrect = 0;
-                                  else if (optIdx < item.correctIndex) nextCorrect -= 1;
-                                  return {
-                                    ...item,
-                                    options: nextOpts,
-                                    correctIndex: Math.max(
-                                      0,
-                                      Math.min(nextCorrect, nextOpts.length - 1),
-                                    ),
-                                  };
-                                }),
-                              );
-                            }}
-                            className="no-select flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-text-muted hover:text-expense"
-                          >
-                            <X className="h-3.5 w-3.5" />
-                          </button>
-                        ) : null}
-                      </div>
-                    );
-                  })}
-                </div>
-                {q.options.length < 4 ? (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setIsDraftDirty(true);
-                      setDraftQuestions((prev) =>
-                        prev.map((item, i) =>
-                          i === qIdx ? { ...item, options: [...item.options, ''] } : item,
-                        ),
-                      );
-                    }}
-                    className="no-select mt-1.5 inline-flex items-center gap-1 text-[11px] font-medium text-accent hover:underline"
-                  >
-                    <Plus className="h-3 w-3" />
-                    <span>Добавить вариант</span>
-                  </button>
-                ) : null}
-              </div>
-            ))}
-          </div>
-
-          {draftQuestions.length < QUIZ_MAX_QUESTIONS ? (
-            <button
-              type="button"
-              onClick={addDraftQuestion}
-              className="no-select flex h-9 w-full items-center justify-center gap-1.5 rounded-xl border border-dashed border-border text-xs font-medium text-text-secondary hover:border-accent hover:text-accent"
-            >
-              <Plus className="h-3.5 w-3.5" />
-              <span>
-                Добавить ещё вопрос ({draftQuestions.length}/{QUIZ_MAX_QUESTIONS})
-              </span>
-            </button>
-          ) : null}
-
-          {builderMode === 'classic' && !rematchSourceId ? (
-            <GameWagerPicker value={quizWager} onChange={setQuizWager} />
-          ) : rematchSourceId ? (
-            <p className="rounded-xl border border-border bg-bg px-3 py-2 text-[11px] text-text-muted">
-              В реванше желание на кону сбрасывается автоматически.
-            </p>
-          ) : null}
-
-          {builderError ? (
-            <div className="rounded-xl bg-expense-soft px-3.5 py-2.5 text-xs font-medium text-expense">
-              {builderError}
-            </div>
-          ) : null}
-
-          <button
-            type="submit"
-            disabled={createMut.isPending || rematchMut.isPending}
-            className="no-select h-11 w-full rounded-xl bg-accent text-sm font-semibold text-accent-fg hover:opacity-95 disabled:opacity-50"
-          >
-            {createMut.isPending || rematchMut.isPending
-              ? 'Отправка партнёру...'
-              : rematchSourceId
-                ? 'Отправить реванш партнёру'
-                : builderMode === 'sync'
-                  ? 'Отправить блиц партнёру'
-                  : 'Отправить викторину партнёру'}
-          </button>
-        </form>
-      </AdaptiveOverlay>
+      <QuizBuilderOverlay
+        state={{
+          builderOpen,
+          builderMode,
+          builderCategory,
+          rematchSourceId,
+          quizTitle,
+          quizWager,
+          draftQuestions,
+          builderError,
+          builderNotice,
+          customQuestions,
+          customLoading: customQuery.isLoading,
+          customError: customQuery.isError,
+          freshQuestionStats,
+          draftPromptSet,
+          savedCustomPromptSet,
+          myId,
+          myName,
+          partnerName,
+          createPending: createMut.isPending,
+          rematchPending: rematchMut.isPending,
+          saveCustomPending: saveCustomMut.isPending,
+          deleteCustomPending: deleteCustomMut.isPending,
+        }}
+        actions={{
+          onOpenChange: (next) => {
+            setBuilderOpen(next);
+            if (!next) setRematchSourceId(null);
+          },
+          onSubmit: handleCreateQuiz,
+          onModeChange: setBuilderMode,
+          onCategoryChange: handleCategoryChange,
+          onRetryCustom: () => {
+            void customQuery.refetch();
+          },
+          onAddCustomToDraft: addCustomToDraft,
+          onRequestDeleteCustom: (questionId) => {
+            setBuilderError(null);
+            setDeletingCustomId(questionId);
+          },
+          onTitleChange: setQuizTitle,
+          onShuffle: () => {
+            const category: QuizCategory | 'all' =
+              builderCategory === 'custom' ? 'all' : builderCategory;
+            if (isDraftDirty) {
+              setPendingCategory(category);
+              return;
+            }
+            applyCategoryChange(category);
+          },
+          setIsDraftDirty,
+          setDraftQuestions,
+          onSaveDraftToBank: handleSaveDraftToBank,
+          onReplaceDraftQuestion: replaceDraftWithRandom,
+          onRemoveDraftQuestion: (questionIndex) => {
+            setDraftQuestions((previous) => previous.filter((_, index) => index !== questionIndex));
+          },
+          onSelectCorrectOption: (questionIndex, optionIndex) => {
+            setDraftQuestions((previous) =>
+              previous.map((item, index) =>
+                index === questionIndex ? { ...item, correctIndex: optionIndex } : item,
+              ),
+            );
+          },
+          onRemoveOption: (questionIndex, optionIndex) => {
+            setIsDraftDirty(true);
+            setDraftQuestions((previous) =>
+              previous.map((item, index) => {
+                if (index !== questionIndex) return item;
+                const options = item.options.filter(
+                  (_, currentIndex) => currentIndex !== optionIndex,
+                );
+                let correctIndex = item.correctIndex;
+                if (optionIndex === item.correctIndex) correctIndex = 0;
+                else if (optionIndex < item.correctIndex) correctIndex -= 1;
+                return {
+                  ...item,
+                  options,
+                  correctIndex: Math.max(0, Math.min(correctIndex, options.length - 1)),
+                };
+              }),
+            );
+          },
+          onAddOption: (questionIndex) => {
+            setIsDraftDirty(true);
+            setDraftQuestions((previous) =>
+              previous.map((item, index) =>
+                index === questionIndex ? { ...item, options: [...item.options, ''] } : item,
+              ),
+            );
+          },
+          onAddQuestion: addDraftQuestion,
+          onWagerChange: setQuizWager,
+        }}
+      />
 
       <ConfirmDialog
         open={abandonOpen}

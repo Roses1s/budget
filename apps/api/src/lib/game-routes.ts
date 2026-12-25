@@ -25,7 +25,7 @@ export type GamePlayerRole = 'p1' | 'p2';
 export type GameDbLike = Pick<AppDb, 'select' | 'insert' | 'update' | 'delete'>;
 export type PublicUsersMap = Map<string, PublicUser>;
 
-export interface GameRateLimiters {
+interface GameRateLimiters {
   mutations: LoginRateLimiter;
   create: LoginRateLimiter;
   reactions: LoginRateLimiter;
@@ -89,7 +89,7 @@ export function resolveGameRateLimitHooks(deps: Pick<GameRouteDeps, 'rateLimiter
   return { limitMutation, limitCreate, limitReaction };
 }
 
-export interface GameMeta {
+interface GameMeta {
   id: GameSlug;
   title: string;
   routePrefix: string;
@@ -165,19 +165,15 @@ export function resolveWinnerUserId(row: GameMatchRow): string | null {
   return null;
 }
 
-export function gameMatchUrl(slug: GameSlug, matchId: string): string {
+function gameMatchUrl(slug: GameSlug, matchId: string): string {
   return `${GAME_META[slug].urlBase}?match=${matchId}`;
 }
 
-export function gameMatchTag(slug: GameSlug, matchId: string, suffix?: string): string {
+function gameMatchTag(slug: GameSlug, matchId: string, suffix?: string): string {
   return suffix ? `game:${slug}:${suffix}:${matchId}` : `game:${slug}:${matchId}`;
 }
 
-export function loadGameMatch(
-  conn: Pick<AppDb, 'select'>,
-  slug: GameSlug,
-  matchId: string,
-): GameMatchRow {
+function loadGameMatch(conn: Pick<AppDb, 'select'>, slug: GameSlug, matchId: string): GameMatchRow {
   const row = conn
     .select()
     .from(gameMatches)
@@ -398,8 +394,9 @@ export function executeGameReaction<TState>(params: {
   return updated;
 }
 
-export interface WagerableGameState {
+interface WagerableGameState {
   wager?: string | null;
+  /** Read-only compatibility for legacy Battleship `state_json` rows. */
   wagerClaimed?: boolean;
   wagerCouponId?: string | null;
 }
@@ -414,20 +411,8 @@ export function executeClaimGameWager<TState extends WagerableGameState>(params:
   actorName: string;
   timestamp: number;
   parseState: (row: GameMatchRow) => TState;
-  setClaimedFlag?: boolean;
 }): { updatedRow: GameMatchRow; couponId: string } {
-  const {
-    db,
-    hub,
-    push,
-    slug,
-    matchId,
-    userId,
-    actorName,
-    timestamp,
-    parseState,
-    setClaimedFlag = false,
-  } = params;
+  const { db, hub, push, slug, matchId, userId, actorName, timestamp, parseState } = params;
   const meta = GAME_META[slug];
   const couponId = generateId('cpn');
 
@@ -475,9 +460,6 @@ export function executeClaimGameWager<TState extends WagerableGameState>(params:
       .run();
 
     state.wagerCouponId = couponId;
-    if (setClaimedFlag) {
-      state.wagerClaimed = true;
-    }
 
     const nextJson = JSON.stringify(state);
     // Preserve row.updatedAt so claiming a wager does not reorder old matches.
@@ -506,7 +488,7 @@ export function executeClaimGameWager<TState extends WagerableGameState>(params:
   return { updatedRow, couponId };
 }
 
-export interface RematchableGameState {
+interface RematchableGameState {
   rematchMatchId?: string | null;
   wager?: string | null;
 }
@@ -515,7 +497,8 @@ export interface RematchableGameState {
  * Idempotent rematch helper shared across all rematch-capable games.
  * Enforces `wager: null` at runtime (confirmed policy: wagers are never automatically carried over
  * into a rematch) and prevents creating a second active PvP match when `enforceSingleActivePvp`
- * is enabled (default `true`).
+ * is enabled (default `true`). A linked playing/finished rematch is reused; an abandoned linked
+ * rematch is replaced on retry.
  */
 export function executeGameRematch<TState extends RematchableGameState>(params: {
   db: AppDb;
@@ -534,7 +517,7 @@ export function executeGameRematch<TState extends RematchableGameState>(params: 
     ctx: { prevRow: GameMatchRow; prevState: TState; role: GamePlayerRole; timestamp: number },
   ) => GameMatchRow;
   pushTitle?: string;
-  pushBody?: string;
+  pushBody?: string | ((match: GameMatchRow) => string);
 }): { match: GameMatchRow; createdNew: boolean } {
   const {
     db,
@@ -569,7 +552,7 @@ export function executeGameRematch<TState extends RematchableGameState>(params: 
         .from(gameMatches)
         .where(and(eq(gameMatches.id, prevState.rematchMatchId), eq(gameMatches.gameId, slug)))
         .get();
-      if (existing && getGameRole(existing, userId)) {
+      if (existing && existing.status !== 'abandoned' && getGameRole(existing, userId)) {
         return { match: existing, createdNew: false, mode: row.mode };
       }
     }
@@ -580,7 +563,7 @@ export function executeGameRematch<TState extends RematchableGameState>(params: 
 
     const created = createRematchRow(tx, { prevRow: row, prevState, role, timestamp });
     const createdState = parseState(created);
-    if (createdState.wager !== null && createdState.wager !== undefined) {
+    if (createdState.wager !== null) {
       throw new Error(`Rematch for ${slug} must reset wager to null`);
     }
 
@@ -602,7 +585,10 @@ export function executeGameRematch<TState extends RematchableGameState>(params: 
         slug,
         matchId: result.match.id,
         title: pushTitle ?? `${meta.title} · реванш`,
-        body: pushBody ?? `${actorName} предлагает реванш!`,
+        body:
+          typeof pushBody === 'function'
+            ? pushBody(result.match)
+            : (pushBody ?? `${actorName} предлагает реванш!`),
       });
     }
   }

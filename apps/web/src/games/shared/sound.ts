@@ -61,7 +61,7 @@ export function getSharedAudioContext(): AudioContext | null {
   return audioCtx;
 }
 
-export interface PlayToneOptions {
+interface PlayToneOptions {
   freq: number;
   endFreq?: number;
   startTime?: number;
@@ -119,7 +119,7 @@ export function playTone(ctx: AudioContext, options: PlayToneOptions): void {
   }
 }
 
-export type GameSoundKind = 'move' | 'reveal' | 'win' | 'lose' | 'draw' | 'reaction' | 'error';
+type GameSoundKind = 'move' | 'reveal' | 'win' | 'lose' | 'draw' | 'reaction' | 'error';
 
 export function playGameSound(kind: GameSoundKind, enabled: boolean): void {
   if (!enabled) return;

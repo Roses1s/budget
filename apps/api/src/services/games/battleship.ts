@@ -45,14 +45,14 @@ export const BATTLESHIP_SLUG = 'battleship' as const;
 const MAX_STORED_SHOT_LOG = 24;
 const RECENT_SHOTS_LIMIT = 6;
 
-export interface PlayerBoardInternal {
+interface PlayerBoardInternal {
   ready: boolean;
   ships: ShipPlacement[];
   /** Shots received ON this player's board (fired by the opponent) */
   shotsReceived: ShotRecord[];
 }
 
-export interface InternalShotLogEntry {
+interface InternalShotLogEntry {
   seq: number;
   shooter: GamePlayerRole;
   x: number;
@@ -60,20 +60,20 @@ export interface InternalShotLogEntry {
   result: ShotResult;
 }
 
-export interface InternalBattleshipReaction {
+interface InternalBattleshipReaction {
   shooter: GamePlayerRole;
   text: string;
   ts: number;
 }
 
-export interface InternalStreaks {
+interface InternalStreaks {
   p1Current: number;
   p1Best: number;
   p2Current: number;
   p2Best: number;
 }
 
-export interface BattleshipInternalState {
+interface BattleshipInternalState {
   p1: PlayerBoardInternal;
   p2: PlayerBoardInternal;
   rules?: BattleshipRuleSet;
@@ -89,26 +89,27 @@ export interface BattleshipInternalState {
   lastReaction?: InternalBattleshipReaction | null;
   rematchMatchId?: string | null;
   wager?: string | null;
+  /** Legacy persisted flag; retain only when reading old `state_json` rows. */
   wagerClaimed?: boolean;
   wagerCouponId?: string | null;
   streaks?: InternalStreaks;
   firstBattleshipSunkBy?: GamePlayerRole | null;
 }
 
-export type BattleshipBotMode = 'bot_easy' | 'bot_medium' | 'bot_hard';
+type BattleshipBotMode = 'bot_easy' | 'bot_medium' | 'bot_hard';
 
 export function parseBattleshipState(rowOrRaw: GameMatchRow | string): BattleshipInternalState {
   const raw = typeof rowOrRaw === 'string' ? rowOrRaw : rowOrRaw.stateJson;
   const parsed = parseGameStateJson<BattleshipInternalState>(raw, BATTLESHIP_SLUG);
   return {
     ...parsed,
+    // Keep legacy `wagerClaimed` if present; do not inject `false` into new state JSON.
     rules: parsed.rules ?? 'classic',
     shotsLeftInTurn: parsed.shotsLeftInTurn ?? 1,
     shotLog: parsed.shotLog ?? [],
     lastReaction: parsed.lastReaction ?? null,
     rematchMatchId: parsed.rematchMatchId ?? null,
     wager: parsed.wager ?? null,
-    wagerClaimed: parsed.wagerClaimed ?? false,
     wagerCouponId: parsed.wagerCouponId ?? null,
     streaks: parsed.streaks,
     firstBattleshipSunkBy: parsed.firstBattleshipSunkBy ?? null,
@@ -214,7 +215,7 @@ function opponentLabel(
   };
 }
 
-export function toBattleshipSummaryDto(
+function toBattleshipSummaryDto(
   row: GameMatchRow,
   userId: string,
   state: BattleshipInternalState,
@@ -494,7 +495,6 @@ export function insertNewBattleshipMatch(
     lastReaction: null,
     rematchMatchId: null,
     wager: cleanWager,
-    wagerClaimed: false,
     wagerCouponId: null,
     streaks: { p1Current: 0, p1Best: 0, p2Current: 0, p2Best: 0 },
     firstBattleshipSunkBy: null,

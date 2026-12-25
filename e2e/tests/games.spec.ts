@@ -90,6 +90,11 @@ test.describe('Mini-Games', () => {
   test('Gomoku bot move, deep-link reload, and compact-height layout', async ({ page }) => {
     await loginWithApi(page, VANYA);
     await page.goto('/games/gomoku');
+    await expect(page.getByText('Сложность бота', { exact: true })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Средний', exact: true })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    );
     await page.getByRole('button', { name: 'Против бота', exact: true }).click();
     await expect(page.getByText('Ваш ход').first()).toBeVisible();
     await expect(page).toHaveURL(/\/games\/gomoku\?match=/);
@@ -152,6 +157,196 @@ test.describe('Mini-Games', () => {
     await assertNoHorizontalOverflow(page);
   });
 
+  test('Quiz rematch builder starts a fresh wager-free round', async ({ browser, page }) => {
+    const tanyaContext = await browser.newContext();
+    const tanyaPage = await tanyaContext.newPage();
+
+    try {
+      await loginWithApi(page, VANYA);
+      await loginWithApi(tanyaPage, TANYA);
+
+      const questions = [
+        { prompt: 'Любимый напиток?', options: ['Кофе', 'Чай'], correctIndex: 0 },
+        { prompt: 'Любимое время года?', options: ['Лето', 'Зима'], correctIndex: 1 },
+        { prompt: 'Любимый жанр?', options: ['Комедия', 'Фантастика'], correctIndex: 0 },
+      ];
+      const createResponse = await page.request.post(apiUrl(page, '/api/games/quiz/matches'), {
+        data: { mode: 'classic', wager: 'Ужин', questions },
+      });
+      expect(createResponse.status()).toBe(201);
+      const sourceMatchId = (await createResponse.json()).match.id as string;
+
+      const finishResponse = await tanyaPage.request.post(
+        apiUrl(tanyaPage, `/api/games/quiz/matches/${sourceMatchId}/submit`),
+        { data: { answers: [0, 1, 0] } },
+      );
+      expect(finishResponse.status()).toBe(200);
+
+      await page.goto(`/games/quiz?match=${encodeURIComponent(sourceMatchId)}`);
+      const rematchButton = page.getByRole('button', { name: 'Реванш', exact: true });
+      await expect(rematchButton).toBeVisible();
+      await rematchButton.click();
+      await expect(
+        page.getByText('В реванше желание на кону сбрасывается автоматически.'),
+      ).toBeVisible();
+
+      const rematchResponse = page.waitForResponse(
+        (response) =>
+          response.request().method() === 'POST' &&
+          new URL(response.url()).pathname.endsWith(`/matches/${sourceMatchId}/rematch`),
+      );
+      await page.getByRole('button', { name: 'Отправить реванш партнёру' }).click();
+      const response = await rematchResponse;
+      expect(response.status()).toBe(201);
+      const rematch = (await response.json()).match;
+      expect(rematch.status).toBe('playing');
+      expect(rematch.wager).toBeNull();
+      await expect(page).toHaveURL(new RegExp(`[?&]match=${rematch.id}$`));
+      await expect(page.getByRole('heading', { name: rematch.title })).toBeVisible();
+
+      let repeatedRematchPosts = 0;
+      const countRepeatedRematchPost = (request: import('@playwright/test').Request) => {
+        if (
+          request.method() === 'POST' &&
+          new URL(request.url()).pathname.endsWith(`/matches/${sourceMatchId}/rematch`)
+        ) {
+          repeatedRematchPosts += 1;
+        }
+      };
+      page.on('request', countRepeatedRematchPost);
+      await page.goto(`/games/quiz?match=${encodeURIComponent(sourceMatchId)}`);
+      const openLinkedRematch = page.getByRole('button', { name: 'К реваншу', exact: true });
+      await expect(openLinkedRematch).toBeVisible();
+      await openLinkedRematch.click();
+      await expect(page).toHaveURL(new RegExp(`[?&]match=${rematch.id}$`));
+      await expect(page.getByRole('heading', { name: rematch.title })).toBeVisible();
+      page.off('request', countRepeatedRematchPost);
+      expect(repeatedRematchPosts).toBe(0);
+    } finally {
+      await tanyaContext.close();
+    }
+  });
+
+  test('long wagers wrap in active banners and recent history on narrow screens', async ({
+    browser,
+    page,
+  }) => {
+    const tanyaContext = await browser.newContext();
+    const tanyaPage = await tanyaContext.newPage();
+    const longWager =
+      'Устроить совместный пикник на берегу озера с любимыми десертами и горячим чаем';
+
+    try {
+      await loginWithApi(page, VANYA);
+      await loginWithApi(tanyaPage, TANYA);
+      await page.setViewportSize({ width: 360, height: 640 });
+
+      const gomokuCreate = await page.request.post(apiUrl(page, '/api/games/gomoku/matches'), {
+        data: { mode: 'pvp', boardSize: 11, wager: longWager },
+      });
+      expect(gomokuCreate.status()).toBe(201);
+      const gomokuMatchId = (await gomokuCreate.json()).match.id as string;
+      const gomokuMove = await page.request.post(
+        apiUrl(page, `/api/games/gomoku/matches/${gomokuMatchId}/move`),
+        { data: { x: 5, y: 5 } },
+      );
+      expect(gomokuMove.status()).toBe(200);
+
+      await page.goto(`/games/gomoku?match=${encodeURIComponent(gomokuMatchId)}`);
+      await expect(page.getByText('На кону:', { exact: true })).toBeVisible();
+      const gomokuActiveWager = page
+        .locator('span.whitespace-normal.break-words')
+        .filter({ hasText: 'На кону:' });
+      await expect(gomokuActiveWager).toHaveCount(1);
+      await expect(gomokuActiveWager).toContainText(longWager);
+      const gomokuActiveBox = await gomokuActiveWager.boundingBox();
+      expect(gomokuActiveBox?.height ?? 0).toBeGreaterThan(20);
+      await assertNoHorizontalOverflow(page);
+
+      const gomokuSurrender = await tanyaPage.request.post(
+        apiUrl(tanyaPage, `/api/games/gomoku/matches/${gomokuMatchId}/abandon`),
+      );
+      expect(gomokuSurrender.status()).toBe(200);
+      const gomokuClaim = await page.request.post(
+        apiUrl(page, `/api/games/gomoku/matches/${gomokuMatchId}/claim-wager`),
+      );
+      expect(gomokuClaim.status()).toBe(201);
+
+      await page.goto('/games/gomoku');
+      const gomokuHistory = page.getByRole('heading', { name: 'Недавние партии' });
+      await gomokuHistory.scrollIntoViewIfNeeded();
+      await expect(gomokuHistory).toBeVisible();
+      const gomokuRow = page.getByRole('button').filter({ hasText: longWager });
+      await expect(gomokuRow).toHaveCount(1);
+      await expect(gomokuRow).toContainText('vs Таня');
+      await expect(gomokuRow).toContainText('Поле 11×11');
+      await expect(gomokuRow).toContainText('1 ход.');
+      await expect(gomokuRow).toContainText('Победа');
+      await expect(gomokuRow).toContainText('Купон получен');
+      const gomokuHistoryWager = page.getByText(longWager, { exact: true });
+      await gomokuHistoryWager.scrollIntoViewIfNeeded();
+      const gomokuHistoryBox = await gomokuHistoryWager.boundingBox();
+      expect(gomokuHistoryBox?.height ?? 0).toBeGreaterThan(20);
+      await assertNoHorizontalOverflow(page);
+
+      const quizCreate = await page.request.post(apiUrl(page, '/api/games/quiz/matches'), {
+        data: {
+          mode: 'classic',
+          title: 'Проверка истории на мобильном экране',
+          wager: longWager,
+          questions: [
+            { prompt: 'Первый вопрос?', options: ['А', 'Б'], correctIndex: 0 },
+            { prompt: 'Второй вопрос?', options: ['А', 'Б'], correctIndex: 0 },
+            { prompt: 'Третий вопрос?', options: ['А', 'Б'], correctIndex: 0 },
+          ],
+        },
+      });
+      expect(quizCreate.status()).toBe(201);
+      const quizMatchId = (await quizCreate.json()).match.id as string;
+
+      await page.goto(`/games/quiz?match=${encodeURIComponent(quizMatchId)}`);
+      await expect(page.getByText('На кону:', { exact: true })).toBeVisible();
+      const quizActiveWager = page
+        .locator('span.whitespace-normal.break-words')
+        .filter({ hasText: 'На кону:' });
+      await expect(quizActiveWager).toHaveCount(1);
+      await expect(quizActiveWager).toContainText(longWager);
+      const quizActiveBox = await quizActiveWager.boundingBox();
+      expect(quizActiveBox?.height ?? 0).toBeGreaterThan(20);
+      await assertNoHorizontalOverflow(page);
+
+      const quizSubmit = await tanyaPage.request.post(
+        apiUrl(tanyaPage, `/api/games/quiz/matches/${quizMatchId}/submit`),
+        { data: { answers: [1, 1, 1] } },
+      );
+      expect(quizSubmit.status()).toBe(200);
+      const quizClaim = await page.request.post(
+        apiUrl(page, `/api/games/quiz/matches/${quizMatchId}/claim-wager`),
+      );
+      expect(quizClaim.status()).toBe(201);
+
+      await page.goto('/games/quiz');
+      const quizHistory = page.getByRole('heading', { name: 'Прошлые раунды' });
+      await quizHistory.scrollIntoViewIfNeeded();
+      await expect(quizHistory).toBeVisible();
+      const quizRow = page.getByRole('button').filter({ hasText: longWager });
+      await expect(quizRow).toHaveCount(1);
+      await expect(quizRow).toContainText('Викторина');
+      await expect(quizRow).toContainText('Проверка истории на мобильном экране');
+      await expect(quizRow).toContainText('Ваня');
+      await expect(quizRow).toContainText('Таня');
+      await expect(quizRow).toContainText('0/3 (0%)');
+      await expect(quizRow).toContainText('Купон получен');
+      const quizHistoryWager = page.getByText(longWager, { exact: true });
+      await quizHistoryWager.scrollIntoViewIfNeeded();
+      const quizHistoryBox = await quizHistoryWager.boundingBox();
+      expect(quizHistoryBox?.height ?? 0).toBeGreaterThan(20);
+      await assertNoHorizontalOverflow(page);
+    } finally {
+      await tanyaContext.close();
+    }
+  });
+
   test('two-context PvP wager, surrender/rematch, and abandoned Quiz answer privacy', async ({
     browser,
     page,
@@ -190,7 +385,27 @@ test.describe('Mini-Games', () => {
         apiUrl(tanyaPage, `/api/games/gomoku/matches/${gomokuMatchId}/rematch`),
       );
       expect(rematch.status()).toBe(201);
-      expect((await rematch.json()).match.wager).toBeNull();
+      const rematchMatch = (await rematch.json()).match;
+      expect(rematchMatch.wager).toBeNull();
+
+      let repeatedRematchPosts = 0;
+      const countRepeatedRematchPost = (request: import('@playwright/test').Request) => {
+        if (
+          request.method() === 'POST' &&
+          new URL(request.url()).pathname.endsWith(`/matches/${gomokuMatchId}/rematch`)
+        ) {
+          repeatedRematchPosts += 1;
+        }
+      };
+      page.on('request', countRepeatedRematchPost);
+      await page.goto(`/games/gomoku?match=${encodeURIComponent(gomokuMatchId)}`);
+      const openLinkedRematch = page.getByRole('button', { name: 'К реваншу', exact: true });
+      await expect(openLinkedRematch).toBeVisible();
+      await openLinkedRematch.click();
+      await expect(page).toHaveURL(new RegExp(`[?&]match=${rematchMatch.id}$`));
+      await expect(page.getByText(/Ваш ход|Ход соперника/i).first()).toBeVisible();
+      page.off('request', countRepeatedRematchPost);
+      expect(repeatedRematchPosts).toBe(0);
 
       const quizQuestions = [
         { prompt: 'Любимый напиток?', options: ['Кофе', 'Чай'], correctIndex: 0 },

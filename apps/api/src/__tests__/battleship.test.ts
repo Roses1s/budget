@@ -5,6 +5,7 @@ import {
   type ShipPlacement,
   type WsServerMessage,
 } from '@budget/shared';
+import { eq } from 'drizzle-orm';
 import { describe, expect, it } from 'vitest';
 import { WebSocket } from 'ws';
 import { gameMatches } from '../db/schema.js';
@@ -501,6 +502,11 @@ describe('Stage 5: Battleship API, Bot, PvP & Zero-Ship-Leak Guarantee', () => {
       expect(claimPayload.couponId).toBeTruthy();
       expect(claimPayload.match.wagerClaimed).toBe(true);
       expect(claimPayload.match.wagerCouponId).toBe(claimPayload.couponId);
+      const claimedRow = h.db.select().from(gameMatches).where(eq(gameMatches.id, pvp1.id)).get();
+      expect(claimedRow).toBeDefined();
+      const claimedState = JSON.parse(claimedRow!.stateJson) as Record<string, unknown>;
+      expect(claimedState.wagerCouponId).toBe(claimPayload.couponId);
+      expect(claimedState).not.toHaveProperty('wagerClaimed');
 
       // Duplicate claim is blocked with 409
       const dupClaim = await h.app.inject({
@@ -558,6 +564,69 @@ describe('Stage 5: Battleship API, Bot, PvP & Zero-Ship-Leak Guarantee', () => {
       expect(abandonedRematch.statusCode).toBe(201);
       const rmMatch = abandonedRematch.json<{ match: BattleshipMatchStateDto }>().match;
       expect(rmMatch.wager).toBeNull();
+    } finally {
+      await h.close();
+    }
+  });
+
+  it('preserves legacy claimed Battleship wagers without a coupon id and rejects a duplicate claim', async () => {
+    const h = await createTestHarness(true);
+    try {
+      const vanyaCookie = await h.loginAs(VANYA.email, VANYA.password);
+      await h.loginAs(TANYA.email, TANYA.password);
+      const createRes = await h.app.inject({
+        method: 'POST',
+        url: '/api/games/battleship/matches',
+        headers: { cookie: vanyaCookie },
+        payload: { mode: 'pvp', rules: 'classic', wager: 'Кофе в постель' },
+      });
+      expect(createRes.statusCode).toBe(201);
+      const match = createRes.json<{ match: BattleshipMatchStateDto }>().match;
+      const row = h.db.select().from(gameMatches).where(eq(gameMatches.id, match.id)).get();
+      expect(row).toBeDefined();
+      if (!row) throw new Error('created Battleship match is missing from the database');
+
+      const legacyState = JSON.parse(row.stateJson) as Record<string, unknown>;
+      legacyState.wagerClaimed = true;
+      delete legacyState.wagerCouponId;
+      h.db
+        .update(gameMatches)
+        .set({
+          status: 'finished',
+          winnerRole: 'p1',
+          finishedAt: row.updatedAt,
+          stateJson: JSON.stringify(legacyState),
+        })
+        .where(eq(gameMatches.id, match.id))
+        .run();
+
+      const getRes = await h.app.inject({
+        method: 'GET',
+        url: `/api/games/battleship/matches/${match.id}`,
+        headers: { cookie: vanyaCookie },
+      });
+      expect(getRes.statusCode).toBe(200);
+      const legacyMatch = getRes.json<{ match: BattleshipMatchStateDto }>().match;
+      expect(legacyMatch.wagerClaimed).toBe(true);
+      expect(legacyMatch.wagerCouponId).toBeNull();
+
+      const duplicateClaim = await h.app.inject({
+        method: 'POST',
+        url: `/api/games/battleship/matches/${match.id}/claim-wager`,
+        headers: { cookie: vanyaCookie },
+      });
+      expect(duplicateClaim.statusCode).toBe(409);
+
+      const afterClaimRow = h.db
+        .select()
+        .from(gameMatches)
+        .where(eq(gameMatches.id, match.id))
+        .get();
+      expect(afterClaimRow).toBeDefined();
+      if (!afterClaimRow) throw new Error('legacy Battleship row disappeared');
+      const afterClaimState = JSON.parse(afterClaimRow.stateJson) as Record<string, unknown>;
+      expect(afterClaimState.wagerClaimed).toBe(true);
+      expect(afterClaimState.wagerCouponId).toBeUndefined();
     } finally {
       await h.close();
     }

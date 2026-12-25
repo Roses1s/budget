@@ -1,6 +1,6 @@
 import { getSharedAudioContext, playTone as playSharedTone } from '../shared/sound';
 
-export type DeluxeSoundKind =
+type DeluxeSoundKind =
   'select' | 'play' | 'draw' | 'shuffle' | 'action' | 'wild' | 'penalty' | 'uno' | 'win' | 'lose';
 
 let cachedNoiseBuffer: AudioBuffer | null = null;

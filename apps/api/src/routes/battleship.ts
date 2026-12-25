@@ -409,7 +409,6 @@ export function registerBattleshipRoutes(app: FastifyInstance, deps: GameRouteDe
         actorName: request.currentUser.name,
         timestamp: now(),
         parseState: parseBattleshipState,
-        setClaimedFlag: true,
       });
 
       return reply.code(201).send({

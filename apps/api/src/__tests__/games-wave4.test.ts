@@ -610,6 +610,28 @@ describe('Wave 4 Mini-Games API (Gomoku, Couple Quiz & Overview)', () => {
     });
     expect(rematch2.statusCode).toBe(200);
     expect((rematch2.json() as { match: GomokuMatchDto }).match.id).toBe(rematchId);
+
+    // If the linked rematch is abandoned, retrying the source creates a fresh rematch.
+    const abandonLinkedRematch = await harness.app.inject({
+      method: 'POST',
+      url: `/api/games/gomoku/matches/${rematchId}/abandon`,
+      headers: { cookie: vanyaCookie },
+    });
+    expect(abandonLinkedRematch.statusCode).toBe(200);
+    expect((abandonLinkedRematch.json() as { match: GomokuMatchDto }).match.status).toBe(
+      'abandoned',
+    );
+
+    const retryRematch = await harness.app.inject({
+      method: 'POST',
+      url: `/api/games/gomoku/matches/${secondId}/rematch`,
+      headers: { cookie: vanyaCookie },
+    });
+    expect(retryRematch.statusCode).toBe(201);
+    const retryMatch = (retryRematch.json() as { match: GomokuMatchDto }).match;
+    expect(retryMatch.id).not.toBe(rematchId);
+    expect(retryMatch.status).toBe('playing');
+    expect(retryMatch.wager).toBeNull();
   });
 
   it('R3: G-001/G-051/G-052 filters abandoned, splits quiz classic/sync stats & gomoku PvP/bot stats, collects 30 non-abandoned usedPrompts', async () => {

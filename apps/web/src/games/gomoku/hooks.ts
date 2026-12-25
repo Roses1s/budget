@@ -7,13 +7,13 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { apiFetch } from '../../lib/api';
 import { useGamePolling } from '../shared/useGamePolling';
 
-export const GOMOKU_LIST_KEY = ['games', 'gomoku', 'matches'] as const;
+const GOMOKU_LIST_KEY = ['games', 'gomoku', 'matches'] as const;
 
 const hasActiveGomokuList = (data: GomokuListResponse) => data.activeMatches.length > 0;
 const isWaitingGomokuList = (data: GomokuListResponse) =>
   data.activeMatches.some((m) => m.mode === 'pvp' && !m.isMyTurn);
 
-export function applyGomokuMatchToCache(
+function applyGomokuMatchToCache(
   prev: GomokuListResponse | undefined,
   match: GomokuMatchDto,
 ): GomokuListResponse | undefined {
@@ -149,8 +149,11 @@ export function useAbandonGomokuMatchMutation(
       } else {
         qc.setQueryData(['games', 'gomoku', 'match', res.match.id], res);
       }
-      void qc.invalidateQueries({ queryKey: ['games'] });
+      void qc.invalidateQueries({ queryKey: GOMOKU_LIST_KEY });
+      void qc.invalidateQueries({ queryKey: ['games', 'attention'] });
+      void qc.invalidateQueries({ queryKey: ['games', 'overview'] });
       if (res.match.status === 'finished') {
+        void qc.invalidateQueries({ queryKey: ['games', 'history'] });
         void qc.invalidateQueries({ queryKey: ['analytics'] });
       }
       callbacks?.onSuccess?.(res);

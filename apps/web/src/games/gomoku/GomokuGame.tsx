@@ -1,6 +1,5 @@
 import {
   GAME_WAGER_MAX_LENGTH,
-  GOMOKU_BOARD_SIZES,
   GOMOKU_QUICK_PHRASES,
   createEmptyGomokuBoard,
   type GomokuBoardSize,
@@ -9,7 +8,6 @@ import {
   type GomokuMatchDto,
 } from '@budget/shared';
 import {
-  Bot,
   Check,
   ChevronLeft,
   ChevronRight,
@@ -19,15 +17,11 @@ import {
   Gift,
   Grid3x3,
   Loader2,
-  Palette,
   RefreshCw,
   RotateCcw,
   Trophy,
-  Users,
   Volume2,
   VolumeX,
-  ZoomIn,
-  ZoomOut,
 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
@@ -36,8 +30,17 @@ import { triggerHaptic } from '../../lib/haptics';
 import { GameReactionBar } from '../shared/GameReactionBar';
 import { CleanupBotMatchesButton } from '../shared/CleanupBotMatchesButton';
 import { GameSummaryModal } from '../shared/GameSummaryModal';
-import { GameWagerPicker } from '../shared/GameWagerPicker';
 import { PartnerOnlineBadge } from '../shared/PartnerOnlineBadge';
+import { GomokuLobbyControls } from './GomokuLobbyControls';
+import { GomokuRecentMatches } from './GomokuRecentMatches';
+import { GomokuBoard } from './GomokuBoard';
+import {
+  GOMOKU_DIFFICULTY_LABELS,
+  GOMOKU_STAR_COORDS,
+  GOMOKU_THEME_KEY,
+  GOMOKU_ZOOM_KEY,
+} from './constants';
+import type { GomokuBoardTheme, GomokuZoom } from './constants';
 import { playGameSound, readGameSoundEnabled, saveGameSoundEnabled } from '../shared/sound';
 import {
   useAbandonGomokuMatchMutation,
@@ -49,24 +52,6 @@ import {
   useGomokuReactionMutation,
   useRematchGomokuMutation,
 } from './hooks';
-
-const DIFFICULTY_LABELS: Record<GomokuDifficulty, string> = {
-  easy: 'Лёгкий',
-  medium: 'Средний',
-  hard: 'Сложный',
-};
-
-type GomokuBoardTheme = 'classic' | 'wood' | 'amoled';
-type GomokuZoom = '1x' | '1.5x';
-
-const GOMOKU_THEME_KEY = 'tv-gomoku-theme';
-const GOMOKU_ZOOM_KEY = 'tv-gomoku-zoom';
-
-const GOMOKU_THEMES: ReadonlyArray<{ id: GomokuBoardTheme; label: string }> = [
-  { id: 'classic', label: 'Классика' },
-  { id: 'wood', label: 'Дерево' },
-  { id: 'amoled', label: 'Ночь' },
-];
 
 function readGomokuTheme(): GomokuBoardTheme {
   try {
@@ -342,6 +327,7 @@ export default function GomokuGame() {
   }, [activeMatchId, activeMatchStatus, activeMatchIsDraw, activeMatchWon, soundEnabled]);
 
   const activeBoardSize: GomokuBoardSize = activeMatch?.boardSize ?? 15;
+  const starCoords = GOMOKU_STAR_COORDS[activeBoardSize];
   const replayLength = activeMatch?.moveHistory.length ?? 0;
   const currentReplayStep = replayStep ?? replayLength;
   const replayActive =
@@ -394,6 +380,19 @@ export default function GomokuGame() {
     }
   };
 
+  const handleOpenRematch = () => {
+    if (!activeMatch) return;
+    setErrorText(null);
+    setPendingCell(null);
+    if (activeMatch.rematchMatchId) {
+      setSummaryOpen(false);
+      setSelectedId(activeMatch.rematchMatchId);
+      triggerHaptic(10);
+      return;
+    }
+    rematchMut.mutate(activeMatch.id);
+  };
+
   const stats = listQuery.data?.stats;
 
   return (
@@ -435,85 +434,26 @@ export default function GomokuGame() {
       </div>
 
       {/* Start Controls */}
-      <div className="space-y-2.5">
-        <div className="flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            disabled={createMut.isPending}
-            onClick={() =>
-              createMut.mutate({
-                mode: 'pvp',
-                botDifficulty,
-                boardSize,
-                wager: wagerInput.trim(),
-              })
-            }
-            className="no-select inline-flex h-10 items-center gap-1.5 rounded-xl bg-accent px-3.5 text-xs font-semibold text-accent-fg hover:opacity-95 disabled:opacity-50"
-          >
-            <Users className="h-4 w-4" />
-            <span>{wagerInput.trim() ? 'Вдвоём на желание' : 'Друг с другом'}</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setWagerOpen((v) => !v)}
-            className={`no-select inline-flex h-10 items-center gap-1.5 rounded-xl border px-3 text-xs font-medium transition-colors ${
-              wagerOpen || wagerInput.trim()
-                ? 'border-accent bg-accent-soft text-accent'
-                : 'border-border bg-surface text-text-secondary hover:text-text'
-            }`}
-          >
-            <Gift className="h-3.5 w-3.5" />
-            <span>На желание</span>
-          </button>
-
-          <button
-            type="button"
-            disabled={createMut.isPending}
-            onClick={() => createMut.mutate({ mode: 'bot', botDifficulty, boardSize, wager: '' })}
-            className="no-select inline-flex h-10 items-center gap-1.5 rounded-xl border border-border bg-surface px-3.5 text-xs font-medium text-text hover:bg-surface-subtle disabled:opacity-50"
-          >
-            <Bot className="h-4 w-4 text-accent" />
-            <span>Против бота</span>
-          </button>
-
-          <div className="inline-flex rounded-xl border border-border bg-surface p-0.5">
-            {GOMOKU_BOARD_SIZES.map((sz) => (
-              <button
-                key={sz}
-                type="button"
-                onClick={() => setBoardSize(sz)}
-                className={`no-select rounded-lg px-2.5 py-1.5 text-[11px] font-medium tabular-nums transition-colors ${
-                  boardSize === sz
-                    ? 'bg-accent-soft text-accent'
-                    : 'text-text-muted hover:text-text'
-                }`}
-              >
-                {sz}×{sz}
-              </button>
-            ))}
-          </div>
-
-          <div className="inline-flex rounded-xl border border-border bg-surface p-0.5">
-            {(['easy', 'medium', 'hard'] as const).map((diff) => (
-              <button
-                key={diff}
-                type="button"
-                onClick={() => setBotDifficulty(diff)}
-                className={`no-select rounded-lg px-2.5 py-1.5 text-[11px] font-medium transition-colors ${
-                  botDifficulty === diff
-                    ? 'bg-accent-soft text-accent'
-                    : 'text-text-muted hover:text-text'
-                }`}
-              >
-                {DIFFICULTY_LABELS[diff]}
-              </button>
-            ))}
-          </div>
-        </div>
-
-        {wagerOpen ? <GameWagerPicker value={wagerInput} onChange={setWagerInput} /> : null}
-      </div>
+      <GomokuLobbyControls
+        boardSize={boardSize}
+        botDifficulty={botDifficulty}
+        wagerOpen={wagerOpen}
+        wagerInput={wagerInput}
+        isCreating={createMut.isPending}
+        onBoardSizeChange={setBoardSize}
+        onBotDifficultyChange={setBotDifficulty}
+        onCreatePvp={() =>
+          createMut.mutate({
+            mode: 'pvp',
+            botDifficulty,
+            boardSize,
+            wager: wagerInput.trim(),
+          })
+        }
+        onCreateBot={() => createMut.mutate({ mode: 'bot', botDifficulty, boardSize, wager: '' })}
+        onToggleWager={() => setWagerOpen((value) => !value)}
+        onWagerChange={setWagerInput}
+      />
 
       {/* Active matches switcher */}
       {activeMatches.length > 0 ? (
@@ -539,7 +479,7 @@ export default function GomokuGame() {
                   <span>
                     {m.mode === 'pvp'
                       ? `vs ${m.opponentName ?? 'партнёр'}`
-                      : `Бот (${DIFFICULTY_LABELS[m.botDifficulty ?? 'medium']})`}
+                      : `Бот (${GOMOKU_DIFFICULTY_LABELS[m.botDifficulty ?? 'medium']})`}
                   </span>
                   <span className="text-[11px] opacity-75 tabular-nums">ход {m.moveCount}</span>
                   {m.isMyTurn ? <span className="h-2 w-2 rounded-full bg-accent" /> : null}
@@ -706,7 +646,7 @@ export default function GomokuGame() {
                   <button
                     type="button"
                     disabled={rematchMut.isPending}
-                    onClick={() => rematchMut.mutate(activeMatch.id)}
+                    onClick={handleOpenRematch}
                     className="no-select inline-flex items-center gap-1 rounded-lg bg-accent px-2.5 py-1.5 text-xs font-semibold text-accent-fg hover:opacity-95 disabled:opacity-50"
                   >
                     <RotateCcw className="h-3.5 w-3.5" />
@@ -718,10 +658,10 @@ export default function GomokuGame() {
           </div>
 
           {activeMatch.wager ? (
-            <div className="mb-3 flex items-center justify-between gap-2 rounded-xl border border-accent/35 bg-accent-soft/50 px-3 py-2 text-xs">
-              <span className="inline-flex min-w-0 items-center gap-1.5 text-text">
-                <Gift className="h-3.5 w-3.5 shrink-0 text-accent" />
-                <span className="truncate">
+            <div className="mb-3 flex flex-wrap items-start justify-between gap-x-2 gap-y-1 rounded-xl border border-accent/35 bg-accent-soft/50 px-3 py-2 text-xs">
+              <span className="inline-flex min-w-0 flex-1 items-start gap-1.5 text-text">
+                <Gift className="mt-0.5 h-3.5 w-3.5 shrink-0 text-accent" />
+                <span className="min-w-0 whitespace-normal break-words">
                   <strong className="font-semibold text-accent">На кону:</strong>{' '}
                   {activeMatch.wager}
                 </span>
@@ -746,200 +686,23 @@ export default function GomokuGame() {
             </div>
           ) : null}
 
-          {/* Board appearance (3 themes incl. AMOLED #000000) & 15x15 zoom toggle */}
-          <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2">
-            <div
-              role="group"
-              aria-label="Тема доски"
-              className="inline-flex items-center gap-1 rounded-xl border border-border bg-bg p-0.5"
-            >
-              <Palette className="ml-1.5 h-3 w-3 text-text-muted" aria-hidden="true" />
-              {GOMOKU_THEMES.map((t) => {
-                const active = boardTheme === t.id;
-                return (
-                  <button
-                    key={t.id}
-                    type="button"
-                    aria-pressed={active}
-                    onClick={() => selectBoardTheme(t.id)}
-                    className={`no-select rounded-lg px-2 py-1 text-[11px] font-medium transition-colors ${
-                      active ? 'bg-accent text-accent-fg' : 'text-text-secondary hover:text-text'
-                    }`}
-                  >
-                    {t.label}
-                  </button>
-                );
-              })}
-            </div>
-
-            {activeBoardSize === 15 ? (
-              <button
-                type="button"
-                onClick={toggleBoardZoom}
-                aria-pressed={boardZoom === '1.5x'}
-                aria-label={
-                  boardZoom === '1.5x' ? 'Уменьшить доску до 1×' : 'Увеличить доску до 1.5×'
-                }
-                className={`no-select inline-flex items-center gap-1 rounded-xl border px-2.5 py-1 text-[11px] font-semibold tabular-nums transition-colors ${
-                  boardZoom === '1.5x'
-                    ? 'border-accent/50 bg-accent-soft text-accent'
-                    : 'border-border bg-bg text-text-secondary hover:text-text'
-                }`}
-              >
-                {boardZoom === '1.5x' ? (
-                  <ZoomOut className="h-3.5 w-3.5" />
-                ) : (
-                  <ZoomIn className="h-3.5 w-3.5" />
-                )}
-                <span>{boardZoom === '1.5x' ? '1.5×' : '1×'}</span>
-              </button>
-            ) : null}
-          </div>
-
-          {/* Responsive 11x11 or 15x15 Board */}
-          <div
-            className={`mx-auto w-full max-w-[480px] rounded-xl border ${
-              boardTheme === 'wood'
-                ? 'border-[#9c7236] bg-[#d9b070]'
-                : boardTheme === 'amoled'
-                  ? 'border-zinc-800 bg-black'
-                  : 'border-border bg-bg'
-            } ${
-              activeBoardSize === 15 && boardZoom === '1.5x'
-                ? 'max-h-[70dvh] overflow-auto overscroll-contain scroll-smooth p-1 touch-pan-x touch-pan-y'
-                : 'overflow-hidden p-1'
-            }`}
-          >
-            <div
-              className={`grid aspect-square gap-[1px] ${
-                activeBoardSize === 15 && boardZoom === '1.5x' ? 'w-[150%] max-w-none' : 'w-full'
-              } ${
-                boardTheme === 'wood'
-                  ? 'bg-[#a97d3e]'
-                  : boardTheme === 'amoled'
-                    ? 'bg-zinc-800'
-                    : 'bg-border/60'
-              }`}
-              style={{
-                gridTemplateColumns: `repeat(${activeBoardSize}, minmax(0, 1fr))`,
-                gridTemplateRows: `repeat(${activeBoardSize}, minmax(0, 1fr))`,
-              }}
-            >
-              {displayedBoard.map((row, y) =>
-                row.map((cell, x) => {
-                  const isLast = displayedLastMove?.x === x && displayedLastMove?.y === y;
-                  const showWin = !replayActive || replayStep === activeMatch.moveHistory.length;
-                  const isWin = showWin && winningSet.has(`${x},${y}`);
-                  const isPending = pendingCell?.x === x && pendingCell?.y === y;
-                  const starCoords = activeBoardSize === 11 ? [2, 5, 8] : [3, 7, 11];
-                  const isStarPoint = starCoords.includes(x) && starCoords.includes(y);
-                  const cellMarkLabel =
-                    cell === 1
-                      ? 'крестик X'
-                      : cell === 2
-                        ? 'нолик O'
-                        : isPending
-                          ? `предварительно поставлен ${activeMatch.mySymbol === 1 ? 'крестик X' : 'нолик O'}`
-                          : 'пустая клетка';
-                  const cellStateSuffix = [
-                    isLast ? 'последний ход' : null,
-                    isWin ? 'выигрышная линия' : null,
-                  ]
-                    .filter((state): state is string => state !== null)
-                    .join(', ');
-                  const cellLabel = `Клетка ${x + 1}, ${y + 1}: ${cellMarkLabel}${cellStateSuffix ? `, ${cellStateSuffix}` : ''}`;
-
-                  const isZoomed = activeBoardSize === 15 && boardZoom === '1.5x';
-                  const cellBg =
-                    boardTheme === 'wood'
-                      ? isWin
-                        ? 'bg-emerald-200 ring-2 ring-inset ring-emerald-700'
-                        : isPending
-                          ? 'bg-amber-200 ring-2 ring-inset ring-amber-800'
-                          : isLast
-                            ? 'bg-amber-100 ring-2 ring-inset ring-amber-700/80'
-                            : 'bg-[#f0d19c] hover:bg-[#e8c383]'
-                      : boardTheme === 'amoled'
-                        ? isWin
-                          ? 'bg-emerald-950 ring-2 ring-inset ring-emerald-400'
-                          : isPending
-                            ? 'bg-sky-950 ring-2 ring-inset ring-sky-400'
-                            : isLast
-                              ? 'bg-zinc-900 ring-2 ring-inset ring-amber-400/80'
-                              : 'bg-black hover:bg-zinc-950'
-                        : isWin
-                          ? 'bg-income-soft text-income ring-2 ring-inset ring-income'
-                          : isPending
-                            ? 'bg-accent-soft ring-2 ring-inset ring-accent'
-                            : isLast
-                              ? 'bg-warning-soft ring-2 ring-inset ring-warning/70'
-                              : 'bg-surface hover:bg-surface-subtle';
-
-                  const xTone = isWin
-                    ? boardTheme === 'amoled'
-                      ? 'text-emerald-400'
-                      : boardTheme === 'wood'
-                        ? 'text-emerald-800'
-                        : 'text-income'
-                    : boardTheme === 'amoled'
-                      ? 'text-sky-400'
-                      : boardTheme === 'wood'
-                        ? 'text-zinc-900'
-                        : 'text-accent';
-
-                  const oTone = isWin
-                    ? boardTheme === 'amoled'
-                      ? 'text-emerald-400'
-                      : boardTheme === 'wood'
-                        ? 'text-emerald-800'
-                        : 'text-income'
-                    : boardTheme === 'amoled'
-                      ? 'text-rose-400'
-                      : boardTheme === 'wood'
-                        ? 'text-rose-700'
-                        : 'text-expense';
-
-                  return (
-                    <button
-                      key={`${x}-${y}`}
-                      type="button"
-                      disabled={!activeMatch.isMyTurn || cell !== 0 || moveMut.isPending}
-                      onClick={() => handleCellClick(x, y)}
-                      aria-label={cellLabel}
-                      className={`no-select relative flex items-center justify-center font-extrabold leading-none transition-colors ${
-                        activeBoardSize === 11 || isZoomed
-                          ? 'text-sm sm:text-base'
-                          : 'text-[11px] sm:text-sm'
-                      } ${cellBg}`}
-                    >
-                      {cell === 0 && isStarPoint && !isPending ? (
-                        <span
-                          className={`h-1 w-1 rounded-full ${
-                            boardTheme === 'wood'
-                              ? 'bg-[#6e4e1f]/70'
-                              : boardTheme === 'amoled'
-                                ? 'bg-zinc-600'
-                                : 'bg-text-muted/40'
-                          }`}
-                        />
-                      ) : null}
-                      {cell === 1 ? (
-                        <span className={xTone}>X</span>
-                      ) : cell === 2 ? (
-                        <span className={oTone}>O</span>
-                      ) : isPending ? (
-                        <span
-                          className={`${activeMatch.mySymbol === 1 ? xTone : oTone} opacity-60`}
-                        >
-                          {activeMatch.mySymbol === 1 ? 'X' : 'O'}
-                        </span>
-                      ) : null}
-                    </button>
-                  );
-                }),
-              )}
-            </div>
-          </div>
+          <GomokuBoard
+            match={activeMatch}
+            boardSize={activeBoardSize}
+            boardTheme={boardTheme}
+            boardZoom={boardZoom}
+            displayedBoard={displayedBoard}
+            displayedLastMove={displayedLastMove}
+            winningSet={winningSet}
+            pendingCell={pendingCell}
+            starCoords={starCoords}
+            replayActive={replayActive}
+            replayStep={replayStep}
+            isMovePending={moveMut.isPending}
+            onThemeChange={selectBoardTheme}
+            onToggleZoom={toggleBoardZoom}
+            onCellClick={handleCellClick}
+          />
 
           {/* Post-game Replay Scrubber */}
           {activeMatch.status !== 'playing' && activeMatch.moveHistory.length > 0 ? (
@@ -1041,46 +804,14 @@ export default function GomokuGame() {
         </div>
       )}
 
-      {/* Recent matches */}
-      {recentMatches.length > 0 ? (
-        <section className="rounded-2xl border border-border bg-surface p-4">
-          <h2 className="mb-2 text-xs font-semibold uppercase tracking-wide text-text-muted">
-            Недавние партии
-          </h2>
-          <div className="divide-y divide-border">
-            {recentMatches.slice(0, 6).map((m) => (
-              <button
-                key={m.id}
-                type="button"
-                onClick={() => {
-                  setErrorText(null);
-                  setPendingCell(null);
-                  setSelectedId(m.id);
-                }}
-                className="no-select flex w-full items-center justify-between gap-2 py-2 text-left text-xs hover:text-accent"
-              >
-                <span className="truncate text-text">
-                  {m.mode === 'pvp'
-                    ? `vs ${m.opponentName ?? 'партнёр'}`
-                    : `Бот (${DIFFICULTY_LABELS[m.botDifficulty ?? 'medium']})`}{' '}
-                  · {m.moveCount} ход.
-                </span>
-                <span
-                  className={`shrink-0 font-semibold ${
-                    m.winnerSymbol === m.mySymbol
-                      ? 'text-income'
-                      : m.isDraw
-                        ? 'text-text-secondary'
-                        : 'text-text-muted'
-                  }`}
-                >
-                  {m.isDraw ? 'Ничья' : m.winnerSymbol === m.mySymbol ? 'Победа' : 'Поражение'}
-                </span>
-              </button>
-            ))}
-          </div>
-        </section>
-      ) : null}
+      <GomokuRecentMatches
+        matches={recentMatches}
+        onSelect={(matchId) => {
+          setErrorText(null);
+          setPendingCell(null);
+          setSelectedId(matchId);
+        }}
+      />
 
       <ConfirmDialog
         open={abandonOpen}
@@ -1125,7 +856,7 @@ export default function GomokuGame() {
           subtitle={
             activeMatch.mode === 'pvp'
               ? `Партия против ${activeMatch.opponentName ?? 'партнёра'}`
-              : `Партия против бота (${DIFFICULTY_LABELS[activeMatch.botDifficulty ?? 'medium']})`
+              : `Партия против бота (${GOMOKU_DIFFICULTY_LABELS[activeMatch.botDifficulty ?? 'medium']})`
           }
           metrics={[
             { label: 'Сделано ходов', value: String(activeMatch.moveCount) },
@@ -1149,10 +880,7 @@ export default function GomokuGame() {
           error={errorText}
           primaryActionLabel={activeMatch.rematchMatchId ? 'К реваншу' : 'Реванш'}
           primaryActionPending={rematchMut.isPending}
-          onPrimaryAction={() => {
-            setErrorText(null);
-            rematchMut.mutate(activeMatch.id);
-          }}
+          onPrimaryAction={handleOpenRematch}
         />
       ) : null}
     </div>

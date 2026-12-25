@@ -42,9 +42,9 @@ import {
 import { parseGameStateJson, type InternalGameReaction } from '../../lib/game-wager.js';
 
 export const UNO_SLUG = 'uno-deluxe' as const;
-export const UNO_PREVIOUS_TOP_LIMIT = 4;
+const UNO_PREVIOUS_TOP_LIMIT = 4;
 
-export interface InternalUnoEvent {
+interface InternalUnoEvent {
   by: GamePlayerRole;
   type: 'play' | 'draw' | 'pass' | 'uno' | 'catch' | 'penalty';
   card?: UnoCard;
@@ -54,14 +54,14 @@ export interface InternalUnoEvent {
   at: number;
 }
 
-export interface InternalUnoPlayerStats {
+interface InternalUnoPlayerStats {
   cardsPlayed: number;
   cardsDrawn: number;
   actionsPlayed: number;
   unoCatches: number;
 }
 
-export interface InternalUnoState {
+interface InternalUnoState {
   rules: UnoRuleSet;
   deck: UnoCard[];
   discardPile: UnoCard[];
@@ -105,7 +105,7 @@ function pushEvent(state: InternalUnoState, entry: InternalUnoEvent): void {
   state.recentEvents = [...state.recentEvents, entry].slice(-12);
 }
 
-export function createInitialUnoState(rules: UnoRuleSet, wager: string | null): InternalUnoState {
+function createInitialUnoState(rules: UnoRuleSet, wager: string | null): InternalUnoState {
   const dealt = dealInitialUnoHands();
   return {
     rules,
