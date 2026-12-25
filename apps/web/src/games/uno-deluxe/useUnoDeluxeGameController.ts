@@ -1,15 +1,7 @@
-import {
-  canPlayUnoCombo,
-  GAME_WAGER_MAX_LENGTH,
-  type UnoCard,
-  type UnoColor,
-} from '@budget/shared';
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { GAME_WAGER_MAX_LENGTH } from '@budget/shared';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { useMeQuery } from '../../hooks/useAuth';
-import { useHistoryDismiss } from '../../hooks/useHistoryDismiss';
-import { isStandalonePwa } from '../../lib/pwaInstall';
-import { triggerHaptic } from '../../lib/haptics';
 import { useRealtimeStore } from '../../store/realtime';
 import {
   useCallUnoDeluxeMutation,
@@ -32,13 +24,12 @@ import { useUnoBotReplay } from './useUnoBotReplay';
 import { useUnoCardPlay } from './useUnoCardPlay';
 import { createUnoGameActions } from './useUnoGameActions';
 import { useUnoMatchEffects } from './useUnoMatchEffects';
+import { useUnoDeluxeTableLifecycle } from './useUnoDeluxeTableLifecycle';
+import { useUnoHandInteractions } from './useUnoHandInteractions';
 import {
   rectToFlightBox,
-  saveHandSortMode,
-  sortHandByMode,
   type ActionCallout,
   type ActiveDragState,
-  type HandSortMode,
   type OptimisticFlight,
 } from './utils';
 
@@ -104,7 +95,6 @@ export function useUnoDeluxeGameController() {
   const [recentDrawnHandCardId, setRecentDrawnHandCardId] = useState<string | null>(null);
   const [drawnOverlayReady, setDrawnOverlayReady] = useState(true);
   const [isDealing, setIsDealing] = useState(false);
-  const [handScrollHints, setHandScrollHints] = useState({ left: false, right: false });
   const [draggingCardId, setDraggingCardId] = useState<string | null>(null);
 
   const fxRef = useRef<UnoDeluxeEffectsHandle | null>(null);
@@ -156,184 +146,37 @@ export function useUnoDeluxeGameController() {
   const matchRef = useRef(match);
   matchRef.current = match;
 
-  const canBrowserFullscreen =
-    typeof document !== 'undefined' &&
-    typeof document.documentElement.requestFullscreen === 'function' &&
-    document.fullscreenEnabled !== false &&
-    !isStandalonePwa();
-
-  const closeMenu = useCallback(() => setShowMenu(false), []);
-  const closePhrases = useCallback(() => setShowPhrases(false), []);
-  const closeHistory = useCallback(() => setShowHistory(false), []);
   const closeWildPicker = useCallback(() => {
     wildPickerOriginRef.current = null;
     setWildPickerCardIds(null);
   }, []);
   const closeRules = useCallback(() => setShowRules(false), []);
 
-  const isTableActive = Boolean(matchId);
-  useEffect(() => {
-    if (!matchId) return;
-    const root = tableRootRef.current;
-    const appRoot = document.getElementById('root');
-    if (!root || !appRoot) return;
-
-    const previousFocus =
-      document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    const previousOverflow = document.body.style.overflow;
-    const inertedElements: Array<{
-      element: HTMLElement;
-      inert: boolean;
-      ariaHidden: string | null;
-    }> = [];
-
-    // Keep the table branch interactive while making shell siblings unavailable to AT and focus.
-    let activeNode: HTMLElement = root;
-    while (activeNode !== appRoot) {
-      const parent = activeNode.parentElement;
-      if (!parent) break;
-      for (const sibling of Array.from(parent.children)) {
-        if (sibling === activeNode || !(sibling instanceof HTMLElement)) continue;
-        inertedElements.push({
-          element: sibling,
-          inert: sibling.inert,
-          ariaHidden: sibling.getAttribute('aria-hidden'),
-        });
-        sibling.inert = true;
-        sibling.setAttribute('aria-hidden', 'true');
-      }
-      activeNode = parent;
-    }
-
-    document.body.style.overflow = 'hidden';
-    root.focus({ preventScroll: true });
-
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== 'Tab' || event.defaultPrevented) return;
-      const nestedModalIsOpen = Array.from(
-        document.querySelectorAll<HTMLElement>('[aria-modal="true"]'),
-      ).some((modal) => modal !== root);
-      if (nestedModalIsOpen) return;
-
-      const focusable = Array.from(
-        root.querySelectorAll<HTMLElement>(
-          'a[href], button:not([disabled]), input:not([disabled]), textarea:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])',
-        ),
-      ).filter((element) => element.getClientRects().length > 0);
-      if (focusable.length === 0) {
-        event.preventDefault();
-        root.focus();
-        return;
-      }
-      const first = focusable[0]!;
-      const last = focusable[focusable.length - 1]!;
-      if (event.shiftKey && (document.activeElement === first || document.activeElement === root)) {
-        event.preventDefault();
-        last.focus();
-      } else if (
-        !event.shiftKey &&
-        (document.activeElement === last || document.activeElement === root)
-      ) {
-        event.preventDefault();
-        first.focus();
-      }
-    };
-    document.addEventListener('keydown', onKeyDown);
-
-    return () => {
-      document.removeEventListener('keydown', onKeyDown);
-      for (const previous of inertedElements) {
-        previous.element.inert = previous.inert;
-        if (previous.ariaHidden === null) previous.element.removeAttribute('aria-hidden');
-        else previous.element.setAttribute('aria-hidden', previous.ariaHidden);
-      }
-      document.body.style.overflow = previousOverflow;
-      if (previousFocus?.isConnected) previousFocus.focus({ preventScroll: true });
-    };
-  }, [matchId]);
-  const menuDismiss = useHistoryDismiss(isTableActive && showMenu, closeMenu, 'uno-menu');
-  useHistoryDismiss(isTableActive && showPhrases, closePhrases, 'uno-phrases');
-  useHistoryDismiss(isTableActive && showHistory, closeHistory, 'uno-history');
-
-  useEffect(() => {
-    if (
-      !isTableActive ||
-      showSummary ||
-      surrenderConfirmOpen ||
-      showRules ||
-      wildPickerCardIds ||
-      (!showMenu && !showPhrases && !showHistory)
-    ) {
-      return;
-    }
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape' || e.defaultPrevented) return;
-      if (showMenu) {
-        setShowMenu(false);
-      } else if (showPhrases) {
-        setShowPhrases(false);
-      } else if (showHistory) {
-        setShowHistory(false);
-      }
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [
-    isTableActive,
-    showMenu,
-    showPhrases,
-    showHistory,
-    showSummary,
-    surrenderConfirmOpen,
-    showRules,
-    wildPickerCardIds,
-  ]);
-
-  // Keep fullscreen state synced
-  useEffect(() => {
-    const onFsChange = () => setIsFullscreen(Boolean(document.fullscreenElement));
-    document.addEventListener('fullscreenchange', onFsChange);
-    return () => document.removeEventListener('fullscreenchange', onFsChange);
-  }, []);
-
-  // Consume ?wager= passed from the roulette overlay and clean it from the URL
-  useEffect(() => {
-    const incomingWager = searchParams.get('wager');
-    if (!incomingWager) return;
-    setInitialWager(incomingWager.trim().slice(0, GAME_WAGER_MAX_LENGTH));
-    setSearchParams(
-      (prev) => {
-        const next = new URLSearchParams(prev);
-        next.delete('wager');
-        return next;
-      },
-      { replace: true },
-    );
-  }, [searchParams, setSearchParams]);
-
-  // Reset per-match reaction bubble & summary transition tracking and exit fullscreen when leaving table
-  useEffect(() => {
-    timers.clearNamedTimeout('reactionBubble');
-    timers.clearNamedTimeout('summary');
-    setVisibleBubble(null);
-    lastReactionAtRef.current = 0;
-    prevMatchStatusRef.current = null;
-    pendingAutoSummaryMatchRef.current = null;
-    setShowSummary(false);
-    if (!matchId && document.fullscreenElement) {
-      void document.exitFullscreen().catch(() => {});
-    }
-  }, [matchId, timers]);
-
-  const toggleFullscreen = () => {
-    if (!canBrowserFullscreen) return;
-    triggerHaptic(8);
-    if (document.fullscreenElement) {
-      void document.exitFullscreen().catch(() => {});
-    } else {
-      void (tableRootRef.current ?? document.documentElement).requestFullscreen().catch(() => {});
-    }
-  };
+  const { isTableActive, menuDismiss, closeHistory, canBrowserFullscreen, toggleFullscreen } =
+    useUnoDeluxeTableLifecycle({
+      matchId,
+      searchParams,
+      setSearchParams,
+      setInitialWager,
+      tableRootRef,
+      showMenu,
+      setShowMenu,
+      showPhrases,
+      setShowPhrases,
+      showHistory,
+      setShowHistory,
+      showRules,
+      showSummary,
+      surrenderConfirmOpen,
+      wildPickerCardIds,
+      setIsFullscreen,
+      setShowSummary,
+      timers,
+      setVisibleBubble,
+      lastReactionAtRef,
+      prevMatchStatusRef,
+      pendingAutoSummaryMatchRef,
+    });
 
   const getDiscardOrigin = useCallback((): DeluxeEffectOrigin | undefined => {
     const rect = discardSlotRef.current?.getBoundingClientRect();
@@ -447,6 +290,30 @@ export function useUnoDeluxeGameController() {
     fliedTopCardIdsRef,
   });
 
+  const {
+    displayedHand,
+    handScrollHints,
+    syncHandScrollHints,
+    handleToggleSortMode,
+    handColorCounts,
+    comboCompatibleIds,
+  } = useUnoHandInteractions({
+    matchId,
+    match,
+    botReplay,
+    isBotTransitioning,
+    pendingBotReplayStartRef,
+    optimisticFlight,
+    selectedCardIds,
+    wildPickerCardIds,
+    sortMode,
+    setSortMode,
+    handScrollRef,
+    cardButtonRefs,
+    cardInnerRefs,
+    prevSortLeftsRef,
+  });
+
   const highlightDrawnHandCard = useCallback(
     (cardId: string | null) => {
       if (!cardId) return;
@@ -461,25 +328,6 @@ export function useUnoDeluxeGameController() {
     },
     [timers],
   );
-
-  const syncHandScrollHints = useCallback(() => {
-    const el = handScrollRef.current;
-    if (!el) return;
-    const maxScroll = el.scrollWidth - el.clientWidth;
-    if (maxScroll <= 4) {
-      setHandScrollHints((prev) =>
-        prev.left || prev.right ? { left: false, right: false } : prev,
-      );
-      return;
-    }
-    const nextLeft = el.scrollLeft > 8;
-    const nextRight = el.scrollLeft < maxScroll - 8;
-    setHandScrollHints((prev) =>
-      prev.left === nextLeft && prev.right === nextRight
-        ? prev
-        : { left: nextLeft, right: nextRight },
-    );
-  }, []);
 
   const clearActiveDrag = useCallback(
     (updateState = true) => {
@@ -615,7 +463,6 @@ export function useUnoDeluxeGameController() {
     setIsDeckShuffling(false);
     setIsShaking(false);
     setOrbitClockwise(true);
-    prevSortLeftsRef.current = null;
     setIsDealing(false);
     setDrawnOverlayReady(true);
     setBotReplay(null);
@@ -696,24 +543,6 @@ export function useUnoDeluxeGameController() {
       setPreArmedUno(false);
     }
   }, [match, selectedCardIds]);
-
-  // Sorted player hand + combo-compatible card highlights + Wild color counts.
-  const displayedHand = useMemo(() => {
-    const replayStart =
-      botReplay?.stateBeforeBot ?? (isBotTransitioning ? pendingBotReplayStartRef.current : null);
-    const rawHand = replayStart?.myHand ?? match?.myHand ?? [];
-    const filtered = optimisticFlight
-      ? rawHand.filter((card) => !optimisticFlight.cardIds.includes(card.id))
-      : rawHand;
-    return sortHandByMode(filtered, sortMode);
-  }, [
-    botReplay?.stateBeforeBot,
-    isBotTransitioning,
-    match?.myHand,
-    optimisticFlight,
-    pendingBotReplayStartRef,
-    sortMode,
-  ]);
 
   const { executePlay, triggerPlaySelection, handleCardTap } = useUnoCardPlay({
     matchId,
@@ -848,91 +677,6 @@ export function useUnoDeluxeGameController() {
     timers,
   });
 
-  const handColorCounts = useMemo<Record<UnoColor, number>>(() => {
-    const counts: Record<UnoColor, number> = { red: 0, blue: 0, green: 0, yellow: 0 };
-    if (!match) return counts;
-    const excluded = new Set(wildPickerCardIds ?? []);
-    for (const c of match.myHand) {
-      if (excluded.has(c.id) || c.color === 'wild') continue;
-      counts[c.color] += 1;
-    }
-    return counts;
-  }, [match, wildPickerCardIds]);
-
-  // FLIP animation when toggling hand sort mode (color <-> value)
-  useLayoutEffect(() => {
-    const prevLefts = prevSortLeftsRef.current;
-    if (!prevLefts) return;
-    prevSortLeftsRef.current = null;
-
-    const prefersReduced =
-      typeof window !== 'undefined' &&
-      window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
-    if (prefersReduced) return;
-
-    for (const card of displayedHand) {
-      const prevLeft = prevLefts.get(card.id);
-      const btn = cardButtonRefs.current.get(card.id);
-      const inner = cardInnerRefs.current.get(card.id);
-      if (prevLeft === undefined || !btn || !inner || typeof inner.animate !== 'function') continue;
-      const newLeft = btn.getBoundingClientRect().left;
-      const deltaX = prevLeft - newLeft;
-      if (Math.abs(deltaX) > 2) {
-        inner.animate(
-          [{ transform: `translate3d(${deltaX}px, 0, 0)` }, { transform: 'translate3d(0, 0, 0)' }],
-          { duration: 300, easing: 'cubic-bezier(0.22, 1, 0.36, 1)' },
-        );
-      }
-    }
-  }, [sortMode, displayedHand]);
-
-  // Keep edge scroll fade hints synced when hand size changes
-  useEffect(() => {
-    const raf = window.requestAnimationFrame(syncHandScrollHints);
-    return () => window.cancelAnimationFrame(raf);
-  }, [displayedHand.length, syncHandScrollHints]);
-
-  const handleToggleSortMode = () => {
-    triggerHaptic(6);
-    const snapshot = new Map<string, number>();
-    for (const [id, el] of cardButtonRefs.current.entries()) {
-      snapshot.set(id, el.getBoundingClientRect().left);
-    }
-    prevSortLeftsRef.current = snapshot;
-    setSortMode((m) => {
-      const next: HandSortMode = m === 'color' ? 'value' : 'color';
-      saveHandSortMode(next);
-      return next;
-    });
-  };
-
-  const comboCompatibleIds = useMemo(() => {
-    const ids = new Set<string>();
-    if (!match || selectedCardIds.length === 0 || match.pendingDraw > 0 || match.drawnCardId) {
-      return ids;
-    }
-    const baseCards = selectedCardIds
-      .map((id) => match.myHand.find((c) => c.id === id))
-      .filter((c): c is UnoCard => Boolean(c));
-    if (baseCards.length === 0) return ids;
-    for (const c of match.myHand) {
-      if (selectedCardIds.includes(c.id)) continue;
-      if (
-        canPlayUnoCombo(
-          [...baseCards, c],
-          match.topCard,
-          match.activeColor,
-          match.pendingDraw,
-          match.pendingDrawType,
-          match.rules,
-        )
-      ) {
-        ids.add(c.id);
-      }
-    }
-    return ids;
-  }, [match, selectedCardIds]);
-
   return {
     matchId,
     meData,
@@ -999,7 +743,6 @@ export function useUnoDeluxeGameController() {
     isDealing,
     setIsDealing,
     handScrollHints,
-    setHandScrollHints,
     draggingCardId,
     setDraggingCardId,
     fxRef,
@@ -1011,7 +754,6 @@ export function useUnoDeluxeGameController() {
     cardButtonRefs,
     cardDragLayerRefs,
     cardInnerRefs,
-    prevSortLeftsRef,
     dragRef,
     suppressNextClickRef,
     fliedTopCardIdsRef,
@@ -1042,8 +784,6 @@ export function useUnoDeluxeGameController() {
     match,
     matchRef,
     canBrowserFullscreen,
-    closeMenu,
-    closePhrases,
     closeHistory,
     closeWildPicker,
     closeRules,
