@@ -1,19 +1,19 @@
-# Эстафета — R7 завершён; `v1.31.0` развёрнут, ожидается ручная приёмка
+# Эстафета — R7 завершён; `v1.31.0` принят после ручной проверки
 
 План исправлений мини-игр `R1`–`R7` по результатам 12-шагового ревью (`104` находки: `0 P0, 4 P1, 71 P2, 29 P3`) реализован. В реестре R7 закрыты `25/28` находок с evidence; `G-047`, `G-056` и `G-064` оставлены в ограниченном, объяснённом объёме. Сводка и актуальный disposition — `docs/reviews/games-review-v1.27.0.md` §12.17.
 
-Последний production deploy — `v1.31.0`, commit `42f853f`, workflow `51971479248` (`success`: quality/build/test, Playwright E2E и deploy step). Скрипт деплоя включает публичный `/api/health` smoke check, а deploy step завершился успешно; отдельный запрос из sandbox и JSON-тело health-ответа не фиксировались. Ручная приёмка Galaxy A55/iPhone 11 после этого deploy ещё не подтверждена.
+Последний production deploy — `v1.31.0`, commit `42f853f`, workflow `51971479248` (`success`: quality/build/test, Playwright E2E и deploy step). Скрипт деплоя включает публичный `/api/health` smoke check, а deploy step завершился успешно; отдельный запрос из sandbox и JSON-тело health-ответа не фиксировались. После deploy пользователь сообщил, что приложение работает на Samsung Galaxy A55 и iPhone 11.
 
-## Текущий незавершённый срез — ручная приёмка `v1.31.0` / UNO
+## Текущий статус — release `v1.31.0` / UNO
 
 - Текущая ветка `arena/0e8131d0-budget`; `apps/api/package.json` задаёт `1.31.0`, которую `API_VERSION` читает из manifest. SQL-миграций нет; завершающий follow-up меняет web lifecycle/hooks и release metadata, не игровую API-логику.
 - `UnoDeluxeGame.tsx` — `29` строк, `UnoDeluxeTable.tsx` — `168`; `useUnoDeluxeGameController.ts` — `698` строк после выделения повторяемого match reset в `unoMatchUiStateReset.ts` и переноса очистки выбора/pre-armed UNO в `useUnoHandInteractions`. `showSummary` остаётся во владении table-lifecycle hook. Лобби показывает PvP-серию, ожидающие действия и возможность поймать «УНО!».
 - Локальные проверки: Vitest `248/248` (`shared 51`, API `112`, web `85`), пять TS-конфигураций, ESLint, Prettier, web production build, bundle (`51` JS-ассет без Zod runtime-маркеров), CSP hash и E2E static-path `1/1` прошли. Browser E2E локально не запускался: в среде нет установленных browser binaries; CI E2E для `42f853f` прошёл на трёх профилях.
-- **Остаётся:** ручная проверка Samsung Galaxy A55 и iPhone 11 после `v1.31.0`. Для `G-047`/`G-056`/`G-064` не расширять согласованный scope без отдельного решения.
+- **Ручная приёмка:** пользователь после deploy `v1.31.0` сообщил, что на Samsung Galaxy A55 и iPhone 11 всё работает; приёмка отмечена как пройденная. Для `G-047`/`G-056`/`G-064` не расширять согласованный scope без отдельного решения.
 
 ## Последние завершённые проверки
 
-- **Последний production deploy:** версия `v1.31.0`; commit `42f853f` в `arena/0e8131d0-budget`; workflow `51971479248` — `success`, включая quality/build/test, E2E и deploy step. Публичный health smoke входит в `infra/deploy.sh`; отдельного запроса и сохранённого JSON-ответа из sandbox нет.
+- **Последний production deploy:** версия `v1.31.0`; commit `42f853f` в `arena/0e8131d0-budget`; workflow `51971479248` — `success`, включая quality/build/test, E2E и deploy step. Публичный health smoke входит в `infra/deploy.sh`; отдельного запроса и сохранённого JSON-ответа из sandbox нет. Пользователь после deploy подтвердил, что приложение работает на Galaxy A55 и iPhone 11.
 - **Release `v1.31.0`:** локальные проверки, финальный disposition и evidence приведены выше и в §12.17 review; release commit запушен.
 - **Мини-игры, батч `R5` (`v1.30.0`, без миграции БД):**
   - Закрыты 16 находок: `G-016`–`G-020` (цветовая оценка UNO-бота после комбо, генератор флота Battleship, общие wager/reaction-контракты, RNG/полная доска Gomoku, строгий `cardIds`), `G-086`–`G-091` (снапшот и показ реплея, PvP-события, async guards, таймеры, pointer drag, polling/URL), `G-093`, `G-095`–`G-098` (flight cleanup, видимые ошибки итогов, Radix/focus/reduced-motion, компактный layout, Canvas и лимиты эффектов).
