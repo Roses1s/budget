@@ -28,6 +28,7 @@ import { useUnoDeluxeTableLifecycle } from './useUnoDeluxeTableLifecycle';
 import { useUnoHandInteractions } from './useUnoHandInteractions';
 import { useUnoCardDragLifecycle } from './useUnoCardDragLifecycle';
 import { useUnoDrawnCardHighlight } from './useUnoDrawnCardHighlight';
+import { clearUnoMatchTransitionResources } from './unoMatchTransitionCleanup';
 import {
   rectToFlightBox,
   type ActionCallout,
@@ -286,6 +287,28 @@ export function useUnoDeluxeGameController() {
     fliedTopCardIdsRef,
   });
 
+  const clearMatchTransitionResources = useCallback(
+    () =>
+      clearUnoMatchTransitionResources({
+        clearActiveDrag,
+        timers,
+        pendingBotReplayStartRef,
+        suppressBotDeckEffectsRef,
+        fliedTopCardIdsRef,
+        wildPickerOriginRef,
+        prevDeckRef,
+      }),
+    [
+      clearActiveDrag,
+      timers,
+      pendingBotReplayStartRef,
+      suppressBotDeckEffectsRef,
+      fliedTopCardIdsRef,
+      wildPickerOriginRef,
+      prevDeckRef,
+    ],
+  );
+
   const {
     displayedHand,
     handScrollHints,
@@ -313,13 +336,7 @@ export function useUnoDeluxeGameController() {
   const openMatch = useCallback(
     (id: string) => {
       activeMatchIdRef.current = id;
-      clearActiveDrag();
-      timers.clearAll();
-      pendingBotReplayStartRef.current = null;
-      suppressBotDeckEffectsRef.current = false;
-      fliedTopCardIdsRef.current.clear();
-      wildPickerOriginRef.current = null;
-      prevDeckRef.current = null;
+      clearMatchTransitionResources();
       setSelectedCardIds([]);
       setPreArmedUno(false);
       setWildPickerCardIds(null);
@@ -343,27 +360,17 @@ export function useUnoDeluxeGameController() {
       setSearchParams({ match: id }, { replace: true });
     },
     [
-      clearActiveDrag,
-      pendingBotReplayStartRef,
-      prevDeckRef,
+      clearMatchTransitionResources,
       setBotReplay,
       setIsBotTransitioning,
       setRecentDrawnHandCardId,
       setSearchParams,
-      suppressBotDeckEffectsRef,
-      timers,
     ],
   );
 
   const closeMatch = useCallback(() => {
     activeMatchIdRef.current = null;
-    clearActiveDrag();
-    timers.clearAll();
-    pendingBotReplayStartRef.current = null;
-    suppressBotDeckEffectsRef.current = false;
-    fliedTopCardIdsRef.current.clear();
-    wildPickerOriginRef.current = null;
-    prevDeckRef.current = null;
+    clearMatchTransitionResources();
     setSelectedCardIds([]);
     setPreArmedUno(false);
     setWildPickerCardIds(null);
@@ -386,31 +393,18 @@ export function useUnoDeluxeGameController() {
     setTableNotice(null);
     setSearchParams({}, { replace: true });
   }, [
-    clearActiveDrag,
-    pendingBotReplayStartRef,
-    prevDeckRef,
+    clearMatchTransitionResources,
     setBotReplay,
     setIsBotTransitioning,
     setRecentDrawnHandCardId,
     setSearchParams,
-    suppressBotDeckEffectsRef,
-    timers,
   ]);
 
   useEffect(() => {
     if (lastMatchIdRef.current === matchId) return;
     lastMatchIdRef.current = matchId;
-    clearActiveDrag();
-    timers.clearAll();
-    pendingBotReplayStartRef.current = null;
-    suppressBotDeckEffectsRef.current = false;
-    fliedTopCardIdsRef.current.clear();
-    wildPickerOriginRef.current = null;
-    prevDeckRef.current = null;
+    clearMatchTransitionResources();
     lastSeenEventsRef.current = null;
-    lastReactionAtRef.current = 0;
-    prevMatchStatusRef.current = null;
-    pendingAutoSummaryMatchRef.current = null;
     setSelectedCardIds([]);
     setPreArmedUno(false);
     setWildPickerCardIds(null);
@@ -418,7 +412,6 @@ export function useUnoDeluxeGameController() {
     setFlights([]);
     setActionCallout(null);
     setRecentDrawnHandCardId(null);
-    setVisibleBubble(null);
     setIsBotTransitioning(false);
     setIsDeckShuffling(false);
     setIsShaking(false);
@@ -430,21 +423,16 @@ export function useUnoDeluxeGameController() {
     setShowHistory(false);
     setShowMenu(false);
     setShowRules(false);
-    setShowSummary(false);
     setSurrenderConfirmOpen(false);
     setActionError(null);
     setSummaryError(null);
     setTableNotice(null);
   }, [
     matchId,
-    clearActiveDrag,
-    pendingBotReplayStartRef,
-    prevDeckRef,
+    clearMatchTransitionResources,
     setBotReplay,
     setIsBotTransitioning,
     setRecentDrawnHandCardId,
-    suppressBotDeckEffectsRef,
-    timers,
   ]);
 
   // Soft deal cascade once when opening a fresh match (moveCount === 0).
