@@ -26,25 +26,13 @@ import { createUnoGameActions } from './useUnoGameActions';
 import { useUnoMatchEffects } from './useUnoMatchEffects';
 import { useUnoDeluxeTableLifecycle } from './useUnoDeluxeTableLifecycle';
 import { useUnoHandInteractions } from './useUnoHandInteractions';
+import { useUnoCardDragLifecycle } from './useUnoCardDragLifecycle';
 import {
   rectToFlightBox,
   type ActionCallout,
   type ActiveDragState,
   type OptimisticFlight,
 } from './utils';
-
-function clearUnoDragStyles(drag: ActiveDragState) {
-  for (const property of [
-    '--uno-drag-x',
-    '--uno-drag-y',
-    '--uno-drag-rotate',
-    '--uno-drag-scale',
-  ]) {
-    drag.dragLayer.style.removeProperty(property);
-  }
-  drag.dragLayer.style.removeProperty('transition');
-  drag.dragLayer.style.removeProperty('filter');
-}
 
 export function useUnoDeluxeGameController() {
   const [searchParams, setSearchParams] = useSearchParams();
@@ -114,6 +102,12 @@ export function useUnoDeluxeGameController() {
   const wildPickerOriginRef = useRef<DOMRect | null>(null);
 
   const timers = useUnoTimers();
+  const { clearActiveDrag, releaseDragStyles } = useUnoCardDragLifecycle({
+    dragRef,
+    suppressNextClickRef,
+    setDraggingCardId,
+    timers,
+  });
   const lastSeenEventsRef = useRef<{ matchId: string; keys: string[]; status: string } | null>(
     null,
   );
@@ -328,29 +322,6 @@ export function useUnoDeluxeGameController() {
     },
     [timers],
   );
-
-  const clearActiveDrag = useCallback(
-    (updateState = true) => {
-      const drag = dragRef.current;
-      if (drag) {
-        if (drag.rafId !== null) window.cancelAnimationFrame(drag.rafId);
-        try {
-          if (drag.el.hasPointerCapture(drag.pointerId))
-            drag.el.releasePointerCapture(drag.pointerId);
-        } catch {
-          // The pointer may already have been released by the browser.
-        }
-        clearUnoDragStyles(drag);
-      }
-      dragRef.current = null;
-      suppressNextClickRef.current = false;
-      timers.clearNamedTimeout('dragSpring');
-      if (updateState) setDraggingCardId(null);
-    },
-    [timers],
-  );
-
-  useEffect(() => () => clearActiveDrag(false), [clearActiveDrag]);
 
   const openMatch = useCallback(
     (id: string) => {
@@ -577,44 +548,6 @@ export function useUnoDeluxeGameController() {
     enqueueFlights,
     scheduleBotReplay,
   });
-
-  // Swipe the inner card layer so React keeps ownership of the fan transform and z-index.
-  const releaseDragStyles = (drag: ActiveDragState, springBack: boolean) => {
-    if (drag.rafId !== null) {
-      window.cancelAnimationFrame(drag.rafId);
-      drag.rafId = null;
-    }
-    try {
-      if (drag.el.hasPointerCapture(drag.pointerId)) {
-        drag.el.releasePointerCapture(drag.pointerId);
-      }
-    } catch {
-      // The browser may already have released this pointer.
-    }
-
-    if (springBack && drag.engaged) {
-      drag.dragLayer.style.transition =
-        'transform 260ms cubic-bezier(0.22, 1, 0.36, 1), filter 180ms ease-out';
-      drag.dragLayer.style.setProperty('--uno-drag-x', '0px');
-      drag.dragLayer.style.setProperty('--uno-drag-y', '0px');
-      drag.dragLayer.style.setProperty('--uno-drag-rotate', '0deg');
-      drag.dragLayer.style.setProperty('--uno-drag-scale', '1');
-      drag.dragLayer.style.filter = '';
-      suppressNextClickRef.current = true;
-      timers.setNamedTimeout(
-        'dragSpring',
-        () => {
-          clearUnoDragStyles(drag);
-          suppressNextClickRef.current = false;
-          setDraggingCardId(null);
-        },
-        270,
-      );
-    } else {
-      clearUnoDragStyles(drag);
-      setDraggingCardId(null);
-    }
-  };
 
   const { handleCardPointerDown, handleCardPointerMove, handleCardPointerEnd } = useUnoCardDrag({
     match,
