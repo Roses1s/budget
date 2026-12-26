@@ -29,6 +29,7 @@ import { useUnoHandInteractions } from './useUnoHandInteractions';
 import { useUnoCardDragLifecycle } from './useUnoCardDragLifecycle';
 import { useUnoDrawnCardHighlight } from './useUnoDrawnCardHighlight';
 import { clearUnoMatchTransitionResources } from './unoMatchTransitionCleanup';
+import { resetUnoMatchUiState } from './unoMatchUiStateReset';
 import {
   rectToFlightBox,
   type ActionCallout,
@@ -308,6 +309,51 @@ export function useUnoDeluxeGameController() {
       prevDeckRef,
     ],
   );
+  const resetMatchUiState = useCallback(
+    () =>
+      resetUnoMatchUiState({
+        setSelectedCardIds,
+        setPreArmedUno,
+        setWildPickerCardIds,
+        setOptimisticFlight,
+        setFlights,
+        setActionCallout,
+        setRecentDrawnHandCardId,
+        setIsBotTransitioning,
+        setIsDeckShuffling,
+        setBotReplay,
+        setDrawnOverlayReady,
+        setTableNotice,
+        setActionError,
+        setSummaryError,
+        setShowRules,
+        setSurrenderConfirmOpen,
+        setShowPhrases,
+        setShowHistory,
+        setShowMenu,
+      }),
+    [
+      setSelectedCardIds,
+      setPreArmedUno,
+      setWildPickerCardIds,
+      setOptimisticFlight,
+      setFlights,
+      setActionCallout,
+      setRecentDrawnHandCardId,
+      setIsBotTransitioning,
+      setIsDeckShuffling,
+      setBotReplay,
+      setDrawnOverlayReady,
+      setTableNotice,
+      setActionError,
+      setSummaryError,
+      setShowRules,
+      setSurrenderConfirmOpen,
+      setShowPhrases,
+      setShowHistory,
+      setShowMenu,
+    ],
+  );
 
   const {
     displayedHand,
@@ -324,6 +370,8 @@ export function useUnoDeluxeGameController() {
     pendingBotReplayStartRef,
     optimisticFlight,
     selectedCardIds,
+    setSelectedCardIds,
+    setPreArmedUno,
     wildPickerCardIds,
     sortMode,
     setSortMode,
@@ -337,103 +385,31 @@ export function useUnoDeluxeGameController() {
     (id: string) => {
       activeMatchIdRef.current = id;
       clearMatchTransitionResources();
-      setSelectedCardIds([]);
-      setPreArmedUno(false);
-      setWildPickerCardIds(null);
-      setOptimisticFlight(null);
-      setFlights([]);
-      setActionCallout(null);
-      setRecentDrawnHandCardId(null);
-      setIsBotTransitioning(false);
-      setIsDeckShuffling(false);
-      setBotReplay(null);
-      setDrawnOverlayReady(true);
-      setTableNotice(null);
-      setActionError(null);
-      setSummaryError(null);
+      resetMatchUiState();
       setShowSummary(false);
-      setShowRules(false);
-      setSurrenderConfirmOpen(false);
-      setShowPhrases(false);
-      setShowHistory(false);
-      setShowMenu(false);
       setSearchParams({ match: id }, { replace: true });
     },
-    [
-      clearMatchTransitionResources,
-      setBotReplay,
-      setIsBotTransitioning,
-      setRecentDrawnHandCardId,
-      setSearchParams,
-    ],
+    [clearMatchTransitionResources, resetMatchUiState, setShowSummary, setSearchParams],
   );
 
   const closeMatch = useCallback(() => {
     activeMatchIdRef.current = null;
     clearMatchTransitionResources();
-    setSelectedCardIds([]);
-    setPreArmedUno(false);
-    setWildPickerCardIds(null);
-    setOptimisticFlight(null);
-    setFlights([]);
-    setActionCallout(null);
-    setRecentDrawnHandCardId(null);
-    setIsBotTransitioning(false);
-    setIsDeckShuffling(false);
-    setBotReplay(null);
-    setDrawnOverlayReady(true);
-    setShowPhrases(false);
-    setShowHistory(false);
-    setShowMenu(false);
-    setShowRules(false);
+    resetMatchUiState();
     setShowSummary(false);
-    setSurrenderConfirmOpen(false);
-    setActionError(null);
-    setSummaryError(null);
-    setTableNotice(null);
     setSearchParams({}, { replace: true });
-  }, [
-    clearMatchTransitionResources,
-    setBotReplay,
-    setIsBotTransitioning,
-    setRecentDrawnHandCardId,
-    setSearchParams,
-  ]);
+  }, [clearMatchTransitionResources, resetMatchUiState, setShowSummary, setSearchParams]);
 
   useEffect(() => {
     if (lastMatchIdRef.current === matchId) return;
     lastMatchIdRef.current = matchId;
     clearMatchTransitionResources();
     lastSeenEventsRef.current = null;
-    setSelectedCardIds([]);
-    setPreArmedUno(false);
-    setWildPickerCardIds(null);
-    setOptimisticFlight(null);
-    setFlights([]);
-    setActionCallout(null);
-    setRecentDrawnHandCardId(null);
-    setIsBotTransitioning(false);
-    setIsDeckShuffling(false);
+    resetMatchUiState();
     setIsShaking(false);
     setOrbitClockwise(true);
     setIsDealing(false);
-    setDrawnOverlayReady(true);
-    setBotReplay(null);
-    setShowPhrases(false);
-    setShowHistory(false);
-    setShowMenu(false);
-    setShowRules(false);
-    setSurrenderConfirmOpen(false);
-    setActionError(null);
-    setSummaryError(null);
-    setTableNotice(null);
-  }, [
-    matchId,
-    clearMatchTransitionResources,
-    setBotReplay,
-    setIsBotTransitioning,
-    setRecentDrawnHandCardId,
-  ]);
+  }, [matchId, clearMatchTransitionResources, resetMatchUiState]);
 
   // Soft deal cascade once when opening a fresh match (moveCount === 0).
   useEffect(() => {
@@ -468,30 +444,6 @@ export function useUnoDeluxeGameController() {
     pendingAutoSummaryMatchRef,
     setShowSummary,
   });
-
-  // Keep selectedCardIds and preArmedUno clean when hand / selection changes
-  useEffect(() => {
-    if (!match) {
-      setSelectedCardIds([]);
-      setPreArmedUno(false);
-      return;
-    }
-    const validIds = new Set(match.myHand.map((c) => c.id));
-    setSelectedCardIds((prev) => prev.filter((id) => validIds.has(id)));
-  }, [match]);
-
-  useEffect(() => {
-    if (!match || !match.isMyTurn || match.status !== 'playing') {
-      setPreArmedUno(false);
-      return;
-    }
-    const canDropToOne =
-      match.myHand.length === 2 ||
-      (selectedCardIds.length > 0 && match.myHand.length - selectedCardIds.length === 1);
-    if (!canDropToOne) {
-      setPreArmedUno(false);
-    }
-  }, [match, selectedCardIds]);
 
   const { executePlay, triggerPlaySelection, handleCardTap } = useUnoCardPlay({
     matchId,

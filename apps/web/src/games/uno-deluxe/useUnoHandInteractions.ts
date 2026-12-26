@@ -32,6 +32,8 @@ interface UseUnoHandInteractionsOptions {
   pendingBotReplayStartRef: MutableRefObject<UnoBotReplayStart | null>;
   optimisticFlight: OptimisticFlight | null;
   selectedCardIds: string[];
+  setSelectedCardIds: Dispatch<SetStateAction<string[]>>;
+  setPreArmedUno: Dispatch<SetStateAction<boolean>>;
   wildPickerCardIds: string[] | null;
   sortMode: HandSortMode;
   setSortMode: Dispatch<SetStateAction<HandSortMode>>;
@@ -49,6 +51,8 @@ export function useUnoHandInteractions({
   pendingBotReplayStartRef,
   optimisticFlight,
   selectedCardIds,
+  setSelectedCardIds,
+  setPreArmedUno,
   wildPickerCardIds,
   sortMode,
   setSortMode,
@@ -142,6 +146,27 @@ export function useUnoHandInteractions({
   useEffect(() => {
     prevSortLeftsRef.current = null;
   }, [matchId, prevSortLeftsRef]);
+
+  useEffect(() => {
+    if (!match) {
+      setSelectedCardIds([]);
+      setPreArmedUno(false);
+      return;
+    }
+    const validIds = new Set(match.myHand.map((card) => card.id));
+    setSelectedCardIds((previous) => previous.filter((id) => validIds.has(id)));
+  }, [match, setSelectedCardIds, setPreArmedUno]);
+
+  useEffect(() => {
+    if (!match || !match.isMyTurn || match.status !== 'playing') {
+      setPreArmedUno(false);
+      return;
+    }
+    const canDropToOne =
+      match.myHand.length === 2 ||
+      (selectedCardIds.length > 0 && match.myHand.length - selectedCardIds.length === 1);
+    if (!canDropToOne) setPreArmedUno(false);
+  }, [match, selectedCardIds, setPreArmedUno]);
 
   const handleToggleSortMode = useCallback(() => {
     triggerHaptic(6);

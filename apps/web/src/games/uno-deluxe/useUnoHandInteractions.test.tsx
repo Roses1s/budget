@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import type { UnoCard, UnoMatchStateDto } from '@budget/shared';
+import type { Dispatch, SetStateAction } from 'react';
 import { cleanup, renderHook } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { HandSortMode } from './utils';
@@ -70,6 +71,8 @@ describe('useUnoHandInteractions', () => {
     ];
     const setSortMode =
       vi.fn<(action: HandSortMode | ((mode: HandSortMode) => HandSortMode)) => void>();
+    const setSelectedCardIds = vi.fn<Dispatch<SetStateAction<string[]>>>();
+    const setPreArmedUno = vi.fn<Dispatch<SetStateAction<boolean>>>();
     const { result } = renderHook(() =>
       useUnoHandInteractions({
         matchId: 'match-1',
@@ -79,6 +82,8 @@ describe('useUnoHandInteractions', () => {
         pendingBotReplayStartRef: { current: null },
         optimisticFlight: null,
         selectedCardIds: ['red-5'],
+        setSelectedCardIds,
+        setPreArmedUno,
         wildPickerCardIds: ['red-5'],
         sortMode: 'value',
         setSortMode,
@@ -97,5 +102,38 @@ describe('useUnoHandInteractions', () => {
     ]);
     expect(result.current.handColorCounts).toEqual({ red: 0, blue: 1, green: 1, yellow: 0 });
     expect([...result.current.comboCompatibleIds]).toEqual(['blue-5']);
+  });
+
+  it('removes invalid hand selections and clears an ineligible pre-armed UNO', () => {
+    const setSelectedCardIds = vi.fn<Dispatch<SetStateAction<string[]>>>();
+    const setPreArmedUno = vi.fn<Dispatch<SetStateAction<boolean>>>();
+    const hand: UnoCard[] = [{ id: 'red-5', color: 'red', value: '5' }];
+
+    renderHook(() =>
+      useUnoHandInteractions({
+        matchId: 'match-1',
+        match: createMatch(hand),
+        botReplay: null,
+        isBotTransitioning: false,
+        pendingBotReplayStartRef: { current: null },
+        optimisticFlight: null,
+        selectedCardIds: ['red-5', 'stale-card'],
+        setSelectedCardIds,
+        setPreArmedUno,
+        wildPickerCardIds: null,
+        sortMode: 'color',
+        setSortMode: vi.fn(),
+        handScrollRef: { current: null },
+        cardButtonRefs: { current: new Map() },
+        cardInnerRefs: { current: new Map() },
+        prevSortLeftsRef: { current: null },
+      }),
+    );
+
+    expect(setSelectedCardIds).toHaveBeenCalledWith(expect.any(Function));
+    const filterSelection = setSelectedCardIds.mock.calls[0]?.[0];
+    if (typeof filterSelection !== 'function') throw new Error('Expected selection filter updater');
+    expect(filterSelection(['red-5', 'stale-card'])).toEqual(['red-5']);
+    expect(setPreArmedUno).toHaveBeenCalledWith(false);
   });
 });
