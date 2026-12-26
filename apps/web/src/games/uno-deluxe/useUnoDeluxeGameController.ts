@@ -27,6 +27,7 @@ import { useUnoMatchEffects } from './useUnoMatchEffects';
 import { useUnoDeluxeTableLifecycle } from './useUnoDeluxeTableLifecycle';
 import { useUnoHandInteractions } from './useUnoHandInteractions';
 import { useUnoCardDragLifecycle } from './useUnoCardDragLifecycle';
+import { useUnoDrawnCardHighlight } from './useUnoDrawnCardHighlight';
 import {
   rectToFlightBox,
   type ActionCallout,
@@ -80,7 +81,6 @@ export function useUnoDeluxeGameController() {
   const [optimisticFlight, setOptimisticFlight] = useState<OptimisticFlight | null>(null);
   const [flights, setFlights] = useState<FlightItem[]>([]);
   const [actionCallout, setActionCallout] = useState<ActionCallout | null>(null);
-  const [recentDrawnHandCardId, setRecentDrawnHandCardId] = useState<string | null>(null);
   const [drawnOverlayReady, setDrawnOverlayReady] = useState(true);
   const [isDealing, setIsDealing] = useState(false);
   const [draggingCardId, setDraggingCardId] = useState<string | null>(null);
@@ -102,6 +102,8 @@ export function useUnoDeluxeGameController() {
   const wildPickerOriginRef = useRef<DOMRect | null>(null);
 
   const timers = useUnoTimers();
+  const { recentDrawnHandCardId, setRecentDrawnHandCardId, highlightDrawnHandCard } =
+    useUnoDrawnCardHighlight({ cardButtonRefs, timers });
   const { clearActiveDrag, releaseDragStyles } = useUnoCardDragLifecycle({
     dragRef,
     suppressNextClickRef,
@@ -308,21 +310,6 @@ export function useUnoDeluxeGameController() {
     prevSortLeftsRef,
   });
 
-  const highlightDrawnHandCard = useCallback(
-    (cardId: string | null) => {
-      if (!cardId) return;
-      setRecentDrawnHandCardId(cardId);
-      timers.setNamedRaf('drawnHighlight', () => {
-        const btn = cardButtonRefs.current.get(cardId);
-        if (btn && typeof btn.scrollIntoView === 'function') {
-          btn.scrollIntoView({ behavior: 'smooth', inline: 'center', block: 'nearest' });
-        }
-      });
-      timers.setNamedTimeout('drawnHighlight', () => setRecentDrawnHandCardId(null), 950);
-    },
-    [timers],
-  );
-
   const openMatch = useCallback(
     (id: string) => {
       activeMatchIdRef.current = id;
@@ -361,6 +348,7 @@ export function useUnoDeluxeGameController() {
       prevDeckRef,
       setBotReplay,
       setIsBotTransitioning,
+      setRecentDrawnHandCardId,
       setSearchParams,
       suppressBotDeckEffectsRef,
       timers,
@@ -403,6 +391,7 @@ export function useUnoDeluxeGameController() {
     prevDeckRef,
     setBotReplay,
     setIsBotTransitioning,
+    setRecentDrawnHandCardId,
     setSearchParams,
     suppressBotDeckEffectsRef,
     timers,
@@ -453,6 +442,7 @@ export function useUnoDeluxeGameController() {
     prevDeckRef,
     setBotReplay,
     setIsBotTransitioning,
+    setRecentDrawnHandCardId,
     suppressBotDeckEffectsRef,
     timers,
   ]);
